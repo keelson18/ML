@@ -41,6 +41,13 @@ describe('paper position manager', () => {
     expect(second.position.stopLoss).toBeGreaterThanOrEqual(first.position.stopLoss!);
   });
 
+  // Disabling the optional trailing feature still preserves the protective stop and break-even rule.
+  it('keeps the stop at break-even when run-level trailing is disabled', () => {
+    const result = managePaperPosition({ position, candle: bar({ high: 112, close: 110 }), atr: 2, swingLow: 105, trailingStopEnabled: false });
+    expect(result.position.stopLoss).toBeGreaterThan(100);
+    expect(result.position.stopLoss).toBeLessThan(105);
+  });
+
   it('accumulates MAE and MFE before early stop exits', () => {
     const first = managePaperPosition({ position, candle: bar({ high: 105, low: 98 }) });
     expect(first.position.maxFavorablePrice).toBe(105);
@@ -54,6 +61,12 @@ describe('paper position manager', () => {
     const result = managePaperPosition({ position: { ...position, barsHeld: 95 }, candle: bar({ high: 100.2, close: 100 }) });
     expect(result.exits[0]?.reason).toBe('time-stop');
     expect(result.exits[0]?.quantity).toBe(10);
+  });
+
+  // Backtest time exits honor the validated run's selected bar limit.
+  it('uses a run-level time exit bar count', () => {
+    const result = managePaperPosition({ position, candle: bar({ close: 100 }), timeStopBars: 1 });
+    expect(result.exits[0]?.reason).toBe('time-stop');
   });
 
   it('exits on the first management bar at or after a persisted thesis invalidation', () => {

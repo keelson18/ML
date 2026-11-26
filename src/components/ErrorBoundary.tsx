@@ -42,9 +42,8 @@ export default class ErrorBoundary extends Component<Props, State> {
               <span className="text-danger text-xl">!</span>
             </div>
             <h2 className="text-lg font-semibold">Something went wrong</h2>
-            <p className="text-sm text-muted">
-              {this.state.error?.message ?? 'An unexpected error occurred.'}
-            </p>
+            {/* Keep internal exception details out of the user-visible fallback. */}
+            <p className="text-sm text-muted">An unexpected error occurred. Please try again or reload the page.</p>
             <button
               onClick={this.handleRetry}
               className="px-4 py-2 rounded-lg bg-primary text-black font-medium hover:opacity-90 transition-opacity text-sm"

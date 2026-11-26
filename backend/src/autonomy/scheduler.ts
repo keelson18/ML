@@ -4,7 +4,6 @@ import { traderConfig } from '../trader/config';
 import type { PipelineRole } from './types';
 import { AutonomousPipeline } from './pipeline';
 import { fetchMarketData } from '../services/marketDataService';
-import { providerRequestSpacingMs } from './paper-autopilot';
 import { selectClosedCandles, nextScheduledRunAt } from './candle-clock';
 
 interface ScheduledJob { role: PipelineRole; timeframe: Timeframe }
@@ -80,7 +79,7 @@ export class AutonomousScheduler {
   private async runJob(job: ScheduledJob) {
     for (const symbol of this.symbols) {
       try {
-        const series = await fetchMarketData(symbol, job.timeframe, 1000, { priority: true });
+        const series = await fetchMarketData(symbol, job.timeframe, 1000);
         const failureKey = `${job.role}:${job.timeframe}:${symbol}`;
         this.failuresBySymbol.set(failureKey, 0);
         if (series.stale) {
@@ -116,9 +115,6 @@ export class AutonomousScheduler {
           this.pipeline.pauseByRisk(`Repeated market data or scheduler failures for ${symbol}; automatic trading paused.`);
           break;
         }
-      }
-      if (this.active) {
-        await new Promise((resolve) => setTimeout(resolve, providerRequestSpacingMs()));
       }
     }
   }

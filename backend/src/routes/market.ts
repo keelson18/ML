@@ -7,6 +7,8 @@ import { isMarketAccessBlocked } from '../services/marketRestrictions';
 import { formatServerTiming } from '../utils/server-timing';
 import { candleSeconds, selectClosedCandles } from '../trader/candle-math';
 import { traderConfig } from '../trader/config';
+import { getSymbolLiveTickAt } from '../live/register-stream';
+import { deriveMarketDataStatus } from '../services/market-data-status';
 
 export async function marketRoutes(app: FastifyInstance) {
   app.get<{ Params: { symbol: string }; Querystring: { timeframe?: string; limit?: string } }>('/api/v1/market/candles/:symbol', {
@@ -31,6 +33,8 @@ export async function marketRoutes(app: FastifyInstance) {
     try {
       const providerStarted = performance.now();
       const series = await fetchMarketData(symbol, timeframe, limit);
+      const liveTickAt = getSymbolLiveTickAt(symbol);
+      const marketDataState = deriveMarketDataStatus({ market, stale: series.stale, liveTickAt, fetchedAt: series.fetchedAt, hasCandles: series.candles.length > 0 });
       const providerMs = performance.now() - providerStarted;
       const closedCandles = selectClosedCandles(series.candles, timeframe, Date.now(), traderConfig.CLOSE_GRACE_MS);
       const latestClosedCandle = closedCandles.at(-1);
@@ -38,7 +42,8 @@ export async function marketRoutes(app: FastifyInstance) {
         ? Math.max(0, Date.now() - latestClosedCandle.time * 1000 - candleSeconds(timeframe, latestClosedCandle.time) * 1000)
         : null;
       recordProviderTimeframeAvailability(symbol, timeframe, series.candles.length, closedCandles.length, latestClosedCandle ? new Date(latestClosedCandle.time * 1000).toISOString() : null, ageMs, series.stale);
-      const body = JSON.stringify({ symbol, timeframe, candles: series.candles, identity: series.identity, dataset: series.dataset, fetchedAt: series.fetchedAt, stale: series.stale });
+      // Return a single server-derived freshness state; market closure is independent of feed freshness.
+      const body = JSON.stringify({ symbol, timeframe, candles: series.candles, identity: series.identity, dataset: series.dataset, fetchedAt: series.fetchedAt, stale: series.stale, marketDataStatus: marketDataState.status, lastUpdateAt: marketDataState.lastUpdateAt });
       const totalMs = performance.now() - started;
       reply.header('Server-Timing', formatServerTiming([{ name: 'provider', durationMs: providerMs }, { name: 'total', durationMs: totalMs }]));
       request.log.info({ route: 'candles', symbol, timeframe, limit, candles: series.candles.length, providerMs: Math.round(providerMs), totalMs: Math.round(totalMs), bytes: Buffer.byteLength(body) }, 'market candles served');

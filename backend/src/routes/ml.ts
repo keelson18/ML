@@ -34,7 +34,7 @@ export async function mlRoutes(app: FastifyInstance) {
     }
     if (await isMarketAccessBlocked(symbol)) return reply.code(403).send({ error: 'Market access is disabled by an administrator.' });
     try {
-      const series = await fetchMarketData(symbol, timeframe, limit, { priority: true });
+      const series = await fetchMarketData(symbol, timeframe, limit);
       return {
         candles: series.candles,
         dataset: {

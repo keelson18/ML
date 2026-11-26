@@ -1,6 +1,7 @@
 import type { Candle } from '../../../src/lib/types';
 
-export type FeedId = 'coinbase' | 'twelvedata';
+// The live gateway currently supports the Twelve Data feed; unsupported symbols use REST polling.
+export type FeedId = 'twelvedata';
 export type FeedStatus = 'connected' | 'reconnecting' | 'down';
 
 export interface Tick {

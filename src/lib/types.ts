@@ -9,6 +9,7 @@ export type MarketDataProvider = 'massive' | 'twelvedata';
 
 export interface Candle {
   time: number; // unix seconds
+  closeTime?: number; // Explicit end for calendar-aligned candles whose duration changes at DST boundaries.
   open: number;
   high: number;
   low: number;

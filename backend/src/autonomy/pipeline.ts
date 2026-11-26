@@ -70,7 +70,7 @@ export class AutonomousPipeline {
     candles?: Candle[],
     role: PipelineRole = 'executor',
   ): Promise<PipelineResult> {
-    const fetchedSeries = candles ? undefined : await fetchMarketData(symbol, timeframe, 501, { priority: true });
+    const fetchedSeries = candles ? undefined : await fetchMarketData(symbol, timeframe, 501);
     const rawCandles = candles ?? fetchedSeries!.candles;
     const series = selectClosedCandles(rawCandles, timeframe, Date.now(), traderConfig.CLOSE_GRACE_MS);
     const closedCandle = series.at(-1);
@@ -116,8 +116,8 @@ export class AutonomousPipeline {
     if (role === 'planner') {
       const triggerTimeframe = traderConfig.TRIGGER_TIMEFRAMES[0] as Timeframe;
       const [daily, fourHour, setup, trigger] = await Promise.all([
-        fetchMarketData(symbol, '1d', 100, { priority: true }), fetchMarketData(symbol, '4h', 100, { priority: true }),
-        fetchMarketData(symbol, traderConfig.SETUP_TIMEFRAME, 100, { priority: true }), fetchMarketData(symbol, triggerTimeframe, 100, { priority: true }),
+        fetchMarketData(symbol, '1d', 100), fetchMarketData(symbol, '4h', 100),
+        fetchMarketData(symbol, traderConfig.SETUP_TIMEFRAME, 100), fetchMarketData(symbol, triggerTimeframe, 100),
       ]);
       if (traderConfig.STALE_DATA_BLOCKS_ENTRIES && (daily.stale || fourHour.stale || setup.stale || trigger.stale)) {
         return { ...this.skip(symbol, timeframe, closedCandle, 'Stale market data; planner produced no plan.'), role, closedTrades, marketDataStale: true };

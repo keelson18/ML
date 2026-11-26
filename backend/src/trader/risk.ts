@@ -3,6 +3,8 @@ import type { PaperAccountState, PaperPosition, PaperTrade } from '../engines/pa
 import type { Timeframe } from '../../../src/lib/types';
 import { candleSeconds } from './candle-math';
 import { traderConfig } from './config';
+import { getCorrelationCluster } from './constants';
+import type { TradePlan } from './types';
 
 export function isLossStreakCooldownActive(input: {
   trades: PaperTrade[];
@@ -51,6 +53,8 @@ export interface PositionSizingInput {
   symbolExposure: number;
   feeRate?: number;
   slippageRate?: number;
+  riskPercent?: number;
+  startingEquity?: number;
 }
 
 export interface PositionSizingResult {
@@ -78,7 +82,10 @@ export function calculatePositionSize(input: PositionSizingInput): PositionSizin
   // Include both sides' execution costs in the risk budget, as the simulator
   // charges entry and exit fees and applies adverse slippage to each fill.
   const perUnitRisk = entryFill * (1 + feeRate) - stopFill * (1 - feeRate);
-  const riskCash = input.equity * traderConfig.RISK_PER_TRADE_PCT / 100;
+  // Per-run sizing overrides do not change the default used by paper accounts.
+  const riskPercent = input.riskPercent ?? traderConfig.RISK_PER_TRADE_PCT;
+  if (!Number.isFinite(riskPercent) || riskPercent <= 0 || riskPercent > 100) throw new Error('Risk percentage is outside the supported range.');
+  const riskCash = input.equity * riskPercent / 100;
   if (!Number.isFinite(entryFill) || !Number.isFinite(stopFill) || !Number.isFinite(perUnitRisk) || perUnitRisk <= 0) {
     return { accepted: false, quantity: 0, riskCash, perUnitRisk, reason: 'Price or stop distance is outside the supported numeric range.' };
   }
@@ -121,7 +128,7 @@ export interface MarkToMarketSnapshot {
   positions: Array<{ position: PaperAccountState['positions'][number]; currentPrice: number; pnl: number; pnlPct: number; weight: number }>;
 }
 
-export function markToMarket(account: PaperAccountState, markPrices: Readonly<Record<string, number>>): MarkToMarketSnapshot {
+export function markToMarket(account: PaperAccountState, markPrices: Readonly<Record<string, number>>, startingEquity = traderConfig.TRADER_STARTING_EQUITY): MarkToMarketSnapshot {
   const openPositions = account.positions.filter((position) => position.status === 'open');
   const missingMarkSymbols = [...new Set(openPositions.filter((position) =>
     !Number.isFinite(markPrices[position.symbol]) || (markPrices[position.symbol] ?? 0) <= 0,
@@ -137,14 +144,14 @@ export function markToMarket(account: PaperAccountState, markPrices: Readonly<Re
   const grossExposure = positions.reduce((sum, item) => sum + item.currentPrice * item.position.quantity, 0);
   const equity = Math.max(0, account.cash + grossExposure);
   const unrealizedPnl = positions.reduce((sum, item) => sum + item.pnl, 0);
-  const equityPoints = [traderConfig.TRADER_STARTING_EQUITY];
-  let realizedEquity = traderConfig.TRADER_STARTING_EQUITY;
+  const equityPoints = [startingEquity];
+  let realizedEquity = startingEquity;
   for (const trade of account.trades) {
     realizedEquity += trade.realizedPnl;
     equityPoints.push(realizedEquity);
   }
   equityPoints.push(equity);
-  let peak = traderConfig.TRADER_STARTING_EQUITY;
+  let peak = startingEquity;
   let drawdownPct = 0;
   for (const point of equityPoints) {
     peak = Math.max(peak, point);
@@ -158,4 +165,85 @@ export function markToMarket(account: PaperAccountState, markPrices: Readonly<Re
     missingMarkSymbols,
     positions: positions.map((item) => ({ ...item, weight: equity > 0 ? item.currentPrice * item.position.quantity / equity : 0 })),
   };
+}
+
+// Keep shared paper and replay entry-risk limits in one deterministic gate.
+export function evaluatePaperEntryRiskGate(input: {
+  account: PaperAccountState;
+  plan: Pick<TradePlan, 'id' | 'symbol' | 'side' | 'invalidation' | 'targets' | 'minRR'>;
+  entryPrice: number;
+  timestampMs: number;
+  timeframe: Timeframe;
+  markPrices: Readonly<Record<string, number>>;
+  reservations?: Array<{ planId: string; symbol: string }>;
+  feeRate?: number;
+  slippageRate?: number;
+  riskPercent?: number;
+  startingEquity?: number;
+}): { approved: boolean; quantity: number; reason?: string } {
+  if (input.plan.side !== 'long') return { approved: false, quantity: 0, reason: 'Paper account only supports long entries.' };
+  const target = input.plan.targets[0]?.price;
+  const stopDistance = input.entryPrice - input.plan.invalidation;
+  if (!target || stopDistance <= 0 || (target - input.entryPrice) / stopDistance < Math.max(traderConfig.MIN_RR, input.plan.minRR)) {
+    return { approved: false, quantity: 0, reason: 'Plan risk/reward is below the configured minimum.' };
+  }
+  if (!Number.isFinite(input.timestampMs)) return { approved: false, quantity: 0, reason: 'Entry timestamp is invalid.' };
+
+  const reservations = (input.reservations ?? []).filter(({ planId }) => planId !== input.plan.id);
+  const openPositions = input.account.positions.filter((position) => position.status === 'open');
+  const sameSymbolOpen = openPositions.some((position) => position.symbol === input.plan.symbol);
+  const sameSymbolReserved = reservations.some((reservation) => reservation.symbol === input.plan.symbol);
+  if (sameSymbolOpen || sameSymbolReserved) return { approved: false, quantity: 0, reason: 'A paper position or pending entry is already reserved for this symbol.' };
+
+  const dayStart = new Date(input.timestampMs).setUTCHours(0, 0, 0, 0);
+  const dailyEntries = new Map<string, string>();
+  for (const trade of input.account.trades) if (Date.parse(trade.openedAt) >= dayStart) dailyEntries.set(trade.positionId, trade.symbol);
+  for (const position of input.account.positions) if (Date.parse(position.openedAt) >= dayStart) dailyEntries.set(position.id, position.symbol);
+  if (dailyEntries.size + reservations.length >= traderConfig.MAX_TRADES_PER_DAY) {
+    return { approved: false, quantity: 0, reason: `Daily trade cap reached (${traderConfig.MAX_TRADES_PER_DAY}).` };
+  }
+  const symbolEntries = [...dailyEntries.values()].filter((symbol) => symbol === input.plan.symbol).length
+    + reservations.filter((reservation) => reservation.symbol === input.plan.symbol).length;
+  if (symbolEntries >= traderConfig.MAX_TRADES_PER_SYMBOL_PER_DAY) {
+    return { approved: false, quantity: 0, reason: `Daily trade cap for ${input.plan.symbol} reached (${traderConfig.MAX_TRADES_PER_SYMBOL_PER_DAY}).` };
+  }
+  if (openPositions.length + reservations.length >= traderConfig.MAX_CONCURRENT_POSITIONS) {
+    return { approved: false, quantity: 0, reason: 'Maximum concurrent paper positions reached.' };
+  }
+  const cluster = getCorrelationCluster(input.plan.symbol);
+  const correlated = cluster ? openPositions.filter((position) => getCorrelationCluster(position.symbol) === cluster).length
+    + reservations.filter((reservation) => getCorrelationCluster(reservation.symbol) === cluster).length : 0;
+  if (cluster && correlated >= traderConfig.MAX_CORRELATED_POSITIONS) {
+    return { approved: false, quantity: 0, reason: 'Correlation cluster limit reached.' };
+  }
+
+  const marked = markToMarket(input.account, input.markPrices, input.startingEquity);
+  if (marked.missingMarkSymbols.length) return { approved: false, quantity: 0, reason: `Risk approval requires a fresh mark for every open position: ${marked.missingMarkSymbols.join(', ')}.` };
+  const weekStart = dayStart - ((new Date(dayStart).getUTCDay() + 6) % 7) * 86_400_000;
+  const dailyPnl = input.account.trades.filter((trade) => Date.parse(trade.closedAt) >= dayStart).reduce((sum, trade) => sum + trade.realizedPnl, 0);
+  const weeklyPnl = input.account.trades.filter((trade) => Date.parse(trade.closedAt) >= weekStart).reduce((sum, trade) => sum + trade.realizedPnl, 0);
+  if (dailyPnl <= -(marked.equity * traderConfig.DAILY_LOSS_STOP_PCT / 100)) return { approved: false, quantity: 0, reason: 'Daily loss limit reached.' };
+  if (weeklyPnl <= -(marked.equity * traderConfig.WEEKLY_LOSS_STOP_PCT / 100)) return { approved: false, quantity: 0, reason: 'Weekly loss limit reached.' };
+  if (marked.drawdownPct >= traderConfig.MAX_DRAWDOWN_PCT) return { approved: false, quantity: 0, reason: 'Maximum drawdown limit reached.' };
+  const cooldownReason = lossStreakCooldownReason({
+    trades: input.account.trades,
+    closedPositionIds: new Set(input.account.positions.filter((position) => position.status === 'closed').map((position) => position.id)),
+    asOfMs: input.timestampMs,
+    timeframe: input.timeframe,
+  });
+  if (cooldownReason) return { approved: false, quantity: 0, reason: cooldownReason };
+
+  const sizing = calculatePositionSize({
+    equity: marked.equity, entry: input.entryPrice, invalidation: input.plan.invalidation, cash: input.account.cash,
+    grossExposure: marked.grossExposure,
+    symbolExposure: marked.positions.filter((position) => position.position.symbol === input.plan.symbol)
+      .reduce((sum, position) => sum + position.currentPrice * position.position.quantity, 0),
+    feeRate: input.feeRate, slippageRate: input.slippageRate, riskPercent: input.riskPercent,
+  });
+  if (!sizing.accepted) return { approved: false, quantity: 0, reason: sizing.reason };
+  const openRisk = openPositions.reduce((sum, position) => sum + estimateOpenLongStopRisk(position, input), 0);
+  const heatHeadroom = Math.max(0, marked.equity * traderConfig.MAX_PORTFOLIO_HEAT_PCT / 100 - openRisk);
+  const quantity = Math.min(sizing.quantity, heatHeadroom / sizing.perUnitRisk);
+  if (!Number.isFinite(quantity) || quantity <= 0) return { approved: false, quantity: 0, reason: 'Portfolio heat limit reached.' };
+  return { approved: true, quantity };
 }

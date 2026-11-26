@@ -1,10 +1,12 @@
 // Holds server-side provider-verification state for registry instruments with existing adapters.
 import { MARKET_UNIVERSE } from '../../../src/lib/markets';
-import { isProviderSupportedMarket, providerProbeSpacingMs, providerSupport } from '../../../src/lib/marketCapabilities';
+import { isProviderSupportedMarket, providerSupport } from '../../../src/lib/marketCapabilities';
 import type { MarketDataProvider, Timeframe } from '../../../src/lib/types';
 import { config } from '../config';
 import { traderConfig } from '../trader/config';
-import { MarketDataProviderError, probeMarketData } from './marketDataService';
+import { MarketDataProviderError, fetchMarketData, probeMarketData } from './marketDataService';
+import { hasFreshClosedCandleData } from '../trader/market-data-quality';
+import { candleSeconds, selectClosedCandles } from '../trader/candle-math';
 
 export type AvailabilityStatus = 'verified' | 'partially_verified' | 'unverified' | 'unavailable' | 'stale' | 'error';
 export type AvailabilityProvider = MarketDataProvider | 'unsupported';
@@ -23,21 +25,8 @@ export interface TimeframeProbeResult {
 }
 export interface MarketAvailability { symbol: string; provider: AvailabilityProvider; sourceInstrument: string; status: AvailabilityStatus; checkedAt: number | null; reason?: string; timeframes?: TimeframeProbeResult[] }
 
-export function marketProbeSpacingMs(
-  requestsPerWindow = config.massiveRequestsPerWindow,
-  windowMs = config.massiveBudgetWindowMs,
-  reservedPriorityRequests = config.massiveTraderReservedRequests,
-  minimumIntervalMs = config.marketProbeIntervalMs,
-): number {
-  return providerProbeSpacingMs('massive', {
-    marketProbeIntervalMs: minimumIntervalMs,
-    massiveRequestsPerWindow: requestsPerWindow,
-    massiveBudgetWindowMs: windowMs,
-    massiveTraderReservedRequests: reservedPriorityRequests,
-    twelveDataRequestsPerWindow: config.twelveDataRequestsPerWindow,
-    twelveDataBudgetWindowMs: config.twelveDataBudgetWindowMs,
-  });
-}
+// Probe diagnostics use only the global abuse-protection interval, never provider-plan quotas.
+export function marketProbeSpacingMs(): number { return config.marketProbeIntervalMs; }
 
 const supportedMarkets = MARKET_UNIVERSE.filter((market) => market.isActive && isProviderSupportedMarket(market));
 // Every asset class with a real adapter and mapping is probeable; diagnostics are not crypto-only.
@@ -67,6 +56,73 @@ const statuses = new Map<string, MarketAvailability>(MARKET_UNIVERSE.filter((mar
   }];
 }));
 let probeInProgress: Promise<MarketAvailability[]> | null = null;
+let healthCheckQueue = Promise.resolve();
+let nextHealthCheckAt = 0;
+const healthCheckedAt = new Map<string, number>();
+const inFlightHealthChecks = new Map<string, Promise<void>>();
+
+export interface MarketReadiness { symbol: string; state: 'Ready' | 'Not ready'; reason: string | null; checkedAt: number | null }
+
+// Present a plain user state while retaining detailed timeframe diagnostics for administrators.
+export function getMarketReadiness(symbol: string): MarketReadiness {
+  const market = statuses.get(symbol);
+  const ready = market?.status === 'verified';
+  const failedFrame = market?.timeframes?.find((frame) => frame.status !== 'verified');
+  const reason = failedFrame ? `${failedFrame.timeframe}: ${failedFrame.reason ?? failedFrame.status}` : market?.reason ?? 'No provider check has been completed.';
+  return { symbol, state: ready ? 'Ready' : 'Not ready', reason: ready ? null : reason, checkedAt: market?.checkedAt ?? null };
+}
+
+// Use the shared candle cache and a serialized server limiter to check every entry timeframe on demand.
+export async function ensureMarketReadiness(symbols: readonly string[]): Promise<MarketReadiness[]> {
+  const uniqueSymbols = [...new Set(symbols)];
+  for (const symbol of uniqueSymbols) await ensureOneMarketReady(symbol);
+  return uniqueSymbols.map(getMarketReadiness);
+}
+
+async function waitForHealthCheckSlot(): Promise<void> {
+  const previous = healthCheckQueue;
+  let release!: () => void;
+  healthCheckQueue = new Promise<void>((resolve) => { release = resolve; });
+  await previous;
+  try {
+    const delay = Math.max(0, nextHealthCheckAt - Date.now());
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    nextHealthCheckAt = Date.now() + marketProbeSpacingMs();
+  } finally { release(); }
+}
+
+async function ensureOneMarketReady(symbol: string): Promise<void> {
+  const inFlight = inFlightHealthChecks.get(symbol);
+  if (inFlight) return inFlight;
+  const check = refreshOneMarketReadiness(symbol);
+  inFlightHealthChecks.set(symbol, check);
+  try { await check; }
+  finally { inFlightHealthChecks.delete(symbol); }
+}
+
+async function refreshOneMarketReadiness(symbol: string): Promise<void> {
+  const lastCheck = healthCheckedAt.get(symbol) ?? 0;
+  if (Date.now() - lastCheck < 30_000) return;
+  const market = MARKET_UNIVERSE.find((item) => item.symbol === symbol);
+  if (!market || !providerSupport(market).supported) return;
+  healthCheckedAt.set(symbol, Date.now());
+  for (const timeframe of requiredTimeframes) {
+    await waitForHealthCheckSlot();
+    try {
+      const series = await fetchMarketData(symbol, timeframe, 60);
+      const closed = selectClosedCandles(series.candles, timeframe, Date.now(), traderConfig.CLOSE_GRACE_MS);
+      const latest = closed.at(-1);
+      const ageMs = latest ? Math.max(0, Date.now() - (latest.time + candleSeconds(timeframe, latest.time)) * 1000) : null;
+      const fresh = !series.stale && hasFreshClosedCandleData(series.candles, timeframe, Date.now(), config.marketDataMaxStaleTtlMultiplier, market);
+      recordProviderTimeframeAvailability(symbol, timeframe, series.candles.length, closed.length,
+        latest ? new Date(latest.time * 1000).toISOString() : null, ageMs, !fresh);
+    } catch (error) {
+      if (error instanceof MarketDataProviderError && error.status === 404) recordProviderUnavailable(symbol, timeframe);
+      else recordProviderTimeframeError(symbol, timeframe, error instanceof MarketDataProviderError && error.status === 429
+        ? 'rate-limited' : error instanceof Error && /timeout|timed out/i.test(error.message) ? 'timeout' : 'provider-or-validation-error');
+    }
+  }
+}
 
 export class MarketProbeInProgressError extends Error {
   constructor() {
@@ -85,10 +141,10 @@ export function getMarketAvailability(): MarketAvailability[] {
 function aggregateAvailability(timeframes: TimeframeProbeResult[]): AvailabilityStatus {
   if (!timeframes.length) return 'unverified';
   if (requiredTimeframes.every((required) => timeframes.some((result) => result.timeframe === required && result.status === 'verified'))) return 'verified';
-  if (timeframes.some((result) => result.status === 'verified' || result.status === 'partially_verified')) return 'partially_verified';
-  if (requiredTimeframes.every((required) => timeframes.some((result) => result.timeframe === required && result.status === 'unavailable'))) return 'unavailable';
-  if (timeframes.some((result) => result.status === 'error')) return 'error';
   if (timeframes.some((result) => result.status === 'stale')) return 'stale';
+  if (timeframes.some((result) => result.status === 'error')) return 'error';
+  if (requiredTimeframes.every((required) => timeframes.some((result) => result.timeframe === required && result.status === 'unavailable'))) return 'unavailable';
+  if (timeframes.some((result) => result.status === 'verified' || result.status === 'partially_verified')) return 'partially_verified';
   if (timeframes.some((result) => result.status === 'unavailable')) return 'partially_verified';
   return 'unverified';
 }
@@ -178,6 +234,8 @@ export function recordProviderTimeframeError(symbol: string, timeframe: Timefram
 
 // Restore unknown-by-default process state between isolated availability tests.
 export function resetMarketAvailabilityForTests(): void {
+  healthCheckedAt.clear();
+  nextHealthCheckAt = 0;
   for (const market of MARKET_UNIVERSE.filter((instrument) => instrument.isActive)) {
     const current = statuses.get(market.symbol)!;
     statuses.set(market.symbol, { ...current, status: 'unverified', checkedAt: null, timeframes: undefined,
@@ -192,12 +250,10 @@ export async function probeAllMarkets(
   if (probeInProgress) throw new MarketProbeInProgressError();
   const configuredMarkets = probeableMarkets.filter((market) => symbols.includes(market.symbol));
   probeInProgress = (async () => {
-    let hasRequested = false;
     for (const market of configuredMarkets) {
       const timeframes: TimeframeProbeResult[] = [];
       for (const timeframe of requiredTimeframes) {
-        if (hasRequested) await sleep(providerProbeSpacingMs(market.provider, config));
-        hasRequested = true;
+        await sleep(marketProbeSpacingMs());
         try {
           const result = await probeMarketData(market.symbol, timeframe, 60);
           const enoughClosed = result.closedCandleCount >= 50;

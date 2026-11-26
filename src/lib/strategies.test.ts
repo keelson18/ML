@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getStrategy, runStrategy } from './strategies';
+import { getStrategy, runStrategy, STRATEGY_REGISTRY } from './strategies';
 import type { Candle } from './types';
 
 function risingCandles(count: number): Candle[] {
@@ -20,6 +20,17 @@ describe('versioned configurable live strategies', () => {
     expect(defaults[0]?.strategyVersion).toBe('1.1.0');
   });
 
+  // A confirmed swing-low sweep near 100 keeps the wick threshold price-scale independent.
+  it('detects a stop-run rejection with a proportional lower-wick threshold', () => {
+    const candles = Array.from({ length: 30 }, (_, index) => ({
+      time: index * 3600, open: 100, high: 101, low: 99.5, close: 100, volume: 10,
+    }));
+    candles[25] = { ...candles[25]!, low: 98 };
+    candles[29] = { ...candles[29]!, open: 99.4, low: 97.5, close: 99.5 };
+
+    expect(runStrategy(candles, '1h', 'stop-run-reversal').map((signal) => signal.side)).toEqual(['buy']);
+  });
+
   it('rejects unsupported, malformed, and incompatible configurations', () => {
     const candles = risingCandles(80);
     expect(runStrategy(candles, '1h', 'mean-reversion', { ignored: 5 })).toEqual([]);
@@ -35,6 +46,17 @@ describe('versioned configurable live strategies', () => {
       expect(strategy?.version).toBe('1.1.0');
       expect(strategy?.timeframes.length).toBeGreaterThan(0);
       expect(Object.keys(strategy?.defaultParameters ?? {}).length).toBeGreaterThan(0);
+    }
+  });
+
+  // Declared numeric strategy inputs must be read by the detector or passed to its shared implementation.
+  it('does not publish strategy parameters that detectors ignore', () => {
+    for (const strategy of STRATEGY_REGISTRY) {
+      const detector = strategy.detect.toString();
+      if (detector.includes('trendFollowingStrategy.detect')) continue;
+      for (const parameter of Object.keys(strategy.defaultParameters)) {
+        expect(detector).toContain(`.${parameter}`);
+      }
     }
   });
 

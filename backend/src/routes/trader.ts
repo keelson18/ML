@@ -9,7 +9,7 @@ import { getSupabaseClientWithToken } from '../db';
 import { config } from '../config';
 import { fetchMarketData, getCachedCandleFreshness, isTimeframe } from '../services/marketDataService';
 import { buildBotStatus } from '../services/botStatus';
-import { getMarketAvailability, type MarketAvailability } from '../services/marketAvailability';
+import { ensureMarketReadiness, getMarketAvailability, getMarketReadiness, type MarketAvailability } from '../services/marketAvailability';
 import { traderConfig } from '../trader/config';
 import { createTradePlan, rankPlannerResults } from '../trader/planner';
 import { getAccount, listStoredTradePlans, storeTradePlan } from '../services/paperTradingService';
@@ -19,7 +19,7 @@ import { candleIndex, candleSeconds, isClosed, selectClosedCandles } from '../tr
 import { hasFreshClosedCandleData } from '../trader/market-data-quality';
 import { reconcilePaperAccount } from '../trader/decision-ledger';
 import { getSupabaseClient } from '../db';
-import { paperAutopilotScheduler, isAutopilotSymbol, type PaperAutopilotConfig } from '../autonomy/paper-autopilot';
+import { paperAutopilotScheduler, configuredAutopilotSymbols, isAutopilotSymbol, type PaperAutopilotConfig } from '../autonomy/paper-autopilot';
 import { getBlockedMarketSymbols } from '../services/marketRestrictions';
 
 const listQuery = z.object({ status: z.enum(['WATCHING', 'ARMED', 'PENDING_ORDER', 'OPEN', 'MANAGING', 'CLOSED']).optional() }).strict();
@@ -65,10 +65,16 @@ export async function traderRoutes(app: FastifyInstance) {
     if (error) return reply.code(503).send({ error: 'Autopilot settings are unavailable; apply the paper core migration.' });
     const { data: limits } = await getSupabaseClientWithToken(request.accessToken).rpc('get_paper_autopilot_limits');
     const blockedSymbols = await getBlockedMarketSymbols(MARKET_UNIVERSE.map((market) => market.symbol));
-    const availableSymbols = MARKET_UNIVERSE.filter((market) => isAutopilotSymbol(market.symbol) && !blockedSymbols.has(market.symbol)).map((market) => market.symbol);
+    // Refresh only this account's selected markets; shared cache and health limiter bound provider work.
+    await ensureMarketReadiness(((data?.symbols ?? []) as string[]).filter((symbol) => !blockedSymbols.has(symbol)));
+    const readinessSymbols = configuredAutopilotSymbols(MARKET_UNIVERSE.map((market) => market.symbol));
+    const availableSymbols = readinessSymbols.filter((symbol) => !blockedSymbols.has(symbol));
+    const marketReadiness = readinessSymbols.map((symbol) => blockedSymbols.has(symbol)
+      ? { symbol, state: 'Not ready' as const, reason: 'Blocked by an administrator.', checkedAt: null }
+      : getMarketReadiness(symbol));
     return { enabled: Boolean(data?.enabled), symbols: data?.symbols ?? defaultAutopilotSymbols.filter((symbol) => availableSymbols.includes(symbol)),
       pausedReason: data?.paused_reason ?? null, lastRunAt: data?.last_run_at ?? null,
-      availableSymbols,
+      availableSymbols, marketReadiness,
       maxSymbolsPerUser: Number((limits as { maxSymbolsPerUser?: number } | null)?.maxSymbolsPerUser ?? 0) };
   });
 
@@ -81,6 +87,7 @@ export async function traderRoutes(app: FastifyInstance) {
     if (!request.accessToken || !request.authenticatedUserId) return reply.code(401).send({ error: 'Authentication required.' });
     if (new Set(parsed.data.symbols).size !== parsed.data.symbols.length) return reply.code(400).send({ error: 'Symbols must be unique.' });
     const blockedSymbols = await getBlockedMarketSymbols(parsed.data.symbols);
+    if (parsed.data.enabled) await ensureMarketReadiness(parsed.data.symbols.filter((symbol) => !blockedSymbols.has(symbol)));
     const unavailable = parsed.data.symbols.filter((symbol) => !isAutopilotSymbol(symbol)
       || blockedSymbols.has(symbol)
       || getMarketAvailability().find((candidate) => candidate.symbol === symbol)?.status !== 'verified');
@@ -90,7 +97,8 @@ export async function traderRoutes(app: FastifyInstance) {
         if (!market) return `${symbol}: unknown instrument`;
         if (blockedSymbols.has(symbol)) return `${symbol}: blocked by an administrator`;
         if (!isProviderSupportedMarket(market)) return `${symbol}: ${paperEligibilityReason(market)}`;
-        return `${symbol}: provider availability is not verified`;
+        const readiness = getMarketReadiness(symbol);
+        return `${symbol}: Not ready${readiness.reason ? `: ${readiness.reason}` : ': provider data check is incomplete'}`;
       });
       return reply.code(409).send({ error: `Autopilot requires active, verified, USD-settled markets: ${reasons.join('; ')}.` });
     }
@@ -101,7 +109,8 @@ export async function traderRoutes(app: FastifyInstance) {
       .send({ error: error.message.includes('Global autopilot symbol limit') ? error.message : 'Autopilot settings could not be saved; verify that migrations are applied.' });
     const row = (Array.isArray(data) ? data[0] : data) as PaperAutopilotConfig | null;
     if (!row) return reply.code(503).send({ error: 'Autopilot settings could not be saved; verify that migrations are applied.' });
-    return { enabled: row.enabled, symbols: row.symbols, pausedReason: row.paused_reason, lastRunAt: row.last_run_at };
+    return { enabled: row.enabled, symbols: row.symbols, pausedReason: row.paused_reason, lastRunAt: row.last_run_at,
+      marketReadiness: row.symbols.map(getMarketReadiness) };
   });
 
   app.post('/api/v1/trader/autopilot/run', {
@@ -151,7 +160,7 @@ export async function traderRoutes(app: FastifyInstance) {
       const staleSymbols: string[] = [];
       await Promise.all(open.map(async (position) => {
         try {
-          const data = await fetchMarketData(position.symbol, '1m', 2, { priority: true });
+          const data = await fetchMarketData(position.symbol, '1m', 2);
           const now = Date.now();
           const closed = selectClosedCandles(data.candles, '1m', now, traderConfig.CLOSE_GRACE_MS).at(-1);
           const closeAt = closed ? (closed.time + candleSeconds('1m', closed.time)) * 1000 : Number.NaN;
@@ -280,16 +289,16 @@ export async function traderRoutes(app: FastifyInstance) {
       try {
         const triggerTimeframe = traderConfig.TRIGGER_TIMEFRAMES[0] as Timeframe;
         const [daily, fourHour, setup, trigger] = await Promise.all([
-          fetchMarketData(market.symbol, '1d', 100, { priority: true }),
-          fetchMarketData(market.symbol, '4h', 100, { priority: true }),
-          fetchMarketData(market.symbol, traderConfig.SETUP_TIMEFRAME, 100, { priority: true }),
-          fetchMarketData(market.symbol, triggerTimeframe, 100, { priority: true }),
+          fetchMarketData(market.symbol, '1d', 100),
+          fetchMarketData(market.symbol, '4h', 100),
+          fetchMarketData(market.symbol, traderConfig.SETUP_TIMEFRAME, 100),
+          fetchMarketData(market.symbol, triggerTimeframe, 100),
         ]);
         if (traderConfig.STALE_DATA_BLOCKS_ENTRIES && (daily.stale || fourHour.stale || setup.stale || trigger.stale
-          || !hasFreshClosedCandleData(daily.candles, '1d')
-          || !hasFreshClosedCandleData(fourHour.candles, '4h')
-          || !hasFreshClosedCandleData(setup.candles, traderConfig.SETUP_TIMEFRAME as Timeframe)
-          || !hasFreshClosedCandleData(trigger.candles, triggerTimeframe))) continue;
+          || !hasFreshClosedCandleData(daily.candles, '1d', Date.now(), config.marketDataMaxStaleTtlMultiplier, market)
+          || !hasFreshClosedCandleData(fourHour.candles, '4h', Date.now(), config.marketDataMaxStaleTtlMultiplier, market)
+          || !hasFreshClosedCandleData(setup.candles, traderConfig.SETUP_TIMEFRAME as Timeframe, Date.now(), config.marketDataMaxStaleTtlMultiplier, market)
+          || !hasFreshClosedCandleData(trigger.candles, triggerTimeframe, Date.now(), config.marketDataMaxStaleTtlMultiplier, market))) continue;
         const dailyCandles = closedCandles(daily.candles, '1d');
         const fourHourCandles = closedCandles(fourHour.candles, '4h');
         const setupCandles = closedCandles(setup.candles, traderConfig.SETUP_TIMEFRAME);

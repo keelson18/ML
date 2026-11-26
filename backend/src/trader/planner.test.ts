@@ -1,5 +1,5 @@
 // Confirms the planner defaults to no plan when timeframe evidence is incomplete.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Candle } from '../../../src/lib/types';
 import { createTradePlan, detectTrendPullbackSetup, rankPlannerResults, stablePlanId } from './planner';
 import { config } from '../config';
@@ -36,6 +36,27 @@ describe('Trader Desk planner', () => {
     expect(detectTrendPullbackSetup(setup, { low: 99, high: 100 }, 98)).toMatchObject({ valid: true, reason: expect.stringContaining('closed 1h') });
     setup[49] = { ...setup[49]!, low: 97 };
     expect(detectTrendPullbackSetup(setup, { low: 99, high: 100 }, 98)).toMatchObject({ valid: false, reason: expect.stringContaining('invalidation') });
+  });
+
+  // Historical planning uses the replayed trigger close, even when the current session is closed.
+  it('evaluates the market session at the replayed trigger candle close', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-07T02:00:00Z'));
+    try {
+      const triggerClose = Date.parse('2026-10-07T15:00:00Z') / 1000;
+      const result = createTradePlan({
+        accountId: 'account-1', symbol: 'AAPL',
+        htfCandles: {
+          '1d': alignedBars(50, 86_400, Date.parse('2026-10-06T00:00:00Z') / 1000),
+          '4h': alignedBars(50, 14_400, Date.parse('2026-10-07T08:00:00Z') / 1000),
+        },
+        setupCandles: alignedBars(50, 3_600, triggerClose - 3_600),
+        triggerCandles: alignedBars(50, 900, triggerClose - 900), datasetId: 'historical-session',
+      });
+      expect(result.reason).not.toContain('Outside the configured market session.');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rejects a 1h setup snapshot that closes after the available 15m trigger candle', () => {

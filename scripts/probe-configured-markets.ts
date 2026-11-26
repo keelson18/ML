@@ -5,12 +5,6 @@ import type { Timeframe } from '../src/lib/types';
 import { selectClosedCandles, candleSeconds } from '../backend/src/trader/candle-math';
 import { traderConfig } from '../backend/src/trader/config';
 import { hasFreshClosedCandleData } from '../backend/src/trader/market-data-quality';
-import { providerRequestSpacingMs } from '../backend/src/autonomy/paper-autopilot';
-
-function providerSpacingMs(provider: string): number {
-  if (provider === 'massive') return providerRequestSpacingMs();
-  return Math.max(config.marketProbeIntervalMs, Math.ceil(config.twelveDataBudgetWindowMs / config.twelveDataRequestsPerWindow));
-}
 
 const timeframes = [...new Set([
   ...traderConfig.HTF_TIMEFRAMES,
@@ -77,7 +71,7 @@ for (const symbol of autonomySymbols) {
       failed = true;
     }
     if (symbol !== autonomySymbols.at(-1) || timeframe !== timeframes.at(-1)) {
-      await new Promise((resolve) => setTimeout(resolve, providerSpacingMs(market.provider)));
+      await new Promise((resolve) => setTimeout(resolve, config.marketProbeIntervalMs));
     }
   }
 }

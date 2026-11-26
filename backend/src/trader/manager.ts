@@ -27,6 +27,9 @@ export function managePaperPosition(input: {
   swingHigh?: number;
   thesisInvalidatedAt?: string;
   feeRate?: number;
+  // Run-specific controls are optional; live paper management keeps current config defaults.
+  trailingStopEnabled?: boolean;
+  timeStopBars?: number;
 }): ManagementResult {
   const { position, candle } = input;
   if (position.status !== 'open') return { position, exits: [], actions: [] };
@@ -100,7 +103,7 @@ export function managePaperPosition(input: {
         actions.push(`Stop moved to fee-adjusted break-even after +${traderConfig.BREAK_EVEN_R}R.`);
       }
     }
-    if (favorableR >= traderConfig.TRAIL_START_R && positive(input.atr)) {
+    if ((input.trailingStopEnabled ?? true) && favorableR >= traderConfig.TRAIL_START_R && positive(input.atr)) {
       const atrStop = position.side === 'buy'
         ? candle.close - input.atr * traderConfig.TRAILING_ATR_MULTIPLE
         : candle.close + input.atr * traderConfig.TRAILING_ATR_MULTIPLE;
@@ -119,7 +122,7 @@ export function managePaperPosition(input: {
     const progressR = position.side === 'buy'
       ? (candle.close - position.entryPrice) / initialRisk
       : (position.entryPrice - candle.close) / initialRisk;
-    if ((updated.barsHeld ?? 0) >= traderConfig.TIME_STOP_BARS && progressR < traderConfig.TIME_STOP_MIN_PROGRESS_R) {
+    if ((updated.barsHeld ?? 0) >= (input.timeStopBars ?? traderConfig.TIME_STOP_BARS) && progressR < traderConfig.TIME_STOP_MIN_PROGRESS_R) {
       exits.push({ quantity: remaining, price: candle.close, reason: 'time-stop' });
       return { position: { ...updated, quantity: 0, status: 'closed' }, exits, actions: [...actions, 'Time stop closed a position without sufficient progress.'] };
     }

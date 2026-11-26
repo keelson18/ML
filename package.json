@@ -18,6 +18,7 @@
     "check:ui-layout": "node scripts/check-ui-layout.mjs",
     "check:priority-test-stubs": "node scripts/check-priority-test-stubs.mjs",
     "probe:markets": "tsx scripts/probe-configured-markets.ts",
+    "validate:historical-csv": "tsx scripts/validate-historical-csv.ts",
     "check:migration-versions": "node scripts/check-migration-versions.mjs",
     "backend": "tsx backend/src/server.ts",
     "build": "vite build",

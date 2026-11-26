@@ -6,7 +6,6 @@ describe('live feed configuration', () => {
     const config = parseLiveFeedConfig();
     expect(config).toMatchObject({
       enabled: false,
-      coinbase: { enabled: true, maxSymbols: 20 },
       twelveData: { enabled: true, maxSymbols: 8 },
       maxClients: 100,
       staleMs: 10_000,

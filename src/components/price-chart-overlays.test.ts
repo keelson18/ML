@@ -1,10 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import type { Candle } from '../lib/types';
-import { movingAverageOverlay, planOverlays, toLineWidth } from './price-chart-overlays';
+import { movingAverageOverlay, planOverlays, signalMarkersOverlay, toLineWidth } from './price-chart-overlays';
 
 const colors = { primary: '#3b82f6', success: '#22c55e', danger: '#ef4444' };
 
 describe('price chart overlays', () => {
+  it('marks grouped signals at the supplied closed candle time', () => {
+    const overlay = signalMarkersOverlay([
+      { strategy: 'Trend Following', side: 'buy', confidence: 0.7, reason: 'Uptrend' },
+      { strategy: 'Bullish Engulfing', side: 'buy', confidence: 0.6, reason: 'Pattern' },
+      { strategy: 'Triangle', side: 'neutral', confidence: 0.5, reason: 'Pending breakout' },
+      { strategy: 'Mean Reversion', side: 'sell', confidence: 0.55, reason: 'Downside' },
+    ], 1_767_225_600, colors);
+
+    expect(overlay).toEqual({ type: 'markers', data: [
+      { time: 1_767_225_600, position: 'belowBar', shape: 'arrowUp', color: colors.success, text: 'BUY × 2' },
+      { time: 1_767_225_600, position: 'aboveBar', shape: 'arrowDown', color: colors.danger, text: 'SELL × 1' },
+      { time: 1_767_225_600, position: 'inBar', shape: 'circle', color: colors.primary, text: 'NEUTRAL × 1' },
+    ] });
+    expect(signalMarkersOverlay([], 1_767_225_600, colors)).toBeNull();
+    expect(signalMarkersOverlay([{ strategy: 'Signal', side: 'buy', confidence: 0.5, reason: 'test' }], null, colors)).toBeNull();
+  });
+
   it('produces an empty plan without overlays', () => {
     expect(planOverlays(undefined, colors)).toEqual({ lines: [], markers: [], priceLines: [] });
     expect(planOverlays([], colors)).toEqual({ lines: [], markers: [], priceLines: [] });

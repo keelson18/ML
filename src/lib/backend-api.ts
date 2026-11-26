@@ -167,6 +167,8 @@ export interface MarketDataResponse {
   candles: Candle[];
   fetchedAt: number;
   stale: boolean;
+  marketDataStatus: 'LIVE' | 'DELAYED' | 'MARKET CLOSED' | 'OFFLINE';
+  lastUpdateAt: number | null;
 }
 
 export async function downloadPersonalDataExport(): Promise<Blob> {
@@ -249,8 +251,8 @@ export interface AdminOverview {
     accounting: AdminHealthTile & { checkedAccounts: number; brokenAccounts: number };
   };
   scheduler: AdminHealthTile & { state: 'stopped' | 'starting' | 'running' | 'paused' | 'degraded' | 'blocked' | 'failed'; enabled: boolean; entriesEnabled: boolean; running: boolean; cycleInProgress: boolean; lastCycleAt: string | null; activeLeaseCount: number; leaseContentionCount: number; leaseClaimFailureCount: number; leaseRenewalFailureCount: number; lastBoundaries: Record<string, number>; nextScheduledAt: string | null; lastError: string | null };
-  providers: Array<AdminHealthTile & { provider: 'Massive' | 'Twelve Data'; quota: number; windowMs: number; usedInWindow: number; queued: number; backoffUntil: string | null; last429At: string | null }>;
-  feeds: Array<AdminHealthTile & { feed: 'Coinbase' | 'Twelve Data'; subscribedSymbols: number; connectedClients: number; droppedUpdates: number; reconnects: number; gaps: number; lastTickAgeMs: number | null }>;
+  providers: Array<AdminHealthTile & { provider: 'Massive' | 'Twelve Data'; backoffUntil: string | null; last429At: string | null }>;
+  feeds: Array<AdminHealthTile & { feed: 'Twelve Data'; subscribedSymbols: number; connectedClients: number; droppedUpdates: number; reconnects: number; gaps: number; lastTickAgeMs: number | null }>;
   freshness: Array<{ symbol: string; timeframe: string; status: AdminHealthTile['status']; reason: string; checkedAt: string; newestClosedCandleAt: string | null; ageMs: number | null }>;
   autopilot: AdminHealthTile & { enrolledAccounts: number; pausedAccounts: number; pausedReasons: string[]; symbolsInUse: number; symbolCap: number };
   auditDenials24h: AdminHealthTile & { count: number };
@@ -301,25 +303,6 @@ export async function fetchMarketAvailability(admin = false): Promise<MarketAvai
   return payload.markets;
 }
 
-export interface ProviderBudgetStatus {
-  requestsPerWindow: number;
-  windowMs: number;
-  reservedForPriority: number;
-  usedInWindow: number;
-  queued: number;
-  backoffUntil: string | null;
-  last429At: string | null;
-  usedToday: number | null;
-  dailyRequests: number | null;
-  reservedForPriorityDaily: number;
-  standardRemaining: number;
-  standardDailyRemaining: number | null;
-}
-
-export async function fetchMarketBudgets(): Promise<{ massive: ProviderBudgetStatus; twelveData: ProviderBudgetStatus }> {
-  return authenticatedBackendRequest('/api/v1/admin/markets/budget');
-}
-
 export async function probeMarkets(symbol: string): Promise<MarketAvailabilityRecord[]> {
   const payload = await authenticatedBackendRequest<{ markets: MarketAvailabilityRecord[] }>('/api/v1/admin/markets/probe', { method: 'POST', body: JSON.stringify({ symbol }) });
   return payload.markets;
@@ -347,6 +330,59 @@ export async function updateMarketAccessRestriction(symbol: string, blocked: boo
 export async function fetchCanonicalMarketData(symbol: string, timeframe: Timeframe, limit = 1000): Promise<MarketDataResponse> {
   const query = new URLSearchParams({ timeframe, limit: String(limit) });
   return authenticatedBackendRequest<MarketDataResponse>(`/api/v1/market/candles/${encodeURIComponent(symbol)}?${query}`);
+}
+
+// These controls mirror the validated, server-executed paper replay request.
+export interface BacktestSettings {
+  symbol: string; timeframe: '15m'; initialEquity: number; riskPercent: number; feeRate: number; slippageRate: number;
+  minTargetR: number; timeStopBars: number; minimumTradesForStats: number;
+}
+export interface BacktestRequest extends Omit<BacktestSettings, 'symbol' | 'minTargetR' | 'minimumTradesForStats'> {
+  strategy: 'trend-pullback'; symbol: string; start: string; end: string;
+  // Avoid the extra seeded research replay unless explicitly requested.
+  stopAtrMultiple: number; targetR: number; trailingStopEnabled: boolean; randomBaseline?: boolean;
+}
+export interface BacktestTrade {
+  positionId: string; planId: string; symbol: string; entryTime: number; exitTime: number; entryPrice: number; exitPrice: number;
+  quantity: number; barsHeld: number; fees: number; slippage: number; pnlAfterCosts: number; rMultipleAfterCosts: number;
+  maeR: number | null; mfeR: number | null; exitReason: string;
+  exits: Array<{ time: number; price: number; quantity: number; fees: number; slippage: number; pnlAfterCosts: number; reason: string }>;
+}
+export interface BacktestResult {
+  datasetId: string; configHash: string; engineVersions: Record<string, string>; barsProcessed: number;
+  trades: BacktestTrade[]; openPositions: Array<{ position: { id: string; planId?: string; symbol: string; side: string; entryPrice: number;
+    quantity: number; stopLoss?: number; takeProfit?: number; entryFee?: number; entrySlippage?: number; openedAt: string }; exits: BacktestTrade['exits'] }>;
+  equityCurve: Array<{ barIndex: number; time: number; balance: number; equity: number | null; unrealizedPnl: number | null; missingMarkSymbols: string[] }>;
+  finalPlans: Array<{ id: string; status: string; invalidation: number; targets: Array<{ price: number; fractionOfPosition: number }>;
+    lastReason?: string; thesis: string }>;
+  shadowSignals: Array<{ barIndex: number; planId: string; reason: string }>;
+  source: { provider: string; sourceInstrument: string; dataHash: string; codeRevision: string; range: { start: number; end: number };
+    coverage: Record<string, { start: number; end: number; bars: number; warmupBars: number; gaps: number; flatBars: number; volumeProvided: boolean }>;
+    barsTested: number; priceCandles: Candle[] };
+  randomBaseline?: { runs: number; returnPct: number | null; maxDrawdownPct: number | null; positionsPerRun: number | null; unavailableReason: string | null };
+}
+export interface BacktestRun {
+  id: string; request: BacktestRequest; status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'; progress: number;
+  result: BacktestResult | null; error_code: string | null; created_at: string; started_at: string | null; finished_at: string | null; updated_at: string;
+}
+
+// Load server-selected per-run defaults rather than hardcoding provider costs or risk settings in the browser.
+export async function fetchBacktestSettings(symbol: string): Promise<BacktestSettings> {
+  return authenticatedBackendRequest<BacktestSettings>(`/api/v1/backtests/defaults/${encodeURIComponent(symbol)}`);
+}
+export async function createBacktestRun(input: BacktestRequest): Promise<{ id: string; status: 'queued' }> {
+  return authenticatedBackendRequest<{ id: string; status: 'queued' }>('/api/v1/backtests', { method: 'POST', body: JSON.stringify(input) });
+}
+export async function fetchBacktestRun(id: string): Promise<BacktestRun> {
+  return authenticatedBackendRequest<BacktestRun>(`/api/v1/backtests/${encodeURIComponent(id)}`);
+}
+// Load saved caller-owned runs for the tester's run comparison view.
+export async function fetchBacktestRuns(): Promise<BacktestRun[]> {
+  const response = await authenticatedBackendRequest<{ runs: BacktestRun[] }>('/api/v1/backtests');
+  return response.runs;
+}
+export async function cancelBacktestRun(id: string): Promise<{ id: string; status: string }> {
+  return authenticatedBackendRequest<{ id: string; status: string }>(`/api/v1/backtests/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
 }
 
 export async function fetchPaperAccount(): Promise<PaperAccount> {
@@ -394,23 +430,6 @@ export async function refreshTraderPlans(): Promise<{ plans: TraderPlan[]; watch
   return authenticatedBackendRequest('/api/v1/trader/plans/refresh', { method: 'POST' });
 }
 
-export interface ResearchExperimentRegistration {
-  name: string;
-  hypothesis: string;
-  datasetId: string;
-  parameters: { setupType: string; testStartTime: number; transactionCostRate: number; slippageRate: number };
-}
-
-export async function registerResearchExperiment(input: ResearchExperimentRegistration): Promise<{ id: string; status: string }> {
-  return authenticatedBackendRequest('/api/v1/research/experiments', { method: 'POST', body: JSON.stringify(input) });
-}
-
-export async function runResearchExperiment(id: string, symbol: string): Promise<Record<string, unknown>> {
-  return authenticatedBackendRequest(`/api/v1/research/experiments/${encodeURIComponent(id)}/run`, {
-    method: 'POST', body: JSON.stringify({ symbol, timeframe: '15m', historyLimit: 1000 }),
-  });
-}
-
 export interface TraderAutopilotSettings {
   enabled: boolean;
   symbols: string[];
@@ -418,6 +437,7 @@ export interface TraderAutopilotSettings {
   lastRunAt: string | null;
   availableSymbols?: string[];
   maxSymbolsPerUser?: number;
+  marketReadiness?: Array<{ symbol: string; state: 'Ready' | 'Not ready'; reason: string | null; checkedAt: number | null }>;
 }
 
 export interface BackendHealth {

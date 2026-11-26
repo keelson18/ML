@@ -129,7 +129,7 @@ describe('internal ML maintenance market-data route', () => {
       candles: [{ time: 1 }],
       dataset: { id: 'dataset-1', provider: 'twelvedata', quoteCurrency: 'USD', sourceInstrument: 'BTC/USD' },
     });
-    expect(serviceMocks.fetchMarketData).toHaveBeenCalledWith('BTCUSD', '1h', 1000, { priority: true });
+    expect(serviceMocks.fetchMarketData).toHaveBeenCalledWith('BTCUSD', '1h', 1000);
     await app.close();
   });
 });

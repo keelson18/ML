@@ -26,6 +26,8 @@ import { readJsonSafe } from '../../shared/http';
 import { createHash } from 'node:crypto';
 import { isSupabaseServerKey } from './utils/supabase-server-key';
 import { traderConfig } from './trader/config';
+import { backtestRoutes } from './routes/backtests';
+import { BacktestRunner } from './trader/backtest-runner';
 
 // Allowed CORS origins from env, defaults to local dev
 function allowedOrigins(): string[] {
@@ -166,12 +168,13 @@ export function buildServer() {
   });
   registerAuthGuards(app);
   app.addHook('preHandler', async (request, reply) => {
-    if (process.env.NODE_ENV !== 'test' && (request.url.startsWith('/api/v1/trader') || request.url.startsWith('/api/v1/paper'))) {
+    if (process.env.NODE_ENV !== 'test' && (request.url.startsWith('/api/v1/trader') || request.url.startsWith('/api/v1/paper') || request.url.startsWith('/api/v1/backtests'))) {
       const schema = await readSchemaHealth();
       if (!schema.ok) return reply.code(503).send({ error: schemaFailureMessage(schema) });
     }
   });
   const pipeline = new AutonomousPipeline({ enableExecution: false });
+  const backtestRunner = new BacktestRunner((message, detail) => app.log.warn({ detail }, message));
 
   void app.register(cors, { origin: allowedOrigins() });
   void app.register(decisionRoutes, pipeline);
@@ -180,6 +183,7 @@ export function buildServer() {
   void app.register(positionRoutes);
   void app.register(marketAvailabilityRoutes);
   void app.register(traderRoutes);
+  void app.register(backtestRoutes);
   void app.register(coachContextRoutes);
   void app.register(mlRoutes);
   void app.register(adminUserRoutes);
@@ -200,11 +204,11 @@ export function buildServer() {
     paperLedger: await readAccountPaperLedgerHealth(request.authenticatedUserId!),
   }));
   app.get('/api/v1/system/health', { preHandler: app.requireAdmin }, healthResponse);
-  return { app, pipeline };
+  return { app, pipeline, backtestRunner };
 }
 
 export async function startServer() {
-  const { app, pipeline } = buildServer();
+  const { app, pipeline, backtestRunner } = buildServer();
   const scheduler = paperAutopilotScheduler;
   const port = Number(process.env.AUTONOMY_PORT ?? process.env.PORT ?? 8787);
   try {
@@ -229,12 +233,13 @@ export async function startServer() {
   if (!schema.ok) app.log.error({ missing: schema.missing, failure: schema.failure }, 'Database readiness failed; trading routes and scheduler are fail-closed');
   if (process.env.NODE_ENV !== 'test' && schema.ok) {
     scheduler.start();
+    backtestRunner.start();
     if (!config.autonomousTradingEnabled) app.log.info('Paper worker is active for existing-position management; new entries are disabled.');
   }
-  const shutdown = async () => { scheduler.stop(); await app.close(); };
+  const shutdown = async () => { scheduler.stop(); backtestRunner.stop(); await app.close(); };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
-  return { app, pipeline, scheduler };
+  return { app, pipeline, scheduler, backtestRunner };
 }
 
 if (process.env.NODE_ENV !== 'test') {

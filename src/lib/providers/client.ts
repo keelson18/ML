@@ -9,9 +9,28 @@ const POLL_INTERVALS: Record<MarketDataProvider, number> = {
   twelvedata: 30_000,
 };
 
-export function shouldEmitLatestCandle(lastSeenTime: number | undefined, latestTime: number | undefined): boolean {
+// Emit the forming bar again only when its timestamp or OHLCV values changed.
+export function shouldEmitLatestCandle(lastSeenTime: number | undefined, latestTime: number | undefined, lastCandle?: Candle, latestCandle?: Candle): boolean {
   if (latestTime === undefined) return false;
-  return lastSeenTime === undefined || latestTime > lastSeenTime;
+  if (lastSeenTime === undefined || latestTime > lastSeenTime) return true;
+  if (!lastCandle || !latestCandle || latestTime !== lastSeenTime) return false;
+  return lastCandle.open !== latestCandle.open
+    || lastCandle.high !== latestCandle.high
+    || lastCandle.low !== latestCandle.low
+    || lastCandle.close !== latestCandle.close
+    || lastCandle.volume !== latestCandle.volume;
+}
+
+// This callback boundary always marks the newest provider candle as forming.
+export function emitLatestCandle(
+  lastSeenTime: number | undefined,
+  lastCandle: Candle | undefined,
+  latest: Candle,
+  onCandle: (candle: Candle, closed: boolean) => void,
+): Candle | undefined {
+  if (!shouldEmitLatestCandle(lastSeenTime, latest.time, lastCandle, latest)) return lastCandle;
+  onCandle(latest, false);
+  return latest;
 }
 
 export function createDataProvider(provider: MarketDataProvider | null): DataProvider {
@@ -32,6 +51,7 @@ export function createDataProvider(provider: MarketDataProvider | null): DataPro
       let stopped = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       let lastSeenTime: number | undefined;
+      let lastEmittedLatest: Candle | undefined;
       let streamLive = false;
       const interval = provider ? POLL_INTERVALS[provider] : 30_000;
       const unsubscribeStream = supportsStreamTimeframe(timeframe)
@@ -47,15 +67,18 @@ export function createDataProvider(provider: MarketDataProvider | null): DataPro
         if (stopped) return;
         if (!streamLive) onStatus?.('connecting');
         try {
-          const candles = await fetchCanonicalMarketData(symbol, timeframe, 5).then((series) => series.candles);
+          // Keep polling active as a fallback and forward the backend's freshness state with each fetch.
+          const series = await fetchCanonicalMarketData(symbol, timeframe, 5);
+          const candles = series.candles;
           if (stopped) return;
           const latest = candles.at(-1);
           if (!latest) throw new Error(`No market data returned for ${symbol}.`);
           // Close the last observed candle and any missed candles before emitting the forming latest candle.
           for (const candle of getNewlyClosedCandles(candles, lastSeenTime)) onCandle(candle, true);
-          if (shouldEmitLatestCandle(lastSeenTime, latest.time)) onCandle(latest, false);
+          // Forming candles stay explicitly unclosed so signal consumers can filter them out.
+          lastEmittedLatest = emitLatestCandle(lastSeenTime, lastEmittedLatest, latest, onCandle);
           lastSeenTime = latest.time;
-          onStatus?.(streamLive ? 'open' : 'polling', `${provider ?? 'market'} data via backend polling`);
+          onStatus?.(streamLive ? 'open' : 'polling', `${provider ?? 'market'} data via backend polling`, series.marketDataStatus, series.lastUpdateAt);
         } catch (error) {
           if (!stopped) onStatus?.('reconnecting', error instanceof Error ? error.message : 'Market data polling failed.');
         } finally {

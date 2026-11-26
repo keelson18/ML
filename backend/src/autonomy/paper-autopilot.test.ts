@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { accountEntriesAllowed, configuredAutopilotSymbols, eligibleAutopilotSymbols, entryCandleIsFresh, PaperAutopilotScheduler, prioritizeSeriesRequests, providerRequestSpacingMs, recordSeriesAvailability, replayCandlesAfter, replaySequentialCandles, uniqueSeriesRequests, verifiedAutopilotSymbols } from './paper-autopilot';
+import { accountEntriesAllowed, configuredAutopilotSymbols, eligibleAutopilotSymbols, entryCandleIsFresh, entryReadinessTimeframes, PaperAutopilotScheduler, prioritizeSeriesRequests, recordSeriesAvailability, replayCandlesAfter, replaySequentialCandles, uniqueSeriesRequests, verifiedAutopilotSymbols } from './paper-autopilot';
 import { hasFreshClosedCandleData } from '../trader/market-data-quality';
 import { config } from '../config';
 
@@ -16,6 +16,7 @@ vi.mock('../db', () => ({
   }),
 }));
 vi.mock('../services/marketAvailability', () => ({
+  ensureMarketReadiness: vi.fn(async (symbols: string[]) => symbols.map((symbol) => ({ symbol, state: 'Ready', reason: null, checkedAt: Date.now() }))),
   getMarketAvailability: () => [
     { symbol: 'BTCUSD', status: 'unverified', checkedAt: null },
     { symbol: 'ETHUSD', status: 'verified', checkedAt: 1 },
@@ -107,10 +108,6 @@ describe('paper autopilot scheduling helpers', () => {
     }
   });
 
-  it('halves request spacing when the reserved quota doubles', () => {
-    expect(providerRequestSpacingMs(5, 60_000, 2)).toBe(30_000);
-    expect(providerRequestSpacingMs(10, 60_000, 4)).toBe(15_000);
-  });
   it('fetches a symbol/timeframe series once for multiple opted-in users', () => {
     expect(uniqueSeriesRequests([
       { symbol: 'BTCUSD', timeframe: '15m' },
@@ -132,6 +129,13 @@ describe('paper autopilot scheduling helpers', () => {
     ];
     expect(prioritizeSeriesRequests(requests, '5m', ['15m', '1h']).map(({ timeframe }) => timeframe))
       .toEqual(['5m', '15m', '1h', '1d', '4h']);
+  });
+
+  // First-entry readiness must include the 5m manager timeframe before any position exists.
+  it('requests 5m readiness on planner and trigger cycles before the first position', () => {
+    expect(entryReadinessTimeframes(new Set(['4h']))).toContain('5m');
+    expect(entryReadinessTimeframes(new Set(['15m']))).toContain('5m');
+    expect(entryReadinessTimeframes(new Set(['5m']))).toEqual([]);
   });
 
   it('replays catch-up candles chronologically and within the configured bound', () => {

@@ -11,6 +11,16 @@ describe('Trader Desk risk calculations', () => {
     expect(wide.quantity * wide.perUnitRisk).toBeCloseTo(500);
   });
 
+  // Backtest risk overrides change only the requested run's stop-based sizing.
+  it('uses a per-run risk percentage without changing account defaults', () => {
+    const base = { equity: 100_000, entry: 100, invalidation: 90, cash: 100_000, grossExposure: 0, symbolExposure: 0 };
+    const halfPercent = calculatePositionSize({ ...base, riskPercent: 0.5 });
+    const onePercent = calculatePositionSize({ ...base, riskPercent: 1 });
+    expect(halfPercent.riskCash).toBe(500);
+    expect(onePercent.riskCash).toBe(1_000);
+    expect(onePercent.quantity).toBeCloseTo(halfPercent.quantity * 2);
+  });
+
   it('caps position size by available cash and exposure headroom', () => {
     const cashCapped = calculatePositionSize({ equity: 100_000, entry: 100, invalidation: 95, cash: 500, grossExposure: 0, symbolExposure: 0 });
     expect(cashCapped.accepted).toBe(true);
@@ -85,6 +95,13 @@ describe('Trader Desk risk calculations', () => {
     expect(snapshot.equity).toBe(99_000);
     expect(snapshot.unrealizedPnl).toBe(-1_000);
     expect(snapshot.drawdownPct).toBeCloseTo(1);
+  });
+
+  // Replay deposits use their own baseline for mark-to-market drawdown calculations.
+  it('uses the supplied starting equity for drawdown', () => {
+    const snapshot = markToMarket({ accountId: 'replay', cash: 9_000, positions: [], trades: [] }, {}, 10_000);
+    expect(snapshot.equity).toBe(9_000);
+    expect(snapshot.drawdownPct).toBeCloseTo(10);
   });
 
   it('marks missing, zero, and non-finite position prices as incomplete risk inputs', () => {

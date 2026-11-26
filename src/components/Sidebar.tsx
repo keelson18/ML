@@ -1,5 +1,4 @@
 import { Activity, BarChart3, Shield, BookOpen, Settings, TrendingUp, Brain, Zap, Briefcase, History, Star, Bell, Newspaper, AlertTriangle, ClipboardList } from 'lucide-react';
-import SignOutButton from './SignOutButton';
 import type { SidebarTab } from '../lib/routes';
 export type { SidebarTab } from '../lib/routes';
 
@@ -56,10 +55,6 @@ export default function Sidebar({ activeTab, onTabChange, isAdmin, onSignOut }: 
         </div>)}
       </nav>
 
-      <div className="sidebar-footer">
-        <SignOutButton onSignOut={onSignOut} />
-        <p>Quantum Intelligence <b>v2.0</b></p>
-      </div>
     </aside>
   );
 }

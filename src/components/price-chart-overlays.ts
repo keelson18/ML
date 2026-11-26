@@ -4,7 +4,7 @@ import type {
   SeriesMarkerShape,
   Time,
 } from 'lightweight-charts';
-import type { Candle } from '../lib/types';
+import type { Candle, Side, Signal } from '../lib/types';
 
 export interface OverlayLine {
   type: 'line';
@@ -30,6 +30,30 @@ export interface OverlayPriceLines {
 }
 
 export type ChartOverlay = OverlayLine | OverlayMarkers | OverlayPriceLines;
+
+// Group signals at their evaluated closed-bar time; no candle or signal time is synthesized.
+export function signalMarkersOverlay(
+  signals: Signal[],
+  time: number | null,
+  colors: { primary: string; success: string; danger: string },
+): OverlayMarkers | null {
+  if (time === null || !Number.isFinite(time) || signals.length === 0) return null;
+  const counts: Record<Side, number> = { buy: 0, sell: 0, neutral: 0 };
+  for (const signal of signals) counts[signal.side] += 1;
+  const markers: OverlayMarkers['data'] = [];
+  for (const side of ['buy', 'sell', 'neutral'] as const) {
+    const count = counts[side];
+    if (!count) continue;
+    markers.push({
+      time,
+      position: side === 'buy' ? 'belowBar' : side === 'sell' ? 'aboveBar' : 'inBar',
+      shape: side === 'buy' ? 'arrowUp' : side === 'sell' ? 'arrowDown' : 'circle',
+      color: side === 'buy' ? colors.success : side === 'sell' ? colors.danger : colors.primary,
+      text: `${side === 'neutral' ? 'NEUTRAL' : side.toUpperCase()} × ${count}`,
+    });
+  }
+  return { type: 'markers', data: markers };
+}
 
 export interface PlannedLine {
   data: Array<{ time: Time; value: number }>;

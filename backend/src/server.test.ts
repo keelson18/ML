@@ -170,6 +170,27 @@ describe('Fastify security headers', () => {
     await app.close();
   });
 
+  // Backtest endpoints use bearer authentication before validation or owner-scoped reads.
+  it('requires authentication for backtest jobs and validates creation input', async () => {
+    process.env.NODE_ENV = 'test';
+    const { app } = buildServer();
+    const unauthorized = await app.inject({ method: 'POST', url: '/api/v1/backtests', payload: {} });
+    const listUnauthorized = await app.inject('/api/v1/backtests');
+    const defaultsUnauthorized = await app.inject('/api/v1/backtests/defaults/BTCUSD');
+    const invalid = await app.inject({ method: 'POST', url: '/api/v1/backtests',
+      headers: { authorization: 'Bearer test-token' }, payload: { strategy: 'invented' } });
+    const invalidSizing = await app.inject({ method: 'POST', url: '/api/v1/backtests',
+      headers: { authorization: 'Bearer test-token' }, payload: { strategy: 'trend-pullback', symbol: 'BTCUSD', timeframe: '15m',
+        start: '2026-01-01T00:00:00Z', end: '2026-02-01T00:00:00Z', riskPercent: 6 } });
+    expect(unauthorized.statusCode).toBe(401);
+    expect(listUnauthorized.statusCode).toBe(401);
+    expect(defaultsUnauthorized.statusCode).toBe(401);
+    expect(invalid.statusCode).toBe(400);
+    expect(invalidSizing.statusCode).toBe(400);
+    expect(invalid.json()).toEqual(expect.objectContaining({ error: 'Invalid backtest request.' }));
+    await app.close();
+  });
+
   it('returns a clear authenticated response when live streaming is disabled', async () => {
     process.env.NODE_ENV = 'test';
     config.liveFeed.enabled = false;

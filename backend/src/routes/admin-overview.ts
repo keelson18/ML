@@ -4,7 +4,7 @@ import { config } from '../config';
 import { getSupabaseClient, getSupabaseClientWithToken } from '../db';
 import { paperAutopilotScheduler, AUTOPILOT_TIMEFRAMES } from '../autonomy/paper-autopilot';
 import { getLiveFeedDiagnostics } from '../live/register-stream';
-import { getCachedCandleFreshness, getMassiveBudgetSnapshot, getTwelveDataBudgetSnapshot } from '../services/marketDataService';
+import { getCachedCandleFreshness, getProviderBackoffSnapshots } from '../services/marketDataService';
 import { adminOverviewSchema, autopilotEnrollmentStatus, paperWorkerHealth, paperWorkerState, unverifiedTile, type AdminOverview, type HealthStatus } from '../services/adminOverview';
 import { traderConfig } from '../trader/config';
 import { candleSeconds } from '../trader/candle-math';
@@ -111,22 +111,20 @@ export async function buildAdminOverview(): Promise<AdminOverview> {
     lastCycleAt: schedulerDiagnostics.lastCycleAt, lastError: schedulerDiagnostics.lastError, nowMs: Date.now(),
     maxCycleAgeMs: (candleSeconds(traderConfig.MGMT_TIMEFRAME as import('../../../src/lib/types').Timeframe, Date.now() / 1000) * 3_000) + traderConfig.CLOSE_GRACE_MS + traderConfig.SCHEDULER_JITTER_MS });
   const schedulerHealth = paperWorkerHealth(schedulerState);
-  const massive = getMassiveBudgetSnapshot();
-  const twelveData = getTwelveDataBudgetSnapshot();
-  const provider = (name: 'Massive' | 'Twelve Data', budget: typeof massive, configured: boolean) => ({
+  const providerBackoffs = getProviderBackoffSnapshots();
+  const provider = (name: 'Massive' | 'Twelve Data', backoff: typeof providerBackoffs.massive, configured: boolean) => ({
     provider: name,
-    ...tile(!configured ? 'unverified' : budget.backoffUntil ? 'degraded' : 'ok', !configured ? 'Provider key is not configured.' : budget.backoffUntil ? 'Provider is in an active backoff window.' : 'In-process request budget snapshot is available.', checkedAt),
-    quota: budget.requestsPerWindow, windowMs: budget.windowMs, usedInWindow: budget.usedInWindow, queued: budget.queued, backoffUntil: budget.backoffUntil, last429At: budget.last429At,
+    ...tile(!configured ? 'unverified' : backoff.backoffUntil ? 'degraded' : 'ok', !configured ? 'Provider key is not configured.' : backoff.backoffUntil ? 'Provider-directed 429 backoff is active.' : 'No provider-directed backoff is active.', checkedAt),
+    backoffUntil: backoff.backoffUntil, last429At: backoff.last429At,
   });
   const { configuredSymbols, ...autopilotSummary } = autopilot;
   const freshness = getCachedCandleFreshness(configuredSymbols, AUTOPILOT_TIMEFRAMES, config.adminCandleStaleMultiplier);
   const liveFeeds = getLiveFeedDiagnostics();
   const feeds: AdminOverview['feeds'] = liveFeeds?.map((item) => {
     const status: HealthStatus = item.status === 'connected' ? 'ok' : item.status === 'reconnecting' ? 'degraded' : 'down';
-    return { feed: item.feed === 'coinbase' ? 'Coinbase' : 'Twelve Data', ...tile(status, `Feed is ${item.status}.`, checkedAt), subscribedSymbols: item.subscribedSymbols, connectedClients: item.connectedClients, droppedUpdates: item.droppedUpdates, reconnects: item.reconnects, gaps: item.gaps, lastTickAgeMs: item.lastTickAt === null ? null : Math.max(0, Date.now() - item.lastTickAt) };
+    return { feed: 'Twelve Data', ...tile(status, `Feed is ${item.status}.`, checkedAt), subscribedSymbols: item.subscribedSymbols, connectedClients: item.connectedClients, droppedUpdates: item.droppedUpdates, reconnects: item.reconnects, gaps: item.gaps, lastTickAgeMs: item.lastTickAt === null ? null : Math.max(0, Date.now() - item.lastTickAt) };
   }) ?? [];
-  if (!feeds.some((item) => item.feed === 'Coinbase')) feeds.push({ feed: 'Coinbase', ...fallback(config.liveFeed.enabled ? 'Coinbase feed diagnostics are unavailable.' : 'Live feed is disabled.'), subscribedSymbols: 0, connectedClients: 0, droppedUpdates: 0, reconnects: 0, gaps: 0, lastTickAgeMs: null });
-  if (!feeds.some((item) => item.feed === 'Twelve Data')) feeds.push({ feed: 'Twelve Data', ...fallback('Twelve Data live-feed diagnostics are not registered.'), subscribedSymbols: 0, connectedClients: 0, droppedUpdates: 0, reconnects: 0, gaps: 0, lastTickAgeMs: null });
+  if (!feeds.some((item) => item.feed === 'Twelve Data')) feeds.push({ feed: 'Twelve Data', ...fallback(config.liveFeed.enabled ? 'Twelve Data feed diagnostics are unavailable.' : 'Live feed is disabled.'), subscribedSymbols: 0, connectedClients: 0, droppedUpdates: 0, reconnects: 0, gaps: 0, lastTickAgeMs: null });
   const ledgerWithAccounting = { hashChain: ledger.hashChain, accounting: { ...tile(accounting.status, accounting.reason, checkedAt), checkedAccounts: accounting.checkedAccounts, brokenAccounts: accounting.brokenAccounts } };
   const overview = {
     environment: config.appEnvironment,
@@ -142,7 +140,7 @@ export async function buildAdminOverview(): Promise<AdminOverview> {
       lastBoundaries: schedulerDiagnostics.lastBoundaries, nextScheduledAt: schedulerDiagnostics.nextScheduledAt,
       lastError: schedulerDiagnostics.lastError ? 'Scheduler cycle failed; inspect server logs.' : null,
     },
-    providers: [provider('Massive', massive, Boolean(config.massiveApiKey)), provider('Twelve Data', twelveData, Boolean(config.twelveDataApiKey))],
+    providers: [provider('Massive', providerBackoffs.massive, Boolean(config.massiveApiKey)), provider('Twelve Data', providerBackoffs.twelveData, Boolean(config.twelveDataApiKey))],
     feeds,
     freshness,
     autopilot: { ...tile(autopilot.status, autopilot.status === 'ok' ? 'Enabled accounts are available and none are paused.' : autopilot.status === 'degraded' ? 'No enabled accounts are enrolled or at least one enrolled account is paused.' : 'Autopilot summary is unavailable.', checkedAt), ...autopilotSummary, reason: autopilot.status === 'ok' ? 'Enabled accounts are available and none are paused.' : autopilot.status === 'degraded' ? 'No enabled accounts are enrolled or at least one enrolled account is paused.' : 'Autopilot summary is unavailable.' },
@@ -178,22 +176,8 @@ export async function adminOverviewRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/admin/overview/ledger/reverify', {
-    preHandler: [app.requireAuth, async (request, reply) => {
-      if (!request.accessToken || !request.authenticatedUserId) return reply.code(401).send({ error: 'Authentication required.' });
-      const userClient = getSupabaseClientWithToken(request.accessToken);
-      const [{ data: profile, error: profileError }, { data: claims, error: claimsError }] = await Promise.all([
-        userClient.from('profiles').select('role').eq('id', request.authenticatedUserId).maybeSingle(),
-        userClient.auth.getClaims(request.accessToken),
-      ]);
-      if (profileError) return reply.code(503).send({ error: 'Admin access could not be verified.' });
-      if (profile?.role !== 'admin') return reply.code(403).send({ error: 'Admin access required.' });
-      if (claimsError || !claims) return reply.code(503).send({ error: 'Admin assurance level could not be verified.' });
-      if (claims.claims.aal !== 'aal2') {
-        const { error: auditError } = await userClient.rpc('admin_record_health_audit', { p_action: 'admin.mfa_denied', p_reason: 'Full ledger verification requires AAL2.', p_checked_accounts: null });
-        if (auditError) return reply.code(503).send({ error: 'Admin action denial could not be recorded.' });
-        return reply.code(403).send({ error: 'Two-factor authentication required for this action.' });
-      }
-    }, app.requireAdmin],
+    // Full ledger verification remains admin-only and rate-limited; it no longer requires MFA.
+    preHandler: app.requireAdmin,
     config: { rateLimit: { max: 1, timeWindow: 60_000 } },
   }, async (request, reply) => {
     const body = reverifyBodySchema.safeParse(request.body);

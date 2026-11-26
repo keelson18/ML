@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Candle } from '../types';
-import { shouldEmitLatestCandle } from './client';
+import { emitLatestCandle, shouldEmitLatestCandle } from './client';
 import { getNewlyClosedCandles } from './polling';
 
 // Keeps fixtures small while making candle timestamps explicit.
@@ -33,5 +33,24 @@ describe('shouldEmitLatestCandle', () => {
     expect(shouldEmitLatestCandle(undefined, 100)).toBe(true);
     expect(shouldEmitLatestCandle(100, 200)).toBe(true);
     expect(shouldEmitLatestCandle(200, 200)).toBe(false);
+  });
+
+  // Ensure in-progress price and volume changes are emitted without closing the candle.
+  it('emits a forming candle again only when its OHLCV changes', () => {
+    const original = candle(100);
+    expect(shouldEmitLatestCandle(100, 100, original, { ...original, close: 2, high: 2 })).toBe(true);
+    expect(shouldEmitLatestCandle(100, 100, original, original)).toBe(false);
+    expect(shouldEmitLatestCandle(100, 100, original, { ...original, volume: 2 })).toBe(true);
+    expect(shouldEmitLatestCandle(100, 200, original, candle(200))).toBe(true);
+  });
+
+  // Verify forming updates use the explicit closed=false boundary consumed by the Dashboard.
+  it('delivers changed current bars as forming candles', () => {
+    const original = candle(100);
+    const next = { ...original, high: 2, close: 2 };
+    const updates: Array<{ candle: Candle; closed: boolean }> = [];
+    const emitted = emitLatestCandle(100, original, next, (value, closed) => updates.push({ candle: value, closed }));
+    expect(emitted).toEqual(next);
+    expect(updates).toEqual([{ candle: next, closed: false }]);
   });
 });

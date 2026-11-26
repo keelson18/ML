@@ -70,27 +70,27 @@ describe('admin authentication assurance', () => {
     await app.close();
   });
 
-  it('requires aal2 for an admin with a verified TOTP factor', async () => {
+  it('allows an admin at aal1 even when a TOTP factor is enrolled', async () => {
     authState.aal = 'aal1';
     const app = await createApp();
     const response = await app.inject({ url: '/admin', headers: { authorization: 'Bearer valid-token' } });
-    expect(response.statusCode).toBe(403);
-    expect(response.json()).toEqual({ error: 'Two-factor authentication required' });
-    expect(authState.denials).toEqual(['admin.mfa_denied']);
+    expect(response.statusCode).toBe(200);
+    expect(authState.denials).toEqual([]);
     await app.close();
   });
 
-  it('requires aal2 even when an admin has no enrolled factor', async () => {
+  it('allows an admin at aal1 when no TOTP factor is enrolled', async () => {
     authState.factorStatus = null;
     authState.aal = 'aal1';
     const app = await createApp();
     const response = await app.inject({ url: '/admin', headers: { authorization: 'Bearer valid-token' } });
-    expect(response.statusCode).toBe(403);
-    expect(authState.denials).toEqual(['admin.mfa_denied']);
+    expect(response.statusCode).toBe(200);
+    expect(authState.denials).toEqual([]);
     await app.close();
   });
 
-  it('allows an admin with aal2 and denies non-admins', async () => {
+  it('preserves admin role checks regardless of assurance level', async () => {
+    authState.aal = 'aal1';
     const app = await createApp();
     const allowed = await app.inject({ url: '/admin', headers: { authorization: 'Bearer valid-token' } });
     expect(allowed.statusCode).toBe(200);

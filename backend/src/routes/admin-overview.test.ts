@@ -103,33 +103,33 @@ describe('GET /api/v1/admin/overview', () => {
     await app.close();
   });
 
-  it('requires AAL2 and records a denial before full verification', async () => {
+  it('allows full ledger verification for an admin session at AAL1', async () => {
     process.env.NODE_ENV = 'test';
-    const audit = vi.fn(async () => ({ error: null }));
+    const rpc = vi.fn(async () => ({ data: { status: 'verified', checkedAccounts: 1 }, error: null }));
+    getSupabaseClient.mockReturnValue({ rpc, from: vi.fn((table: string) => queryBuilder(table)) });
     getSupabaseClientWithToken.mockReturnValue({
       auth: {
         getUser: vi.fn(async () => ({ data: { user: { id: 'admin-user', factors: [] } }, error: null })),
         getClaims: vi.fn(async () => ({ data: { claims: { aal: 'aal1' } }, error: null })),
       },
       from: vi.fn((table: string) => queryBuilder(table)),
-      rpc: audit,
     });
     const { app } = buildServer();
     const response = await app.inject({ method: 'POST', url: '/api/v1/admin/overview/ledger/reverify', headers: { authorization: 'Bearer admin-token' }, payload: { reason: 'Investigate ledger integrity' } });
-    expect(response.statusCode).toBe(403);
-    expect(audit).toHaveBeenCalledWith('admin_record_health_audit', { p_action: 'admin.mfa_denied', p_reason: 'Full ledger verification requires AAL2.', p_checked_accounts: null });
+    expect(response.statusCode).toBe(200);
+    expect(rpc).toHaveBeenCalledWith('admin_reverify_paper_ledger', { p_actor_id: 'admin-user', p_reason: 'Investigate ledger integrity' });
     await app.close();
   });
 
-  it('executes full verification through the service RPC after AAL2', async () => {
+  it('executes full verification through the service RPC for an admin', async () => {
     process.env.NODE_ENV = 'test';
     const rpc = vi.fn(async () => ({ data: { status: 'verified', checkedAccounts: 1 }, error: null }));
     const audit = vi.fn(async () => ({ error: null }));
     getSupabaseClient.mockReturnValue({ rpc, from: vi.fn((table: string) => queryBuilder(table)) });
     getSupabaseClientWithToken.mockReturnValue({
       auth: {
-        getUser: vi.fn(async () => ({ data: { user: { id: 'admin-user', factors: [{ status: 'verified' }] } }, error: null })),
-        getClaims: vi.fn(async () => ({ data: { claims: { aal: 'aal2' } }, error: null })),
+        getUser: vi.fn(async () => ({ data: { user: { id: 'admin-user', factors: [] } }, error: null })),
+        getClaims: vi.fn(async () => ({ data: { claims: { aal: 'aal1' } }, error: null })),
       },
       from: vi.fn((table: string) => queryBuilder(table)),
       rpc: audit,

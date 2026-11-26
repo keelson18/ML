@@ -13,7 +13,7 @@ const ORIGIN = 'http://localhost:5173';
 const SUPPORTED = ['BTCUSD', 'ETHUSD', 'SOLUSD'];
 
 class FakeFeed implements LiveFeed {
-  readonly id: FeedId = 'coinbase';
+  readonly id: FeedId = 'twelvedata';
   readonly subscribed: string[] = [];
   readonly unsubscribed: string[] = [];
   refuse = false;
@@ -24,7 +24,7 @@ class FakeFeed implements LiveFeed {
     return SUPPORTED.includes(symbol);
   }
   subscribe(symbols: readonly string[]): void {
-    if (this.refuse) throw new Error('Coinbase subscriptions are limited to 20 symbols.');
+    if (this.refuse) throw new Error('Twelve Data subscriptions are limited to 8 symbols.');
     this.subscribed.push(...symbols);
   }
   unsubscribe(symbols: readonly string[]): void {
@@ -87,6 +87,7 @@ describe('stream gateway', () => {
       maxMessageBytes: 4_096,
       maxBufferedBytes: 262_144,
       maxConnectionMs: 60_000,
+      staleMs: 10_000,
     });
     server = createServer();
     gateway.attach(server);
@@ -243,6 +244,7 @@ describe('stream gateway', () => {
       maxMessageBytes: 4_096,
       maxBufferedBytes: 262_144,
       maxConnectionMs: 100,
+      staleMs: 10_000,
     });
     const shortServer = createServer();
     shortGateway.attach(shortServer);

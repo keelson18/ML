@@ -29,34 +29,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [mfaChallengeRequired, setMfaChallengeRequired] = useState(false);
 
   const fetchProfile = useCallback(async (userId: string) => {
-    try {
-      const { data } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
-      if (data) {
-        setProfile({
-          id: data.id,
-          role: data.role as UserRole,
-          displayName: data.display_name,
-          avatarUrl: data.avatar_url,
-          createdAt: data.created_at,
-        });
-      }
-    } catch {
-      // Profile may not exist yet (trigger hasn't fired)
-    }
+    const nextProfile = await authApi.fetchProfile(userId);
+    setProfile(nextProfile);
+    return nextProfile;
   }, []);
 
   const applySession = useCallback(async (nextSession: Session | null) => {
     let challengeRequired = false;
-    if (nextSession) {
+    // Load the persisted role before deciding whether this session needs a user MFA challenge.
+    const restoredProfile = nextSession ? await fetchProfile(nextSession.user.id) : null;
+    if (nextSession && restoredProfile?.role !== 'admin') {
       const [{ data: assurance, error: assuranceError }, { data: factors, error: factorsError }] = await Promise.all([
         supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
         supabase.auth.mfa.listFactors(),
       ]);
       challengeRequired = requiresMfaChallenge({
+        role: restoredProfile?.role,
         currentLevel: assurance?.currentLevel, nextLevel: assurance?.nextLevel,
         hasVerifiedFactor: factors?.totp.some((factor) => factor.status === 'verified') === true,
         assuranceVerified: !assuranceError && !factorsError,
@@ -66,7 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(nextSession);
     if (nextSession && !challengeRequired) {
       setUser({ id: nextSession.user.id, email: nextSession.user.email ?? '', lastSignInAt: nextSession.user.last_sign_in_at });
-      await fetchProfile(nextSession.user.id);
+      setProfile(restoredProfile);
     } else {
       setUser(null);
       setProfile(null);
@@ -102,15 +90,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = async (email: string, password: string) => {
     try {
       const result = await authApi.signIn(email, password);
-      const [{ data: assurance, error: assuranceError }, { data: factors, error: factorsError }] = await Promise.all([
-        supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
-        supabase.auth.mfa.listFactors(),
-      ]);
-      const challengeRequired = requiresMfaChallenge({
-        currentLevel: assurance?.currentLevel, nextLevel: assurance?.nextLevel,
-        hasVerifiedFactor: factors?.totp.some((factor) => factor.status === 'verified') === true,
-        assuranceVerified: !assuranceError && !factorsError,
-      });
+      // Admins skip the MFA challenge; other accounts keep the verified-factor policy.
+      let challengeRequired = false;
+      if (result.profile?.role !== 'admin') {
+        const [{ data: assurance, error: assuranceError }, { data: factors, error: factorsError }] = await Promise.all([
+          supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+          supabase.auth.mfa.listFactors(),
+        ]);
+        challengeRequired = requiresMfaChallenge({
+          role: result.profile?.role,
+          currentLevel: assurance?.currentLevel, nextLevel: assurance?.nextLevel,
+          hasVerifiedFactor: factors?.totp.some((factor) => factor.status === 'verified') === true,
+          assuranceVerified: !assuranceError && !factorsError,
+        });
+      }
       setMfaChallengeRequired(challengeRequired);
       setSession(result.session);
       if (challengeRequired) {

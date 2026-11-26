@@ -91,6 +91,11 @@ export interface PlannerInput {
   triggerCandles: Candle[];
   triggerTimeframe?: Timeframe;
   datasetId: string;
+  // Historical callers pass the replay close time so plan timestamps remain reproducible.
+  asOf?: number;
+  // Backtest-specific settings default to the live paper planner when omitted.
+  stopAtrMultiple?: number;
+  targetR?: number;
 }
 
 // This guards accidental vocabulary drift between the domain contract and constants.

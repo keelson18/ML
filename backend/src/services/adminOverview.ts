@@ -58,11 +58,10 @@ export const adminOverviewSchema = z.object({
   }).strict(),
   providers: z.array(z.object({
     provider: z.enum(['Massive', 'Twelve Data']), ...healthTileSchema.shape,
-    quota: z.number().int().nonnegative(), windowMs: z.number().int().positive(), usedInWindow: z.number().int().nonnegative(), queued: z.number().int().nonnegative(),
     backoffUntil: z.string().nullable(), last429At: z.string().nullable(),
   }).strict()),
   feeds: z.array(z.object({
-    feed: z.enum(['Coinbase', 'Twelve Data']), ...healthTileSchema.shape,
+    feed: z.enum(['Twelve Data']), ...healthTileSchema.shape,
     subscribedSymbols: z.number().int().nonnegative(), connectedClients: z.number().int().nonnegative(), droppedUpdates: z.number().int().nonnegative(),
     reconnects: z.number().int().nonnegative(), gaps: z.number().int().nonnegative(), lastTickAgeMs: z.number().int().nonnegative().nullable(),
   }).strict()),

@@ -4,15 +4,16 @@ import { config } from '../config';
 import { MARKET_UNIVERSE } from '../../../src/lib/markets';
 import { traderConfig } from '../trader/config';
 
-const { probeMock } = vi.hoisted(() => ({ probeMock: vi.fn() }));
+const { probeMock, fetchMock } = vi.hoisted(() => ({ probeMock: vi.fn(), fetchMock: vi.fn() }));
 vi.mock('./marketDataService', () => ({
   probeMarketData: probeMock,
+  fetchMarketData: fetchMock,
   MarketDataProviderError: class MarketDataProviderError extends Error {
     constructor(readonly provider: string, readonly status: number, readonly retryAfter: string | null) { super('provider request failed'); }
   },
 }));
 
-import { getMarketAvailability, getProbeableMarketSymbols, marketProbeSpacingMs, probeAllMarkets, recordProviderTimeframeAvailability, resetMarketAvailabilityForTests } from './marketAvailability';
+import { ensureMarketReadiness, getMarketAvailability, getMarketReadiness, getProbeableMarketSymbols, marketProbeSpacingMs, probeAllMarkets, recordProviderTimeframeAvailability, resetMarketAvailabilityForTests } from './marketAvailability';
 
 describe('market availability probe', () => {
   const oldInterval = config.marketProbeIntervalMs;
@@ -20,6 +21,7 @@ describe('market availability probe', () => {
     config.marketProbeIntervalMs = 1;
     resetMarketAvailabilityForTests();
     probeMock.mockReset().mockResolvedValue({ candleCount: 60, closedCandleCount: 59, latestClosedCandleAt: '2026-10-15T00:00:00.000Z', ageMs: 0, stale: false });
+    fetchMock.mockReset();
   });
   afterAll(() => { config.marketProbeIntervalMs = oldInterval; });
 
@@ -48,7 +50,7 @@ describe('market availability probe', () => {
     expect(statuses.find((market) => market.symbol === 'JP225')).toMatchObject({ provider: 'unsupported', status: 'unverified', reason: expect.any(String) });
     expect(probeMock).toHaveBeenCalledTimes(probeSymbols.length * 5);
     expect(probeMock.mock.calls.every(([, , limit]) => limit === 60)).toBe(true);
-    expect(waits).toEqual([7_500, 7_500, 7_500, 7_500, 20_000, 20_000, 20_000, 20_000, 20_000]);
+    expect(waits).toEqual(Array(10).fill(config.marketProbeIntervalMs));
   });
 
   it('reports partial verification when a required timeframe has too few candles', async () => {
@@ -90,10 +92,22 @@ describe('market availability probe', () => {
     });
   });
 
-  it('paces standard probes within the provider window while reserving trader capacity', () => {
-    expect(marketProbeSpacingMs(5, 60_000, 2, 1_000)).toBe(20_000);
-    expect(marketProbeSpacingMs(5, 60_000, 0, 1_000)).toBe(12_000);
-    expect(marketProbeSpacingMs(5, 60_000, 2, 30_000)).toBe(30_000);
+  it('uses only the global probe abuse-protection interval', () => {
+    expect(marketProbeSpacingMs()).toBe(1);
+  });
+
+  // Enrollment health checks use cached closed candles for every required timeframe.
+  it('automatically checks 5m and the other required timeframes and reports a plain Ready state', async () => {
+    fetchMock.mockImplementation(async (_symbol: string, timeframe: string) => {
+      const seconds = timeframe === '1d' ? 86_400 : timeframe === '4h' ? 14_400 : timeframe === '1h' ? 3_600 : timeframe === '15m' ? 900 : 300;
+      const latest = Math.floor(Date.now() / (seconds * 1000)) * seconds - seconds;
+      const candles = Array.from({ length: 60 }, (_, index) => ({ time: latest - (59 - index) * seconds, open: 100, high: 101, low: 99, close: 100, volume: 1 }));
+      return { candles, stale: false, fetchedAt: Date.now() };
+    });
+    const [readiness] = await ensureMarketReadiness(['BTCUSD']);
+    expect(fetchMock.mock.calls.map(([, timeframe]) => timeframe)).toEqual(['4h', '1d', '1h', '15m', '5m']);
+    expect(readiness).toMatchObject({ symbol: 'BTCUSD', state: 'Ready', reason: null });
+    expect(getMarketReadiness('BTCUSD').state).toBe('Ready');
   });
 
   it('records chart checks per timeframe and keeps the overall market unverified until every required frame passes', () => {
@@ -103,5 +117,12 @@ describe('market availability probe', () => {
       timeframes: [{ timeframe: '1h', status: 'verified', candleCount: 60, closedCandleCount: 59 }],
     });
     expect(getMarketAvailability().find((market) => market.symbol === 'USOIL')?.provider).toBe('twelvedata');
+  });
+
+  // A stale required timeframe takes precedence over partial coverage in the aggregate state.
+  it('reports stale when a verified timeframe is mixed with a stale timeframe', () => {
+    recordProviderTimeframeAvailability('XAUUSD', '1h', 60, 59, '2026-10-15T00:00:00.000Z', 0, false);
+    recordProviderTimeframeAvailability('XAUUSD', '4h', 60, 59, '2026-10-15T00:00:00.000Z', 99_999, true);
+    expect(getMarketAvailability().find((market) => market.symbol === 'XAUUSD')?.status).toBe('stale');
   });
 });

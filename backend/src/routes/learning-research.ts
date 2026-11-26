@@ -8,6 +8,7 @@ import { fetchMarketData } from '../services/marketDataService';
 import { selectClosedCandles } from '../trader/candle-math';
 import { runResearchReplay } from '../trader/research-run';
 import { traderConfig } from '../trader/config';
+import { evaluateMarketSession, expectedSessionGaps, marketSessionCalendarFor } from '../trader/sessions';
 import { SETUP_TYPES } from '../trader/constants';
 import { config } from '../config';
 import { candleSeconds } from '../trader/candle-math';
@@ -264,7 +265,7 @@ export async function learningResearchRoutes(app: FastifyInstance) {
     if (!market || !providerInfo?.supported) return reply.code(400).send({ error: `Research requires an active instrument with a configured provider adapter. ${providerInfo?.reason ?? ''}`.trim() });
     // Collection appends every bar without gap handling, so it needs a continuous session model or
     // an operator-configured exchange calendar for this instrument.
-    const calendarConfigured = Boolean(config.marketSessionCalendar[market.exchange] ?? config.marketSessionCalendar[market.marketType]);
+    const calendarConfigured = Boolean(marketSessionCalendarFor(market));
     if (marketSessionModel(market) !== 'continuous' && !calendarConfigured) {
       return reply.code(422).send({ error: 'Forward research collection needs a continuous session model or a configured market-session calendar for this instrument.' });
     }
@@ -310,7 +311,7 @@ export async function learningResearchRoutes(app: FastifyInstance) {
         if (!latest) return true;
         const closeTime = (latest.time + candleSeconds(series.timeframe, latest.time)) * 1000;
         const maximumAge = candleSeconds(series.timeframe, latest.time) * 1000 * config.marketDataMaxStaleTtlMultiplier;
-        return now - closeTime > maximumAge;
+        return evaluateMarketSession(market, now).allowed && now - closeTime > maximumAge;
       })) return reply.code(503).send({ error: 'Research requires recent closed provider candles for every requested timeframe.' });
       const service = getSupabaseClient();
       const { data: collectionResult, error: collectionError } = await service.rpc('append_research_collection_batch', {
@@ -320,6 +321,7 @@ export async function learningResearchRoutes(app: FastifyInstance) {
         p_continuous: true,
         p_series: snapshots.map(({ timeframe, provider, dataVersion, fetchedAt, candles }) => ({
           timeframe, provider, dataVersion, fetchedAt, candles,
+          expectedGaps: expectedSessionGaps(market, timeframe, candles),
         })),
       });
       if (collectionError || !collectionResult) {
@@ -403,7 +405,8 @@ export async function learningResearchRoutes(app: FastifyInstance) {
           journalStatus: journalRecorded ? 'recorded' : 'failed',
           message: 'The fixed holdout is collecting forward candles. No run or holdout claim is persisted until the evidence window and trade minimum are reached.' });
       }
-      const runVersion = createHash('sha256').update(JSON.stringify({ experimentId: experiment.id, datasetId: artifact.datasetId, configHash: artifact.configHash, codeRevision: artifact.codeRevision })).digest('hex');
+      // Pipeline version participates in identity so new metric semantics create a new immutable run.
+      const runVersion = createHash('sha256').update(JSON.stringify({ experimentId: experiment.id, datasetId: artifact.datasetId, configHash: artifact.configHash, codeRevision: artifact.codeRevision, pipelineVersion: artifact.pipelineVersion })).digest('hex');
       const { data: runId, error: persistError } = await service.rpc('record_research_run', {
         p_experiment_id: experiment.id,
         p_user_id: request.authenticatedUserId,

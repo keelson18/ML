@@ -2,11 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   fetchMarketData: vi.fn(),
-  providerRequestSpacingMs: vi.fn(() => 0),
 }));
 
 vi.mock('../services/marketDataService', () => ({ fetchMarketData: mocks.fetchMarketData }));
-vi.mock('./paper-autopilot', () => ({ providerRequestSpacingMs: mocks.providerRequestSpacingMs }));
 
 import type { AutonomousPipeline } from './pipeline';
 import { AutonomousScheduler } from './scheduler';
@@ -26,7 +24,6 @@ describe('autonomous scheduler concurrency', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     mocks.fetchMarketData.mockReset();
-    mocks.providerRequestSpacingMs.mockReset().mockReturnValue(0);
   });
 
   it('queues a candle tick behind a slow in-flight job instead of overlapping it', async () => {

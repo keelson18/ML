@@ -105,7 +105,7 @@ describe('market access restriction routes', () => {
     await app.close();
   });
 
-  it('updates a restriction through the AAL2-guarded RPC', async () => {
+  it('updates a restriction through the admin-role guarded RPC', async () => {
     const app = await createAdminApp();
     const response = await app.inject({ method: 'PUT', url: '/api/v1/admin/markets/restrictions', headers: { authorization: 'Bearer admin', 'x-role': 'admin' }, payload: { symbol: 'XAUUSD', blocked: true, reason: 'Owner restriction' } });
     expect(response.statusCode).toBe(200);
@@ -114,12 +114,12 @@ describe('market access restriction routes', () => {
     await app.close();
   });
 
-  it('reports a safe MFA diagnosis when the RPC rejects the caller', async () => {
-    restrictions.rpcError = { code: '42501', message: 'Administrator MFA required.' };
+  it('reports a safe admin-access diagnosis when the RPC rejects the caller', async () => {
+    restrictions.rpcError = { code: '42501', message: 'Administrator role required.' };
     const app = await createAdminApp();
     const response = await app.inject({ method: 'PUT', url: '/api/v1/admin/markets/restrictions', headers: { authorization: 'Bearer admin', 'x-role': 'admin' }, payload: { symbol: 'XAUUSD', blocked: true, reason: 'Owner restriction' } });
     expect(response.statusCode).toBe(403);
-    expect(response.json()).toEqual({ error: 'Market restriction changes require administrator access with MFA.' });
+    expect(response.json()).toEqual({ error: 'Market restriction changes require administrator access.' });
     await app.close();
   });
 

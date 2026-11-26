@@ -1,40 +1,32 @@
+// Server workflow smoke tests exercise the accessible tabs without reaching backend auth in SSR.
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import BacktestingCenter from './BacktestingCenter';
 
-describe('BacktestingCenter', () => {
-  it('shows the requested exploratory backtest controls and paper-only caveat', () => {
-    const markup = renderToStaticMarkup(<BacktestingCenter
-      candles={[]}
-      timeframe="1h"
-      symbol="BTCUSD"
-      theme="dark"
-      marketLoading={false}
-      marketError={null}
-      onRetryMarketData={() => undefined}
-    />);
+function renderPage() {
+  return renderToStaticMarkup(<BacktestingCenter candles={[]} timeframe="1h" symbol="BTCUSD" theme="dark"
+    marketLoading={false} marketError={null} onRetryMarketData={() => undefined} />);
+}
 
+describe('BacktestingCenter', () => {
+  // The tester has its own market/date controls and honest fixed engine capabilities.
+  it('renders the settings and inputs workflow around the server replay', () => {
+    const markup = renderPage();
     expect(markup).toContain('Backtesting Center');
-    expect(markup).toContain('Strategy');
-    expect(markup).toContain('BTCUSD');
-    expect(markup).toContain('Initial Capital');
-    expect(markup).toContain('Exploratory results only');
-    expect(markup).toContain('Equity Curve');
-    expect(markup).toContain('Trade History');
+    for (const tab of ['Settings', 'Inputs', 'Results', 'Graph', 'Trades', 'Journal', 'Robustness']) expect(markup).toContain(tab);
+    expect(markup).toContain('Initial deposit');
+    expect(markup).toContain('Configured server provider');
+    expect(markup).toContain('15m OHLC');
+    expect(markup).toContain('next eligible bar');
+    expect(markup).toContain('Start');
+    expect(markup).toContain('Stop');
   });
 
-  it('shows an explicit feed error and retry action when historical market data is unavailable', () => {
-    const markup = renderToStaticMarkup(<BacktestingCenter
-      candles={[]}
-      timeframe="1h"
-      symbol="BTCUSD"
-      theme="dark"
-      marketLoading={false}
-      marketError="Provider availability is unverified."
-      onRetryMarketData={() => undefined}
-    />);
-
-    expect(markup).toContain('Market data unavailable: Provider availability is unverified.');
-    expect(markup).toContain('Retry feed');
+  // Dashboard candle errors do not leak into this independent, date-ranged backtest workflow.
+  it('does not bind settings to the Dashboard candle selection', () => {
+    const markup = renderToStaticMarkup(<BacktestingCenter candles={[]} timeframe="1h" symbol="BTCUSD" theme="dark"
+      marketLoading={false} marketError="Dashboard feed unavailable." onRetryMarketData={() => undefined} />);
+    expect(markup).not.toContain('Dashboard feed unavailable.');
+    expect(markup).toContain('Run a test to load the same provider candles used by the replay.');
   });
 });

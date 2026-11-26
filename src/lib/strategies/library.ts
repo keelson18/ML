@@ -161,13 +161,14 @@ function bearishSweep(candles: Candle[], lookback = 50, tolerance = 0): Pivot | 
   return levels.at(-1) ?? null;
 }
 
-function volumeBreakout(candles: Candle[]): Signal[] {
+// Shared volume-breakout logic consumes each strategy's configured window and multiplier.
+function volumeBreakout(candles: Candle[], lookback = 20, volumeMultiple = 1.5): Signal[] {
   const current = candles.at(-1);
-  const range = priorRange(candles, 20);
-  const average = volumeAverage(candles, 20);
-  if (!current || !range || average <= 0 || current.volume <= average * 1.5) return [];
-  if (current.close > range.high) return emit('Volume Breakout', 'buy', 'Close cleared the prior 20-bar high on volume above 1.5× its prior 20-bar average.');
-  if (current.close < range.low) return emit('Volume Breakout', 'sell', 'Close cleared the prior 20-bar low on volume above 1.5× its prior 20-bar average.');
+  const range = priorRange(candles, lookback);
+  const average = volumeAverage(candles, lookback);
+  if (!current || !range || average <= 0 || current.volume <= average * volumeMultiple) return [];
+  if (current.close > range.high) return emit('Volume Breakout', 'buy', `Close cleared the prior ${lookback}-bar high on volume above ${volumeMultiple} times its prior average.`);
+  if (current.close < range.low) return emit('Volume Breakout', 'sell', `Close cleared the prior ${lookback}-bar low on volume above ${volumeMultiple} times its prior average.`);
   return [];
 }
 
@@ -195,131 +196,165 @@ export const STRATEGY_LIBRARY: Strategy[] = [
     if (fast[i - 1] >= slow[i - 1] && fast[i] < slow[i]) return emit('Moving Average Trend', 'sell', `${fastPeriod} SMA crossed below ${slowPeriod} SMA.`);
     return [];
   }, { defaultParameters: { fastPeriod: 20, slowPeriod: 50 }, timeframes: ['1h', '4h', '1d', '1w'] }),
-  makeStrategy('ema-trend', 'EMA Trend', 'Trend', 'trend', 'Bullish when close > EMA20 > EMA50; bearish when close < EMA20 < EMA50.', 50, (candles) => {
-    const side = maDirection(candles, 20, 50, true);
-    return side ? emit('EMA Trend', side, 'Close, EMA20, and EMA50 are aligned.') : [];
+  // Keep signal explanations synchronized with the configured EMA periods.
+  makeStrategy('ema-trend', 'EMA Trend', 'Trend', 'trend', 'Bullish when close > fast EMA > slow EMA; bearish when close < fast EMA < slow EMA.', 50, (candles, _timeframe, parameters) => {
+    const fastPeriod = parameters?.fastPeriod ?? 20;
+    const slowPeriod = parameters?.slowPeriod ?? 50;
+    const side = maDirection(candles, fastPeriod, slowPeriod, true);
+    return side ? emit('EMA Trend', side, `Close, EMA${fastPeriod}, and EMA${slowPeriod} are aligned.`) : [];
   }, { defaultParameters: { fastPeriod: 20, slowPeriod: 50 } }),
-  makeStrategy('adx-trend-strength', 'ADX Trend Strength', 'Trend', 'trend', 'ADX(14) must be at least 25 and +DI/−DI direction must agree with close versus SMA20.', 40, (candles) => {
+  // Report the configured ADX period and threshold with each directional signal.
+  makeStrategy('adx-trend-strength', 'ADX Trend Strength', 'Trend', 'trend', 'ADX must meet its minimum and +DI/−DI direction must agree with close versus SMA20.', 40, (candles, _timeframe, parameters) => {
     const current = candles.at(-1)!;
-    const values = adx(candles, 14);
+    const period = parameters?.period ?? 14;
+    const minimumAdx = parameters?.minimumAdx ?? 25;
+    const values = adx(candles, period);
     const average = sma(candles.map((candle) => candle.close), 20);
     const i = candles.length - 1;
-    if (!valid(values.adx[i], values.plusDI[i], values.minusDI[i], average[i]) || values.adx[i] < 25) return [];
-    if (values.plusDI[i] > values.minusDI[i] && current.close > average[i]) return emit('ADX Trend Strength', 'buy', `ADX ${values.adx[i].toFixed(1)} with +DI above −DI and price above SMA20.`);
-    if (values.minusDI[i] > values.plusDI[i] && current.close < average[i]) return emit('ADX Trend Strength', 'sell', `ADX ${values.adx[i].toFixed(1)} with −DI above +DI and price below SMA20.`);
+    if (!valid(values.adx[i], values.plusDI[i], values.minusDI[i], average[i]) || values.adx[i] < minimumAdx) return [];
+    if (values.plusDI[i] > values.minusDI[i] && current.close > average[i]) return emit('ADX Trend Strength', 'buy', `ADX(${period}) ${values.adx[i].toFixed(1)} met ${minimumAdx}; +DI and price/SMA20 confirm the uptrend.`);
+    if (values.minusDI[i] > values.plusDI[i] && current.close < average[i]) return emit('ADX Trend Strength', 'sell', `ADX(${period}) ${values.adx[i].toFixed(1)} met ${minimumAdx}; −DI and price/SMA20 confirm the downtrend.`);
     return [];
   }, { defaultParameters: { period: 14, minimumAdx: 25 } }),
-  makeStrategy('trend-pullback', 'Trend Pullback', 'Trend', 'trend', 'In an EMA20/EMA50 trend with ADX >18, the prior candle touches EMA20 and the latest candle closes back on the trend side.', 55, (candles) => {
+  makeStrategy('trend-pullback', 'Trend Pullback', 'Trend', 'trend', 'In an EMA trend with sufficient ADX, the prior candle touches the fast EMA and the latest candle closes back on the trend side.', 55, (candles, _timeframe, parameters) => {
     const current = candles.at(-1)!;
     const previous = candles.at(-2)!;
     const closes = candles.map((candle) => candle.close);
-    const fast = ema(closes, 20);
-    const slow = ema(closes, 50);
-    const strength = adx(candles, 14).adx.at(-1)!;
+    const fastPeriod = parameters?.fastPeriod ?? 20;
+    const slowPeriod = parameters?.slowPeriod ?? 50;
+    const adxPeriod = parameters?.adxPeriod ?? 14;
+    const minimumAdx = parameters?.minimumAdx ?? 18;
+    const fast = ema(closes, fastPeriod);
+    const slow = ema(closes, slowPeriod);
+    const strength = adx(candles, adxPeriod).adx.at(-1)!;
     const i = candles.length - 1;
-    if (!valid(fast[i], slow[i], fast[i - 1], strength) || strength <= 18) return [];
-    if (fast[i] > slow[i] && previous.low <= fast[i - 1] && current.close > fast[i]) return emit('Trend Pullback', 'buy', 'Price tested EMA20 and closed back above it while EMA20 > EMA50 and ADX >18.');
-    if (fast[i] < slow[i] && previous.high >= fast[i - 1] && current.close < fast[i]) return emit('Trend Pullback', 'sell', 'Price tested EMA20 and closed back below it while EMA20 < EMA50 and ADX >18.');
+    if (!valid(fast[i], slow[i], fast[i - 1], strength) || strength <= minimumAdx) return [];
+    if (fast[i] > slow[i] && previous.low <= fast[i - 1] && current.close > fast[i]) return emit('Trend Pullback', 'buy', `Price tested EMA${fastPeriod} and closed back above it while EMA${fastPeriod} > EMA${slowPeriod} and ADX >${minimumAdx}.`);
+    if (fast[i] < slow[i] && previous.high >= fast[i - 1] && current.close < fast[i]) return emit('Trend Pullback', 'sell', `Price tested EMA${fastPeriod} and closed back below it while EMA${fastPeriod} < EMA${slowPeriod} and ADX >${minimumAdx}.`);
     return [];
   }, { defaultParameters: { fastPeriod: 20, slowPeriod: 50, adxPeriod: 14, minimumAdx: 18 } }),
   trendContinuation,
-  makeStrategy('mtf-trend-alignment', 'Multi-Timeframe Trend Alignment', 'Trend', 'adaptive', 'The current timeframe and a fully completed 4× aggregated timeframe must both have close > SMA20 > SMA50, or both have the inverse alignment.', 208, (candles, timeframe) => {
-    const base = maDirection(candles, 20, 50);
-    const higherCandles = aggregateCompleted(candles, timeframe, 4);
-    const higher = maDirection(higherCandles, 20, 50);
-    return base && base === higher ? emit('Multi-Timeframe Trend Alignment', base, 'Current and completed 4× timeframe moving-average trends align.') : [];
+  // Signal text uses the same aggregation factor as the completed higher-timeframe series.
+  makeStrategy('mtf-trend-alignment', 'Multi-Timeframe Trend Alignment', 'Trend', 'adaptive', 'The current timeframe and a fully completed aggregated timeframe must have matching moving-average alignment.', 208, (candles, timeframe, parameters) => {
+    const fastPeriod = parameters?.fastPeriod ?? 20;
+    const slowPeriod = parameters?.slowPeriod ?? 50;
+    const aggregationFactor = parameters?.aggregationFactor ?? 4;
+    const base = maDirection(candles, fastPeriod, slowPeriod);
+    const higherCandles = aggregateCompleted(candles, timeframe, aggregationFactor);
+    const higher = maDirection(higherCandles, fastPeriod, slowPeriod);
+    return base && base === higher ? emit('Multi-Timeframe Trend Alignment', base, `Current and completed ${aggregationFactor}× timeframe moving-average trends align.`) : [];
   }, { defaultParameters: { fastPeriod: 20, slowPeriod: 50, aggregationFactor: 4 }, timeframes: AGGREGABLE_TIMEFRAMES }),
 
-  makeStrategy('rsi-momentum', 'RSI Momentum', 'Momentum', 'momentum', 'Signals when RSI(14) crosses above 50 or crosses below 50.', 16, (candles) => {
-    const values = rsi(candles.map((candle) => candle.close), 14);
+  makeStrategy('rsi-momentum', 'RSI Momentum', 'Momentum', 'momentum', 'Signals when RSI crosses above or below its configured momentum line.', 16, (candles, _timeframe, parameters) => {
+    const period = parameters?.period ?? 14;
+    const signalLevel = parameters?.signalLevel ?? 50;
+    const values = rsi(candles.map((candle) => candle.close), period);
     const i = values.length - 1;
     if (!valid(values[i - 1], values[i])) return [];
-    if (crossedAbove(values[i - 1], values[i], 50)) return emit('RSI Momentum', 'buy', 'RSI(14) crossed above its 50 momentum line.');
-    if (crossedBelow(values[i - 1], values[i], 50)) return emit('RSI Momentum', 'sell', 'RSI(14) crossed below its 50 momentum line.');
+    if (crossedAbove(values[i - 1], values[i], signalLevel)) return emit('RSI Momentum', 'buy', `RSI(${period}) crossed above its ${signalLevel} momentum line.`);
+    if (crossedBelow(values[i - 1], values[i], signalLevel)) return emit('RSI Momentum', 'sell', `RSI(${period}) crossed below its ${signalLevel} momentum line.`);
     return [];
   }, { defaultParameters: { period: 14, signalLevel: 50 } }),
-  makeStrategy('macd-momentum', 'MACD Momentum', 'Momentum', 'momentum', 'Signals on a MACD(12,26,9) line/signal crossover.', 35, (candles) => {
-    const values = macd(candles.map((candle) => candle.close));
+  makeStrategy('macd-momentum', 'MACD Momentum', 'Momentum', 'momentum', 'Signals on a configured MACD line/signal crossover.', 35, (candles, _timeframe, parameters) => {
+    const values = macd(candles.map((candle) => candle.close), parameters?.fastPeriod ?? 12, parameters?.slowPeriod ?? 26, parameters?.signalPeriod ?? 9);
     const i = candles.length - 1;
     if (!valid(values.macd[i - 1], values.signal[i - 1], values.macd[i], values.signal[i])) return [];
     if (values.macd[i - 1] <= values.signal[i - 1] && values.macd[i] > values.signal[i]) return emit('MACD Momentum', 'buy', 'MACD line crossed above its signal line.');
     if (values.macd[i - 1] >= values.signal[i - 1] && values.macd[i] < values.signal[i]) return emit('MACD Momentum', 'sell', 'MACD line crossed below its signal line.');
     return [];
   }, { defaultParameters: { fastPeriod: 12, slowPeriod: 26, signalPeriod: 9 } }),
-  makeStrategy('stochastic-momentum', 'Stochastic Momentum', 'Momentum', 'momentum', 'A %K/%D crossover must occur from oversold (<20) or overbought (>80) territory.', 20, (candles) => {
-    const values = stochastic(candles, 14, 3, 3);
+  makeStrategy('stochastic-momentum', 'Stochastic Momentum', 'Momentum', 'momentum', 'A %K/%D crossover must occur from configured oversold or overbought territory.', 20, (candles, _timeframe, parameters) => {
+    const kPeriod = parameters?.kPeriod ?? 14;
+    const dPeriod = parameters?.dPeriod ?? 3;
+    const oversold = parameters?.oversold ?? 20;
+    const overbought = parameters?.overbought ?? 80;
+    const values = stochastic(candles, kPeriod, dPeriod, 3);
     const i = candles.length - 1;
     if (!valid(values.k[i - 1], values.d[i - 1], values.k[i], values.d[i])) return [];
-    if (values.k[i - 1] <= values.d[i - 1] && values.k[i] > values.d[i] && values.k[i - 1] < 20) return emit('Stochastic Momentum', 'buy', '%K crossed above %D from below 20.');
-    if (values.k[i - 1] >= values.d[i - 1] && values.k[i] < values.d[i] && values.k[i - 1] > 80) return emit('Stochastic Momentum', 'sell', '%K crossed below %D from above 80.');
+    if (values.k[i - 1] <= values.d[i - 1] && values.k[i] > values.d[i] && values.k[i - 1] < oversold) return emit('Stochastic Momentum', 'buy', `%K crossed above %D from below ${oversold}.`);
+    if (values.k[i - 1] >= values.d[i - 1] && values.k[i] < values.d[i] && values.k[i - 1] > overbought) return emit('Stochastic Momentum', 'sell', `%K crossed below %D from above ${overbought}.`);
     return [];
   }, { defaultParameters: { kPeriod: 14, dPeriod: 3, oversold: 20, overbought: 80 } }),
-  makeStrategy('momentum-breakout', 'Momentum Breakout', 'Momentum', 'breakout', 'A close makes a 10-bar closing high/low and the 10-bar rate of change exceeds ±1%.', 12, (candles) => {
+  makeStrategy('momentum-breakout', 'Momentum Breakout', 'Momentum', 'breakout', 'A close makes a configured closing high/low and rate of change exceeds its threshold.', 12, (candles, _timeframe, parameters) => {
     const current = candles.at(-1)!;
-    const prior = candles.slice(-11, -1);
-    if (prior.length < 10) return [];
+    const lookback = parameters?.lookback ?? 10;
+    const minimumRocPct = parameters?.minimumRocPct ?? 1;
+    const prior = candles.slice(-(lookback + 1), -1);
+    if (prior.length < lookback) return [];
     const high = Math.max(...prior.map((candle) => candle.close));
     const low = Math.min(...prior.map((candle) => candle.close));
-    const roc = (current.close / candles.at(-11)!.close - 1) * 100;
-    if (current.close > high && roc > 1) return emit('Momentum Breakout', 'buy', `Close made a 10-bar high with 10-bar ROC ${roc.toFixed(2)}%.`);
-    if (current.close < low && roc < -1) return emit('Momentum Breakout', 'sell', `Close made a 10-bar low with 10-bar ROC ${roc.toFixed(2)}%.`);
+    const roc = (current.close / candles.at(-(lookback + 1))!.close - 1) * 100;
+    if (current.close > high && roc > minimumRocPct) return emit('Momentum Breakout', 'buy', `Close made a ${lookback}-bar high with ${lookback}-bar ROC ${roc.toFixed(2)}%.`);
+    if (current.close < low && roc < -minimumRocPct) return emit('Momentum Breakout', 'sell', `Close made a ${lookback}-bar low with ${lookback}-bar ROC ${roc.toFixed(2)}%.`);
     return [];
   }, { defaultParameters: { lookback: 10, minimumRocPct: 1 } }),
-  makeStrategy('roc-momentum', 'Rate-of-Change Momentum', 'Momentum', 'momentum', 'Signals when 12-bar ROC crosses zero, marking a change in price momentum.', 15, (candles) => {
+  makeStrategy('roc-momentum', 'Rate-of-Change Momentum', 'Momentum', 'momentum', 'Signals when configured rate of change crosses zero.', 15, (candles, _timeframe, parameters) => {
+    const period = parameters?.period ?? 12;
     const i = candles.length - 1;
-    const current = candles[i].close / candles[i - 12].close - 1;
-    const previous = candles[i - 1].close / candles[i - 13].close - 1;
+    const current = candles[i].close / candles[i - period].close - 1;
+    const previous = candles[i - 1].close / candles[i - period - 1].close - 1;
     if (crossedAbove(previous, current, 0)) return emit('Rate-of-Change Momentum', 'buy', '12-bar rate of change crossed above zero.');
     if (crossedBelow(previous, current, 0)) return emit('Rate-of-Change Momentum', 'sell', '12-bar rate of change crossed below zero.');
     return [];
   }, { defaultParameters: { period: 12 } }),
 
-  makeStrategy('range-breakout', 'Range Breakout', 'Breakout', 'breakout', 'Signals when close crosses the highest high or lowest low of the prior 20 candles.', 22, (candles) => {
+  makeStrategy('range-breakout', 'Range Breakout', 'Breakout', 'breakout', 'Signals when close crosses the prior configured candle range.', 22, (candles, _timeframe, parameters) => {
     const current = candles.at(-1)!;
     const previous = candles.at(-2)!;
-    const range = priorRange(candles, 20);
+    const rangePeriod = parameters?.rangePeriod ?? 20;
+    const range = priorRange(candles, rangePeriod);
     if (!range) return [];
-    if (crossedAbove(previous.close, current.close, range.high)) return emit('Range Breakout', 'buy', 'Close broke above the prior 20-candle range.');
-    if (crossedBelow(previous.close, current.close, range.low)) return emit('Range Breakout', 'sell', 'Close broke below the prior 20-candle range.');
+    if (crossedAbove(previous.close, current.close, range.high)) return emit('Range Breakout', 'buy', `Close broke above the prior ${rangePeriod}-candle range.`);
+    if (crossedBelow(previous.close, current.close, range.low)) return emit('Range Breakout', 'sell', `Close broke below the prior ${rangePeriod}-candle range.`);
     return [];
   }, { defaultParameters: { rangePeriod: 20 } }),
+  // Keep Donchian signal explanations accurate when the channel period is changed.
   makeStrategy('donchian-breakout', 'Donchian Breakout', 'Breakout', 'breakout', 'Signals when close clears the prior Donchian high or low.', 22, (candles, _timeframe, parameters) => {
     const current = candles[candles.length - 1];
     const previous = candles[candles.length - 2];
-    const channel = donchian(candles, parameters?.channelPeriod ?? 20);
+    const channelPeriod = parameters?.channelPeriod ?? 20;
+    const channel = donchian(candles, channelPeriod);
     const i = candles.length - 1;
     const upper = channel.upper[i - 1];
     const lower = channel.lower[i - 1];
     if (!valid(upper, lower)) return [];
-    if (previous.close <= upper && current.close > upper) return emit('Donchian Breakout', 'buy', 'Close broke above the previous 20-bar Donchian high.');
-    if (previous.close >= lower && current.close < lower) return emit('Donchian Breakout', 'sell', 'Close broke below the previous 20-bar Donchian low.');
+    if (previous.close <= upper && current.close > upper) return emit('Donchian Breakout', 'buy', `Close broke above the previous ${channelPeriod}-bar Donchian high.`);
+    if (previous.close >= lower && current.close < lower) return emit('Donchian Breakout', 'sell', `Close broke below the previous ${channelPeriod}-bar Donchian low.`);
     return [];
   }, { defaultParameters: { channelPeriod: 20 }, timeframes: ['15m', '1h', '4h', '1d', '1w'] }),
-  makeStrategy('volatility-breakout', 'Volatility Breakout', 'Breakout', 'volatility', 'After the prior Bollinger width reached a 20-bar low, close must break outside the current 20-period, 2σ band.', 45, (candles) => {
+  makeStrategy('volatility-breakout', 'Volatility Breakout', 'Breakout', 'volatility', 'After prior Bollinger width reaches a configured low, close must break outside the configured band.', 45, (candles, _timeframe, parameters) => {
+    const period = parameters?.period ?? 20;
+    const standardDeviations = parameters?.standardDeviations ?? 2;
+    const squeezeLookback = parameters?.squeezeLookback ?? 20;
     const closes = candles.map((candle) => candle.close);
-    const bands = bollinger(closes, 20, 2);
+    const bands = bollinger(closes, period, standardDeviations);
     const i = candles.length - 1;
-    const compressedWidths = bands.width.slice(i - 20, i - 1).filter(Number.isFinite);
+    const compressedWidths = bands.width.slice(i - squeezeLookback, i - 1).filter(Number.isFinite);
     if (!valid(bands.upper[i], bands.lower[i], bands.width[i]) || !compressedWidths.length || bands.width[i - 1] > Math.min(...compressedWidths) * 1.2) return [];
-    if (closes[i] > bands.upper[i]) return emit('Volatility Breakout', 'buy', 'Price closed above the Bollinger band after a 20-bar volatility squeeze.');
-    if (closes[i] < bands.lower[i]) return emit('Volatility Breakout', 'sell', 'Price closed below the Bollinger band after a 20-bar volatility squeeze.');
+    if (closes[i] > bands.upper[i]) return emit('Volatility Breakout', 'buy', `Price closed above the Bollinger band after a ${squeezeLookback}-bar volatility squeeze.`);
+    if (closes[i] < bands.lower[i]) return emit('Volatility Breakout', 'sell', `Price closed below the Bollinger band after a ${squeezeLookback}-bar volatility squeeze.`);
     return [];
   }, { defaultParameters: { period: 20, standardDeviations: 2, squeezeLookback: 20 } }),
-  makeStrategy('atr-breakout', 'ATR Breakout', 'Breakout', 'breakout', 'Close must clear the prior 20-bar high/low and the current candle range must exceed 1.5× ATR(14).', 36, (candles) => {
+  makeStrategy('atr-breakout', 'ATR Breakout', 'Breakout', 'breakout', 'Close must clear the prior range and candle range must exceed the configured ATR multiple.', 36, (candles, _timeframe, parameters) => {
     const current = candles.at(-1)!;
-    const range = priorRange(candles, 20);
-    const currentAtr = atr(candles, 14).at(-1)!;
-    if (!range || !Number.isFinite(currentAtr) || current.high - current.low <= currentAtr * 1.5) return [];
-    if (current.close > range.high) return emit('ATR Breakout', 'buy', 'Close cleared the prior 20-bar high on a candle range >1.5× ATR(14).');
-    if (current.close < range.low) return emit('ATR Breakout', 'sell', 'Close cleared the prior 20-bar low on a candle range >1.5× ATR(14).');
+    const rangePeriod = parameters?.rangePeriod ?? 20;
+    const atrPeriod = parameters?.atrPeriod ?? 14;
+    const atrMultiplier = parameters?.atrMultiplier ?? 1.5;
+    const range = priorRange(candles, rangePeriod);
+    const currentAtr = atr(candles, atrPeriod).at(-1)!;
+    if (!range || !Number.isFinite(currentAtr) || current.high - current.low <= currentAtr * atrMultiplier) return [];
+    if (current.close > range.high) return emit('ATR Breakout', 'buy', `Close cleared the prior ${rangePeriod}-bar high on a candle range >${atrMultiplier}× ATR(${atrPeriod}).`);
+    if (current.close < range.low) return emit('ATR Breakout', 'sell', `Close cleared the prior ${rangePeriod}-bar low on a candle range >${atrMultiplier}× ATR(${atrPeriod}).`);
     return [];
   }, { defaultParameters: { rangePeriod: 20, atrPeriod: 14, atrMultiplier: 1.5 } }),
-  makeStrategy('consolidation-breakout', 'Consolidation Breakout', 'Breakout', 'breakout', 'The prior 10-bar range must be ≤4% of price; signal when close breaks that range.', 12, (candles) => {
+  makeStrategy('consolidation-breakout', 'Consolidation Breakout', 'Breakout', 'breakout', 'The prior range must be within its configured percentage; signal when close breaks that range.', 12, (candles, _timeframe, parameters) => {
     const current = candles.at(-1)!;
-    const range = priorRange(candles, 10);
-    if (!range || (range.high - range.low) / current.close > 0.04) return [];
-    if (current.close > range.high) return emit('Consolidation Breakout', 'buy', 'Close broke above a prior 10-bar range no wider than 4% of price.');
-    if (current.close < range.low) return emit('Consolidation Breakout', 'sell', 'Close broke below a prior 10-bar range no wider than 4% of price.');
+    const rangePeriod = parameters?.rangePeriod ?? 10;
+    const maximumRangePct = parameters?.maximumRangePct ?? 4;
+    const range = priorRange(candles, rangePeriod);
+    if (!range || (range.high - range.low) / current.close > maximumRangePct / 100) return [];
+    if (current.close > range.high) return emit('Consolidation Breakout', 'buy', `Close broke above a prior ${rangePeriod}-bar range no wider than ${maximumRangePct}% of price.`);
+    if (current.close < range.low) return emit('Consolidation Breakout', 'sell', `Close broke below a prior ${rangePeriod}-bar range no wider than ${maximumRangePct}% of price.`);
     return [];
   }, { defaultParameters: { rangePeriod: 10, maximumRangePct: 4 } }),
 
@@ -357,9 +392,11 @@ export const STRATEGY_LIBRARY: Strategy[] = [
     if (position <= proximity) return emit('Support/Resistance Reversion', 'buy', 'Price is testing the recent swing support zone.');
     return [];
   }, { defaultParameters: { swingLeft: 3, swingRight: 3, proximity: 0.08 }, timeframes: ['15m', '1h', '4h', '1d'] }),
-  makeStrategy('volatility-expansion-reversion', 'Volatility Expansion/Reversion', 'Mean Reversion', 'contrarian', 'Signals when close re-enters the 20-period, 2σ Bollinger bands after closing outside a band.', 22, (candles) => {
+  makeStrategy('volatility-expansion-reversion', 'Volatility Expansion/Reversion', 'Mean Reversion', 'contrarian', 'Signals when close re-enters the configured Bollinger bands after closing outside a band.', 22, (candles, _timeframe, parameters) => {
     const closes = candles.map((candle) => candle.close);
-    const bands = bollinger(closes, 20, 2);
+    const period = parameters?.period ?? 20;
+    const standardDeviations = parameters?.standardDeviations ?? 2;
+    const bands = bollinger(closes, period, standardDeviations);
     const i = candles.length - 1;
     if (!valid(bands.upper[i - 1], bands.lower[i - 1], bands.upper[i], bands.lower[i])) return [];
     if (closes[i - 1] < bands.lower[i - 1] && closes[i] >= bands.lower[i]) return emit('Volatility Expansion/Reversion', 'buy', 'Close re-entered the lower Bollinger band after an outside close.');
@@ -424,9 +461,9 @@ export const STRATEGY_LIBRARY: Strategy[] = [
     const current = candles.at(-1)!;
     const body = Math.abs(current.close - current.open);
     const below = bullishSweep(candles);
-    if (below && current.close - current.low >= Math.max(body * 2, current.high - current.low * 0.35)) return emit('Stop-Run Reversal', 'buy', 'A swing-low sweep closed back above the level with a rejection wick ≥2× body.');
+    if (below && current.close - current.low >= Math.max(body * 2, (current.high - current.low) * 0.35)) return emit('Stop-Run Reversal', 'buy', 'A swing-low sweep closed back above the level with a rejection wick ≥2× body.');
     const above = bearishSweep(candles);
-    if (above && current.high - current.close >= Math.max(body * 2, current.high - current.low * 0.35)) return emit('Stop-Run Reversal', 'sell', 'A swing-high sweep closed back below the level with a rejection wick ≥2× body.');
+    if (above && current.high - current.close >= Math.max(body * 2, (current.high - current.low) * 0.35)) return emit('Stop-Run Reversal', 'sell', 'A swing-high sweep closed back below the level with a rejection wick ≥2× body.');
     return [];
   }),
   makeStrategy('equal-high-low-sweep', 'Equal High/Low Sweep', 'Liquidity', 'institutional', 'Requires two confirmed swing highs/lows within 0.3%, then a sweep through that pool and close back across it.', 35, (candles) => {
@@ -508,7 +545,7 @@ export const STRATEGY_LIBRARY: Strategy[] = [
     return [];
   }),
 
-  makeStrategy('volume-breakout', 'Volume Breakout', 'Volume', 'breakout', 'A close beyond the prior 20-bar high/low must have volume >1.5× the prior 20-bar average.', 22, volumeBreakout, { requiresVolume: true, defaultParameters: { lookback: 20, volumeMultiple: 1.5 } }),
+  makeStrategy('volume-breakout', 'Volume Breakout', 'Volume', 'breakout', 'A close beyond the prior high/low must have volume above its configured average multiple.', 22, (candles, _timeframe, parameters) => volumeBreakout(candles, parameters?.lookback ?? 20, parameters?.volumeMultiple ?? 1.5), { requiresVolume: true, defaultParameters: { lookback: 20, volumeMultiple: 1.5 } }),
   makeStrategy('volume-confirmation', 'Volume Confirmation', 'Volume', 'momentum', 'Confirms a close above/below the prior close only when volume exceeds its prior 20-bar average.', 22, (candles) => {
     const current = candles.at(-1)!;
     const previous = candles.at(-2)!;
@@ -518,12 +555,13 @@ export const STRATEGY_LIBRARY: Strategy[] = [
     if (current.close < previous.close) return emit('Volume Confirmation', 'sell', 'Lower close confirmed by volume above its prior 20-bar average.');
     return [];
   }, { requiresVolume: true }),
-  makeStrategy('obv-trend-confirmation', 'OBV Trend Confirmation', 'Volume', 'momentum', 'The 10-bar OBV slope must agree with price being above/below its 10-bar-old close.', 22, (candles) => {
+  makeStrategy('obv-trend-confirmation', 'OBV Trend Confirmation', 'Volume', 'momentum', 'OBV slope must agree with price versus its configured lookback close.', 22, (candles, _timeframe, parameters) => {
+    const lookback = parameters?.lookback ?? 10;
     const values = obv(candles);
     const i = candles.length - 1;
-    if (!valid(values[i], values[i - 10])) return [];
-    if (candles[i].close > candles[i - 10].close && values[i] > values[i - 10]) return emit('OBV Trend Confirmation', 'buy', 'Price and OBV both rose over the last 10 bars.');
-    if (candles[i].close < candles[i - 10].close && values[i] < values[i - 10]) return emit('OBV Trend Confirmation', 'sell', 'Price and OBV both fell over the last 10 bars.');
+    if (!valid(values[i], values[i - lookback])) return [];
+    if (candles[i].close > candles[i - lookback].close && values[i] > values[i - lookback]) return emit('OBV Trend Confirmation', 'buy', `Price and OBV both rose over the last ${lookback} bars.`);
+    if (candles[i].close < candles[i - lookback].close && values[i] < values[i - lookback]) return emit('OBV Trend Confirmation', 'sell', `Price and OBV both fell over the last ${lookback} bars.`);
     return [];
   }, { requiresVolume: true, defaultParameters: { lookback: 10 } }),
   makeStrategy('volume-divergence', 'Volume Divergence', 'Volume', 'contrarian', 'A higher price swing high/lower swing low must be accompanied by a lower/higher OBV reading at the corresponding pivots.', 40, (candles) => {
@@ -592,46 +630,61 @@ export const STRATEGY_LIBRARY: Strategy[] = [
     return [];
   }, { requiresVolume: true }),
 
-  makeStrategy('atr-expansion', 'ATR Expansion', 'Volatility', 'volatility', 'Current ATR(14) must exceed the previous 10-bar ATR average by 25%; direction follows the current candle.', 40, (candles) => {
-    const values = atr(candles, 14);
+  makeStrategy('atr-expansion', 'ATR Expansion', 'Volatility', 'volatility', 'Current ATR must exceed its configured prior baseline multiple; direction follows the current candle.', 40, (candles, _timeframe, parameters) => {
+    const atrPeriod = parameters?.atrPeriod ?? 14;
+    const baselinePeriod = parameters?.baselinePeriod ?? 10;
+    const expansionMultiple = parameters?.expansionMultiple ?? 1.25;
+    const values = atr(candles, atrPeriod);
     const i = values.length - 1;
-    const baseline = values.slice(i - 10, i).filter(Number.isFinite);
+    const baseline = values.slice(i - baselinePeriod, i).filter(Number.isFinite);
     const current = candles.at(-1)!;
     const average = baseline.length ? baseline.reduce((sum, value) => sum + value, 0) / baseline.length : 0;
-    if (!Number.isFinite(values[i]) || average <= 0 || values[i] <= average * 1.25) return [];
-    if (current.close > current.open) return emit('ATR Expansion', 'buy', 'ATR(14) expanded >25% over its previous 10-bar average on an up candle.');
-    if (current.close < current.open) return emit('ATR Expansion', 'sell', 'ATR(14) expanded >25% over its previous 10-bar average on a down candle.');
+    if (!Number.isFinite(values[i]) || average <= 0 || values[i] <= average * expansionMultiple) return [];
+    if (current.close > current.open) return emit('ATR Expansion', 'buy', `ATR(${atrPeriod}) expanded over ${baselinePeriod}-bar average by the configured multiple on an up candle.`);
+    if (current.close < current.open) return emit('ATR Expansion', 'sell', `ATR(${atrPeriod}) expanded over ${baselinePeriod}-bar average by the configured multiple on a down candle.`);
     return [];
   }, { defaultParameters: { atrPeriod: 14, baselinePeriod: 10, expansionMultiple: 1.25 } }),
-  makeStrategy('atr-compression-breakout', 'ATR Compression → Breakout', 'Volatility', 'breakout', 'Prior ATR(14) must be at its 50-bar minimum; signal when close breaks the prior 20-bar range.', 80, (candles) => {
+  // Surface the configured ATR, compression window, and breakout range in signal reasons.
+  makeStrategy('atr-compression-breakout', 'ATR Compression → Breakout', 'Volatility', 'breakout', 'Prior ATR must be compressed over its configured lookback; signal when close breaks its configured range.', 80, (candles, _timeframe, parameters) => {
     const current = candles.at(-1)!;
-    const values = atr(candles, 14);
-    const range = priorRange(candles, 20);
+    const atrPeriod = parameters?.atrPeriod ?? 14;
+    const compressionLookback = parameters?.compressionLookback ?? 50;
+    const breakoutLookback = parameters?.breakoutLookback ?? 20;
+    const values = atr(candles, atrPeriod);
+    const range = priorRange(candles, breakoutLookback);
     const i = values.length - 1;
-    const priorAtr = values.slice(i - 50, i).filter(Number.isFinite);
+    const priorAtr = values.slice(i - compressionLookback, i).filter(Number.isFinite);
     if (!range || !Number.isFinite(values[i - 1]) || !priorAtr.length || values[i - 1] > Math.min(...priorAtr) * 1.1) return [];
-    if (current.close > range.high) return emit('ATR Compression → Breakout', 'buy', 'Close broke above the prior range after ATR(14) reached a 50-bar compression low.');
-    if (current.close < range.low) return emit('ATR Compression → Breakout', 'sell', 'Close broke below the prior range after ATR(14) reached a 50-bar compression low.');
+    if (current.close > range.high) return emit('ATR Compression → Breakout', 'buy', `Close broke above the prior ${breakoutLookback}-bar range after ATR(${atrPeriod}) compressed near its ${compressionLookback}-bar low.`);
+    if (current.close < range.low) return emit('ATR Compression → Breakout', 'sell', `Close broke below the prior ${breakoutLookback}-bar range after ATR(${atrPeriod}) compressed near its ${compressionLookback}-bar low.`);
     return [];
   }, { defaultParameters: { atrPeriod: 14, compressionLookback: 50, breakoutLookback: 20 } }),
-  makeStrategy('volatility-regime-transition', 'Volatility Regime Transition', 'Volatility', 'volatility', 'Detects a 20-bar Bollinger-width compression followed by width expansion >25%; direction follows close versus the band midpoint.', 45, (candles) => {
+  // Derive the displayed expansion threshold from the same configured multiplier used in detection.
+  makeStrategy('volatility-regime-transition', 'Volatility Regime Transition', 'Volatility', 'volatility', 'Detects configured Bollinger-width compression followed by width expansion; direction follows close versus the midpoint.', 45, (candles, _timeframe, parameters) => {
+    const period = parameters?.period ?? 20;
+    const standardDeviations = parameters?.standardDeviations ?? 2;
+    const expansionMultiple = parameters?.expansionMultiple ?? 1.25;
     const closes = candles.map((candle) => candle.close);
-    const bands = bollinger(closes, 20, 2);
+    const bands = bollinger(closes, period, standardDeviations);
     const i = candles.length - 1;
-    const priorWidths = bands.width.slice(i - 20, i - 1).filter(Number.isFinite);
+    const priorWidths = bands.width.slice(i - period, i - 1).filter(Number.isFinite);
     if (!valid(bands.width[i - 1], bands.width[i], bands.middle[i]) || priorWidths.length < 10) return [];
     const compressed = bands.width[i - 1] <= Math.min(...priorWidths) * 1.1;
-    if (!compressed || bands.width[i] <= bands.width[i - 1] * 1.25) return [];
-    if (closes[i] > bands.middle[i]) return emit('Volatility Regime Transition', 'buy', 'Bollinger width expanded >25% from a recent compression while price closed above the midpoint.');
-    if (closes[i] < bands.middle[i]) return emit('Volatility Regime Transition', 'sell', 'Bollinger width expanded >25% from a recent compression while price closed below the midpoint.');
+    if (!compressed || bands.width[i] <= bands.width[i - 1] * expansionMultiple) return [];
+    const expansionPct = ((expansionMultiple - 1) * 100).toFixed(0);
+    if (closes[i] > bands.middle[i]) return emit('Volatility Regime Transition', 'buy', `Bollinger width expanded >${expansionPct}% from recent compression while price closed above its midpoint.`);
+    if (closes[i] < bands.middle[i]) return emit('Volatility Regime Transition', 'sell', `Bollinger width expanded >${expansionPct}% from recent compression while price closed below its midpoint.`);
     return [];
   }, { defaultParameters: { period: 20, standardDeviations: 2, expansionMultiple: 1.25 } }),
 
-  makeStrategy('trend-momentum', 'Trend + Momentum', 'Multi-factor / Confluence', 'adaptive', 'EMA20/EMA50 trend must align with RSI(14) >55 for longs or <45 for shorts.', 55, (candles) => {
-    const side = maDirection(candles, 20, 50, true);
-    const value = rsi(candles.map((candle) => candle.close), 14).at(-1)!;
-    if (side === 'buy' && value > 55) return emit('Trend + Momentum', 'buy', 'EMA trend aligns with RSI(14) above 55.');
-    if (side === 'sell' && value < 45) return emit('Trend + Momentum', 'sell', 'EMA trend aligns with RSI(14) below 45.');
+  // Keep the configured moving-average and RSI periods visible in this composite signal.
+  makeStrategy('trend-momentum', 'Trend + Momentum', 'Multi-factor / Confluence', 'adaptive', 'EMA trend must align with the configured RSI period.', 55, (candles, _timeframe, parameters) => {
+    const fastPeriod = parameters?.fastPeriod ?? 20;
+    const slowPeriod = parameters?.slowPeriod ?? 50;
+    const side = maDirection(candles, fastPeriod, slowPeriod, true);
+    const value = rsi(candles.map((candle) => candle.close), parameters?.rsiPeriod ?? 14).at(-1)!;
+    if (side === 'buy' && value > 55) return emit('Trend + Momentum', 'buy', `EMA trend aligns with RSI(${parameters?.rsiPeriod ?? 14}) above 55.`);
+    if (side === 'sell' && value < 45) return emit('Trend + Momentum', 'sell', `EMA trend aligns with RSI(${parameters?.rsiPeriod ?? 14}) below 45.`);
     return [];
   }, { defaultParameters: { fastPeriod: 20, slowPeriod: 50, rsiPeriod: 14 } }),
   makeStrategy('trend-pullback-structure', 'Trend + Pullback + Structure', 'Multi-factor / Confluence', 'adaptive', 'Requires rising/falling confirmed swing structure, EMA20/EMA50 alignment, and a touch-and-close-back through EMA20.', 55, (candles) => {
@@ -646,7 +699,7 @@ export const STRATEGY_LIBRARY: Strategy[] = [
     if (direction === 'sell' && fast[i] < slow[i] && previous.high >= fast[i - 1] && current.close < fast[i]) return emit('Trend + Pullback + Structure', 'sell', 'Falling swing structure and EMA trend aligned after an EMA20 pullback.');
     return [];
   }),
-  makeStrategy('breakout-volume', 'Breakout + Volume', 'Multi-factor / Confluence', 'adaptive', 'Requires a close beyond the prior 20-bar range and volume >1.5× its prior 20-bar average.', 22, (candles) => volumeBreakout(candles).map((signal) => ({ ...signal, strategy: 'Breakout + Volume' })), { requiresVolume: true, defaultParameters: { lookback: 20, volumeMultiple: 1.5 } }),
+  makeStrategy('breakout-volume', 'Breakout + Volume', 'Multi-factor / Confluence', 'adaptive', 'Requires a close beyond the prior range and volume above its configured average multiple.', 22, (candles, _timeframe, parameters) => volumeBreakout(candles, parameters?.lookback ?? 20, parameters?.volumeMultiple ?? 1.5).map((signal) => ({ ...signal, strategy: 'Breakout + Volume' })), { requiresVolume: true, defaultParameters: { lookback: 20, volumeMultiple: 1.5 } }),
   makeStrategy('liquidity-sweep-bos', 'Liquidity Sweep + BOS', 'Multi-factor / Confluence', 'institutional', 'A current candle must sweep a confirmed swing low/high and close through the latest confirmed opposing swing level.', 35, (candles) => {
     const current = candles.at(-1)!;
     const previous = candles.at(-2)!;
@@ -657,11 +710,15 @@ export const STRATEGY_LIBRARY: Strategy[] = [
     if (highSweep && lows.length && crossedBelow(previous.close, current.close, lows.at(-1)!.value)) return emit('Liquidity Sweep + BOS', 'sell', 'A swing-high liquidity sweep was followed by a close below confirmed swing structure.');
     return [];
   }),
-  makeStrategy('multi-timeframe-confluence', 'Multi-Timeframe Confluence', 'Multi-factor / Confluence', 'adaptive', 'Current, fully completed 4×, and fully completed 16× aggregated timeframe trends must all align by close and SMA20/SMA50.', 832, (candles, timeframe) => {
-    const base = maDirection(candles, 20, 50);
-    const fourX = maDirection(aggregateCompleted(candles, timeframe, 4), 20, 50);
-    const sixteenX = maDirection(aggregateCompleted(candles, timeframe, 16), 20, 50);
-    return base && base === fourX && base === sixteenX ? emit('Multi-Timeframe Confluence', base, 'Current, completed 4×, and completed 16× timeframe trends align.') : [];
+  // Keep reported higher-timeframe multiples aligned with the configured aggregation factor.
+  makeStrategy('multi-timeframe-confluence', 'Multi-Timeframe Confluence', 'Multi-factor / Confluence', 'adaptive', 'Current and completed aggregated timeframe trends must align by close and configured moving-average periods.', 832, (candles, timeframe, parameters) => {
+    const fastPeriod = parameters?.fastPeriod ?? 20;
+    const slowPeriod = parameters?.slowPeriod ?? 50;
+    const aggregationFactor = parameters?.aggregationFactor ?? 4;
+    const base = maDirection(candles, fastPeriod, slowPeriod);
+    const fourX = maDirection(aggregateCompleted(candles, timeframe, aggregationFactor), fastPeriod, slowPeriod);
+    const sixteenX = maDirection(aggregateCompleted(candles, timeframe, aggregationFactor ** 2), fastPeriod, slowPeriod);
+    return base && base === fourX && base === sixteenX ? emit('Multi-Timeframe Confluence', base, `Current, completed ${aggregationFactor}×, and completed ${aggregationFactor ** 2}× timeframe trends align.`) : [];
   }, { defaultParameters: { fastPeriod: 20, slowPeriod: 50, aggregationFactor: 4 }, timeframes: AGGREGABLE_TIMEFRAMES }),
   makeStrategy('regime-adaptive', 'Regime-Adaptive Strategy', 'Multi-factor / Confluence', 'adaptive', 'When ADX(14) ≥25, follow +DI/−DI with close versus SMA20; otherwise fade RSI(14) only as it crosses back through 30/70.', 40, (candles) => {
     const i = candles.length - 1;

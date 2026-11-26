@@ -6,7 +6,8 @@ import { WindowLimiter } from '../utils/limits';
 type Guard = (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
 const adminDenialLimiter = new WindowLimiter(20, config.rateLimitWindowMs);
 
-async function recordAdminDenial(request: FastifyRequest, action: 'admin.access_denied' | 'admin.mfa_denied') {
+// Keep a rate-limited audit trail for role denials; admin MFA is not required by policy.
+async function recordAdminDenial(request: FastifyRequest, action: 'admin.access_denied') {
   const actorId = request.authenticatedUserId;
   if (!actorId || !adminDenialLimiter.consume(actorId)) return;
   try {
@@ -66,20 +67,7 @@ export function registerAuthGuards(app: FastifyInstance) {
         reply.code(403).send({ error: 'Admin access required' });
         return;
       }
-      const [{ data: userData, error: userError }, { data: claimsData, error: claimsError }] = await Promise.all([
-        supabase.auth.getUser(request.accessToken),
-        supabase.auth.getClaims(request.accessToken),
-      ]);
-      if (userError || claimsError || !userData.user || !claimsData) {
-        reply.code(503).send({ error: 'Admin assurance level could not be verified' });
-        return;
-      }
-      const hasVerifiedFactor = userData.user.factors?.some((factor) => factor.status === 'verified') ?? false;
-      const currentLevel = claimsData.claims.aal;
-      if (!hasVerifiedFactor || currentLevel !== 'aal2') {
-        await recordAdminDenial(request, 'admin.mfa_denied');
-        reply.code(403).send({ error: 'Two-factor authentication required' });
-      }
+      // Preserve role-based authorization while allowing admin sessions at either assurance level.
     } catch {
       reply.code(503).send({ error: 'Authorization service unavailable' });
     }

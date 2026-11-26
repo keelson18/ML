@@ -6,7 +6,9 @@ export interface TotpFactor {
   status: string;
 }
 
-export function requiresMfaChallenge(input: { currentLevel: string | null | undefined; nextLevel: string | null | undefined; hasVerifiedFactor: boolean; assuranceVerified: boolean }): boolean {
+// Admin accounts use password/session authentication plus server-side role checks; regular users retain MFA challenges.
+export function requiresMfaChallenge(input: { role?: string | null; currentLevel: string | null | undefined; nextLevel: string | null | undefined; hasVerifiedFactor: boolean; assuranceVerified: boolean }): boolean {
+  if (input.role === 'admin') return false;
   if (!input.assuranceVerified) return true;
   return input.hasVerifiedFactor && input.nextLevel === 'aal2' && input.currentLevel !== 'aal2';
 }

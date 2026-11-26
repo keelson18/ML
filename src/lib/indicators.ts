@@ -53,12 +53,12 @@ export function rsi(closes: number[], period = 14): number[] {
   return out;
 }
 
-// MACD: 12-EMA minus 26-EMA, signal = 9-EMA of MACD, histogram = MACD - signal.
-export function macd(closes: number[]): { macd: number[]; signal: number[]; hist: number[] } {
-  const fast = ema(closes, 12);
-  const slow = ema(closes, 26);
+// MACD uses configurable fast, slow, and signal EMA periods; histogram is MACD minus signal.
+export function macd(closes: number[], fastPeriod = 12, slowPeriod = 26, signalPeriod = 9): { macd: number[]; signal: number[]; hist: number[] } {
+  const fast = ema(closes, fastPeriod);
+  const slow = ema(closes, slowPeriod);
   const macdLine = closes.map((_, i) => fast[i] - slow[i]);
-  const signal = ema(macdLine, 9);
+  const signal = ema(macdLine, signalPeriod);
   const hist = macdLine.map((m, i) => m - signal[i]);
   return { macd: macdLine, signal, hist };
 }
@@ -137,5 +137,3 @@ export function correlation(xs: number[], ys: number[]): number {
   if (dx === 0 || dy === 0) return 0;
   return num / Math.sqrt(dx * dy);
 }
-
-// 

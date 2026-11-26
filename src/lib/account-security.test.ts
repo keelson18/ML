@@ -63,10 +63,14 @@ describe('account security helpers', () => {
   });
 
   it('requires a verified challenge before dashboard access when an enrolled factor is present', () => {
-    expect(requiresMfaChallenge({ currentLevel: 'aal1', nextLevel: 'aal2', hasVerifiedFactor: true, assuranceVerified: true })).toBe(true);
-    expect(requiresMfaChallenge({ currentLevel: 'aal2', nextLevel: 'aal2', hasVerifiedFactor: true, assuranceVerified: true })).toBe(false);
-    expect(requiresMfaChallenge({ currentLevel: 'aal1', nextLevel: 'aal1', hasVerifiedFactor: false, assuranceVerified: true })).toBe(false);
-    expect(requiresMfaChallenge({ currentLevel: null, nextLevel: null, hasVerifiedFactor: false, assuranceVerified: false })).toBe(true);
+    expect(requiresMfaChallenge({ role: 'user', currentLevel: 'aal1', nextLevel: 'aal2', hasVerifiedFactor: true, assuranceVerified: true })).toBe(true);
+    expect(requiresMfaChallenge({ role: 'user', currentLevel: 'aal2', nextLevel: 'aal2', hasVerifiedFactor: true, assuranceVerified: true })).toBe(false);
+    expect(requiresMfaChallenge({ role: 'user', currentLevel: 'aal1', nextLevel: 'aal1', hasVerifiedFactor: false, assuranceVerified: true })).toBe(false);
+    expect(requiresMfaChallenge({ role: 'user', currentLevel: null, nextLevel: null, hasVerifiedFactor: false, assuranceVerified: false })).toBe(true);
+  });
+
+  it('does not challenge administrators for MFA', () => {
+    expect(requiresMfaChallenge({ role: 'admin', currentLevel: 'aal1', nextLevel: 'aal2', hasVerifiedFactor: true, assuranceVerified: true })).toBe(false);
   });
 
   it('validates avatar magic bytes and the 2 MB limit', async () => {

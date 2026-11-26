@@ -1,6 +1,6 @@
 import { forwardRef, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity, Sun, Moon, Wifi, WifiOff, TrendingUp, TrendingDown,
+  Activity, Sun, Moon, TrendingUp, TrendingDown,
   Bell, ChevronDown, Settings, ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -9,7 +9,7 @@ import { type Candle, type Timeframe, type Signal, type Recommendation, type MLP
 import { selectClosedCandles } from '../lib/candle-clock';
 import { getDataProvider } from '../lib/providers';
 import { runAllStrategies } from '../lib/strategies/index';
-import { combineSignals } from '../lib/backtest';
+import { combineSignals } from '../lib/recommendation';
 import { fetchMLPrediction, fetchCachedMLPrediction } from '../lib/mlClient';
 import { isPerfOverlayEnabled, measureAsync } from '../lib/perf';
 import PerfOverlay from './PerfOverlay';
@@ -18,8 +18,11 @@ import CMSViewer from './CMS/CMSViewer';
 import Sidebar from './Sidebar';
 import MobileNavigation from './MobileNavigation';
 import { pathForSidebarTab, sidebarTabFromPath, type SidebarTab } from '../lib/routes';
-import { formatMarketPrice, getDefaultMarketSymbol, getMarketsByType, setMarketAvailability } from '../lib/markets';
+import { formatMarketPrice, getDefaultMarketSymbol, getMarket, getMarketsByType, setMarketAvailability } from '../lib/markets';
 import { fetchPublishedContent } from '../lib/cms';
+
+
+
 const AdminPanel = lazy(() => import('./AdminPanel'));
 const CMSManager = lazy(() => import('./CMS/CMSManager'));
 const MultiTimeframeTerminal = lazy(() => import('./MultiTimeframeTerminal'));
@@ -36,6 +39,8 @@ const AILearning = lazy(() => import('./pages/AILearning'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const TraderDesk = lazy(() => import('./pages/TraderDesk'));
 const AutonomousCommandCenter = lazy(() => import('./AutonomousCommandCenter'));
+
+
 import KineticCoach from './KineticCoach';
 import { fetchCanonicalMarketData, fetchMarketAvailability, requestBackendDecision, type BackendDecision } from '../lib/backend-api';
 import { resolveAvatarUrl } from '../lib/avatar';
@@ -44,7 +49,7 @@ import { MULTI_TIMEFRAME_ANALYSIS_PANELS } from '../lib/terminal';
 import SignOutButton from './SignOutButton';
 import { MarketSymbolSelect, MarketTypeSelect, TimeframeButtons, TimeframeSelect } from './controls/MarketControls';
 
-type WsStatus = 'connecting' | 'open' | 'polling' | 'closed' | 'reconnecting';
+type MarketDataStatus = 'LIVE' | 'DELAYED' | 'MARKET CLOSED' | 'OFFLINE';
 
 export default function Dashboard() {
   const { user, profile, signOut } = useAuth();
@@ -61,8 +66,10 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [dataError, setDataError] = useState<string | null>(null);
   const [dataStale, setDataStale] = useState(false);
+  // Display the backend's single freshness state and source update time.
+  const [marketDataStatus, setMarketDataStatus] = useState<MarketDataStatus>('OFFLINE');
+  const [lastUpdateAt, setLastUpdateAt] = useState<number | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [wsStatus, setWsStatus] = useState<WsStatus>('connecting');
   const [livePrice, setLivePrice] = useState<number | null>(null);
   const [ml, setMl] = useState<MLPrediction | null>(null);
   const [mlLoading, setMlLoading] = useState(false);
@@ -123,6 +130,20 @@ export default function Dashboard() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [isAdmin, profile]);
 
+  // Let market lists open the selected symbol in the dashboard chart.
+  useEffect(() => {
+    const openMarketChart = (event: Event) => {
+      const requestedSymbol = (event as CustomEvent<{ symbol?: unknown }>).detail?.symbol;
+      if (typeof requestedSymbol !== 'string' || !getMarket(requestedSymbol)) return;
+      setSymbol(requestedSymbol);
+      const path = pathForSidebarTab('dashboard');
+      if (window.location.pathname !== path) window.history.pushState({}, '', path);
+      setSidebarTab('dashboard');
+    };
+    window.addEventListener('qi:navigate-market', openMarketChart);
+    return () => window.removeEventListener('qi:navigate-market', openMarketChart);
+  }, []);
+
   const availableMarkets = useMemo(() => {
     void availabilityRevision;
     return getMarketsByType(marketType);
@@ -158,7 +179,8 @@ export default function Dashboard() {
     setLivePrice(cachedCandles.at(-1)?.close ?? null);
     setDataError(null);
     setDataStale(false);
-    setWsStatus('connecting');
+    setMarketDataStatus('OFFLINE');
+    setLastUpdateAt(null);
     setMl(null);
     setMlStatus('idle');
 
@@ -167,6 +189,8 @@ export default function Dashboard() {
         const data = await measureAsync('candles.fetch', () => fetchCanonicalMarketData(symbol, timeframe, 1000));
         if (disposed) return;
         setDataStale(data.stale);
+        setMarketDataStatus(data.marketDataStatus);
+        setLastUpdateAt(data.lastUpdateAt);
         const merged = [...new Map([...data.candles, ...candlesRef.current].map((candle) => [candle.time, candle])).values()].sort((a, b) => a.time - b.time);
         candlesRef.current = merged;
         candleCacheRef.current.set(cacheKey, { candles: merged, fetchedAt: data.fetchedAt });
@@ -175,6 +199,7 @@ export default function Dashboard() {
         setLivePrice(merged.length ? merged[merged.length - 1].close : null);
       } catch (error) {
         if (!disposed) {
+          setMarketDataStatus('OFFLINE');
           setDataError(error instanceof Error ? error.message : 'Market data could not be loaded.');
         }
       } finally {
@@ -214,7 +239,12 @@ export default function Dashboard() {
       latestPrice = candle.close;
       if (closed) closedTime = candle.time;
       if (frame === null) frame = window.requestAnimationFrame(flush);
-    }, (status) => setWsStatus(status));
+    }, (status, _detail, serverStatus, serverLastUpdateAt) => {
+      // Prefer the backend's market state and timestamp; stream mode alone does not prove a fresh tick.
+      if (serverStatus) setMarketDataStatus(serverStatus);
+      else if (status === 'reconnecting' || status === 'closed') setMarketDataStatus((current) => current === 'MARKET CLOSED' ? current : 'OFFLINE');
+      if (serverLastUpdateAt !== undefined) setLastUpdateAt(serverLastUpdateAt);
+    });
 
     return () => {
       disposed = true;
@@ -278,6 +308,9 @@ export default function Dashboard() {
     return { signals: sigs, recommendation: rec };
   }, [decisionCandles, ml, symbol, timeframe]);
 
+  // Signal overlays use the same last closed bar that fed strategy evaluation.
+  const signalCandleTime = decisionCandles.at(-1)?.time ?? null;
+
   const priceChange = useMemo(() => {
     if (candles.length < 2) return null;
     const first = candles[Math.max(0, candles.length - 24)].close;
@@ -285,12 +318,9 @@ export default function Dashboard() {
     return ((last - first) / first) * 100;
   }, [candles]);
 
-  const priceState: 'live' | 'updating' | 'stale' = dataError || dataStale
-    ? 'stale'
-    : loading || wsStatus !== 'open'
-      ? 'updating'
-      : 'live';
-  const priceStateLabel = priceState === 'stale' ? 'Stale' : 'Updating';
+  const priceState = marketDataStatus === 'MARKET CLOSED' ? 'MARKET CLOSED'
+    : dataError || dataStale ? 'OFFLINE' : marketDataStatus;
+  const lastUpdateLabel = lastUpdateAt ? new Date(lastUpdateAt).toLocaleString() : 'not available';
 
   const renderContent = () => {
     if (sidebarTab === 'admin' && isAdmin) {
@@ -326,12 +356,13 @@ export default function Dashboard() {
             <MarketSymbolSelect ariaLabel="Trading terminal symbol" value={symbol} onChange={setSymbol} markets={availableMarkets}
               className="px-3.5 py-2 rounded-lg bg-surface border border-border text-text focus:outline-none focus:border-primary/40 text-sm font-medium" />
             <div className="flex items-center gap-1 rounded-lg bg-surface border border-border p-1" role="group" aria-label="Jump to terminal timeframe">
-              {MULTI_TIMEFRAME_ANALYSIS_PANELS.map(({ timeframe: frame, label }) => <button key={frame} type="button" onClick={() => document.getElementById(`terminal-${frame}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })} aria-label={`Show ${label} chart`} aria-controls={`terminal-${frame}`} className="rounded px-2 py-1 text-xs font-medium text-muted hover:bg-bg hover:text-text">{label}</button>)}
+              {/* Resolve the panel by its current timeframe because panel selections can change. */}
+              {MULTI_TIMEFRAME_ANALYSIS_PANELS.map(({ timeframe: frame, label }) => <button key={frame} type="button" onClick={() => document.querySelector<HTMLElement>(`[data-timeframe="${frame}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })} aria-label={`Show ${label} chart`} className="rounded px-2 py-1 text-xs font-medium text-muted hover:bg-bg hover:text-text">{label}</button>)}
             </div>
-            <span className="text-lg font-semibold tabular-nums ml-auto text-text flex items-center gap-2">{formatMarketPrice(symbol, livePrice)}{priceState !== 'live' && <span className="dashboard-price-state" role="status">{priceStateLabel}</span>}</span>
+            <span className="text-lg font-semibold tabular-nums ml-auto text-text flex items-center gap-2">{formatMarketPrice(symbol, livePrice)}<span className="dashboard-price-state" role="status" title={`Last update: ${lastUpdateLabel}`}>{priceState}</span></span>
           </div>
           <div className="terminal-chart-frame bg-surface border border-border rounded-xl overflow-hidden relative">
-            <MultiTimeframeTerminal symbol={symbol} theme={theme} />
+          <MultiTimeframeTerminal symbol={symbol} theme={theme} signals={signals} signalTimeframe={timeframe} signalTime={signalCandleTime} />
           </div>
         </div>
       );
@@ -348,7 +379,7 @@ export default function Dashboard() {
           <div className="dashboard-market-price">
             <span className="dashboard-price-label">{symbol} <span>·</span> {timeframe}</span>
             <strong>{formatMarketPrice(symbol, livePrice)}</strong>
-            {priceState !== 'live' && <span className="dashboard-price-state" role="status">{priceStateLabel}</span>}
+            <span className="dashboard-price-state" role="status" title={`Last update: ${lastUpdateLabel}`}>{priceState} · {lastUpdateLabel}</span>
             <div className="dashboard-price-change">
               {priceChange !== null && <span className={priceChange >= 0 ? 'is-positive' : 'is-negative'}>
                 {priceChange >= 0 ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
@@ -375,7 +406,7 @@ export default function Dashboard() {
             <button type="button" onClick={() => setReloadKey((key) => key + 1)} className="rounded border border-warning/40 px-2 py-1 font-medium hover:bg-warning/10">Retry</button>
           </div>
         )}
-        <AutonomousCommandCenter symbol={symbol} timeframe={timeframe} candles={candles} candlesStale={Boolean(dataError && candles.length)} recommendation={recommendation} serverDecision={serverDecision} serverDecisionError={serverDecisionError} signals={signals} markets={availableMarkets} onSymbolChange={setSymbol} theme={theme} livePrice={livePrice} loading={loading} />
+        <AutonomousCommandCenter symbol={symbol} timeframe={timeframe} candles={candles} signalTime={signalCandleTime} candlesStale={Boolean(dataError && candles.length)} recommendation={recommendation} serverDecision={serverDecision} serverDecisionError={serverDecisionError} signals={signals} markets={availableMarkets} onSymbolChange={setSymbol} theme={theme} livePrice={livePrice} loading={loading} />
       </div>
     );
   };
@@ -405,7 +436,6 @@ export default function Dashboard() {
             <TimeframeSelect id="global-timeframe" ariaLabel="Analysis timeframe" value={timeframe} onChange={setTimeframe} className="rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text" />
           </div>}
           <div className="app-header-actions">
-            <WsIndicator status={wsStatus} />
             <button onClick={toggle} aria-label="Toggle theme" className="app-header-icon-button p-2 rounded-lg hover:bg-bg transition-colors text-muted hover:text-text" title="Toggle theme">
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -436,24 +466,6 @@ export default function Dashboard() {
 }
 
 // ---- Sub-components ----
-
-function WsIndicator({ status }: { status: WsStatus }) {
-  const map: Record<WsStatus, { color: string; dot: string; icon: typeof Wifi; label: string }> = {
-    open: { color: 'text-success', dot: 'bg-success', icon: Wifi, label: 'Live' },
-    polling: { color: 'text-muted', dot: 'bg-muted', icon: WifiOff, label: 'Polling' },
-    connecting: { color: 'text-warning', dot: 'bg-warning', icon: Wifi, label: 'Connecting' },
-    reconnecting: { color: 'text-warning', dot: 'bg-warning', icon: WifiOff, label: 'Reconnecting' },
-    closed: { color: 'text-danger', dot: 'bg-danger', icon: WifiOff, label: 'Disconnected' },
-  };
-  const { color, dot, icon: Icon, label } = map[status];
-  return (
-    <div className={`flex items-center gap-1.5 text-xs font-medium ${color}`} title={label} role="status" aria-label={`Market data ${label.toLowerCase()}`}>
-      <span className={`w-1.5 h-1.5 rounded-full ${dot} ${status === 'open' ? 'pulse-dot' : ''}`} />
-      <Icon className="w-3.5 h-3.5 hidden sm:block" />
-      <span className="hidden md:inline">{label}</span>
-    </div>
-  );
-}
 
 const NotificationBell = forwardRef<HTMLDivElement, { open: boolean; onToggle: () => void; userId?: string; onOpenNews: () => void }>(function NotificationBell({ open, onToggle, userId, onOpenNews }, ref) {
   const [notifications, setNotifications] = useState<InAppNotification[]>([]);

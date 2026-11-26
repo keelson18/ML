@@ -33,6 +33,7 @@ export interface StreamGatewayOptions {
   maxMessageBytes: number;
   maxBufferedBytes: number;
   maxConnectionMs: number;
+  staleMs: number;
 }
 
 interface Client {
@@ -97,6 +98,13 @@ export class StreamGateway {
         lastTickAt: tickTimes.length ? Math.max(...tickTimes) : stats?.lastTickAt ?? null,
       };
     });
+  }
+
+  // Report a symbol as live only while its own server-observed tick remains fresh.
+  symbolLastLiveTickAt(symbol: string, now = Date.now()): number | null {
+    const feed = this.options.feeds.find((candidate) => candidate.supports(symbol) && candidate.status() === 'connected');
+    const tick = this.lastTicks.get(symbol);
+    return feed && tick && now - tick.timestamp <= this.options.staleMs ? tick.timestamp : null;
   }
 
   async close(): Promise<void> {

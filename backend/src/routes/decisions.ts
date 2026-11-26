@@ -133,7 +133,7 @@ export async function decisionRoutes(app: FastifyInstance, pipeline: AutonomousP
       return reply.code(502).send({ error: 'Market data unavailable.' });
     }
     const latestClosed = candles.at(-1);
-    if (marketData.stale || !latestClosed || !hasFreshClosedCandleData(marketData.candles, timeframe)) {
+    if (marketData.stale || !latestClosed || !hasFreshClosedCandleData(marketData.candles, timeframe, Date.now(), config.marketDataMaxStaleTtlMultiplier, getMarket(symbol))) {
       return reply.code(503).send({ error: 'Fresh market data is unavailable; analysis is blocked.' });
     }
     if (candles.length < MIN_ANALYSIS_CANDLES) return reply.code(400).send({ error: 'Not enough closed candles for analysis.' });

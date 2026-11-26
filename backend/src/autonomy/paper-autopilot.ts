@@ -6,7 +6,7 @@ import { getSupabaseClient } from '../db';
 import { config } from '../config';
 import { fetchMarketData, MarketDataProviderError, type MarketDataSeries } from '../services/marketDataService';
 import { advanceStoredTradePlans, getAccount, listStoredTradePlans, manageOpenPositions, storeTradePlan } from '../services/paperTradingService';
-import { getMarketAvailability, recordProviderTimeframeAvailability, recordProviderTimeframeError, recordProviderUnavailable } from '../services/marketAvailability';
+import { ensureMarketReadiness, getMarketAvailability, recordProviderTimeframeAvailability, recordProviderTimeframeError, recordProviderUnavailable } from '../services/marketAvailability';
 import { getBlockedMarketSymbols } from '../services/marketRestrictions';
 import { paperSettlementEligible } from '../../../src/lib/marketCapabilities';
 import { createTradePlan } from '../trader/planner';
@@ -19,17 +19,18 @@ import { claimPaperAutopilotLease, releasePaperAutopilotLease, renewPaperAutopil
 const AUTOPILOT_LEASE_MS = 90_000;
 const AUTOPILOT_LEASE_RENEW_MS = 20_000;
 
-export function providerRequestSpacingMs(requestsPerWindow = config.massiveRequestsPerWindow, windowMs = config.massiveBudgetWindowMs, traderReservedRequests = config.massiveTraderReservedRequests): number {
-  const traderAllocation = Math.max(1, Math.min(requestsPerWindow, traderReservedRequests));
-  return Math.ceil(windowMs / traderAllocation);
-}
-
 export const AUTOPILOT_TIMEFRAMES = [...new Set([
   ...traderConfig.HTF_TIMEFRAMES,
   traderConfig.SETUP_TIMEFRAME,
   ...traderConfig.TRIGGER_TIMEFRAMES,
   traderConfig.MGMT_TIMEFRAME,
 ])] as Timeframe[];
+
+// Check all entry data, including 5m, whenever planning or a trigger can lead to a first entry.
+export function entryReadinessTimeframes(due: ReadonlySet<string>): Timeframe[] {
+  const entryTimeframes = [...traderConfig.HTF_TIMEFRAMES, traderConfig.SETUP_TIMEFRAME, ...traderConfig.TRIGGER_TIMEFRAMES];
+  return entryTimeframes.some((timeframe) => due.has(timeframe)) ? AUTOPILOT_TIMEFRAMES : [];
+}
 
 export interface PaperAutopilotConfig {
   account_id: string;
@@ -109,7 +110,7 @@ export function recordSeriesAvailability(symbol: string, timeframe: Timeframe, s
   const closed = selectClosedCandles(series.candles, timeframe, now, traderConfig.CLOSE_GRACE_MS);
   const latest = closed.at(-1);
   const ageMs = latest ? Math.max(0, now - (latest.time + candleSeconds(timeframe, latest.time)) * 1000) : null;
-  const fresh = !series.stale && hasFreshClosedCandleData(series.candles, timeframe, now);
+  const fresh = !series.stale && hasFreshClosedCandleData(series.candles, timeframe, now, config.marketDataMaxStaleTtlMultiplier, getMarket(symbol));
   recordProviderTimeframeAvailability(
     symbol,
     timeframe,
@@ -283,31 +284,38 @@ export class PaperAutopilotScheduler {
       requestsByAccount.set(row.account_id, accountRequests);
     }
 
+    const readinessFrames = entryReadinessTimeframes(due);
+    const readinessSymbols = readinessFrames.length
+      ? [...new Set(availableRows.filter((row) => row.enabled).flatMap((row) => entrySymbolsByAccount.get(row.account_id) ?? []))]
+      : [];
+    const readiness = await ensureMarketReadiness(readinessSymbols);
+    const readinessBySymbol = new Map(readiness.map((item) => [item.symbol, item]));
+    const readinessFailureByAccount = new Map(availableRows.map((row) => {
+      const failed = (entrySymbolsByAccount.get(row.account_id) ?? []).map((symbol) => readinessBySymbol.get(symbol))
+        .find((item) => item && item.state !== 'Ready');
+      return [row.account_id, row.enabled && failed ? `${failed.symbol}: Not ready${failed.reason ? `: ${failed.reason}` : ''}` : undefined];
+    }));
+
     const seriesByKey = new Map<string, MarketDataSeries>();
     const failuresByKey = new Map<string, string>();
     const seriesRequests = prioritizeSeriesRequests(uniqueSeriesRequests([...requestsBySymbol].flatMap(([symbol, timeframes]) =>
       [...timeframes].map((timeframe) => ({ symbol, timeframe })))),
     traderConfig.MGMT_TIMEFRAME as Timeframe, traderConfig.TRIGGER_TIMEFRAMES as Timeframe[]);
-    let previousRequestWasFresh = false;
     for (const { symbol, timeframe } of seriesRequests) {
-      if (previousRequestWasFresh) await new Promise((resolve) => setTimeout(resolve, providerRequestSpacingMs()));
       const key = `${symbol}:${timeframe}`;
-      const startedAt = Date.now();
       try {
-        const series = await fetchMarketData(symbol, timeframe, 1000, { priority: true });
-        previousRequestWasFresh = series.fetchedAt >= startedAt;
+        const series = await fetchMarketData(symbol, timeframe, 1000);
         const closedCandleCount = recordSeriesAvailability(symbol, timeframe, series, Date.now());
         if (series.stale) {
           failuresByKey.set(key, `Stale ${timeframe} market data for ${symbol}.`);
           continue;
         }
-        if (closedCandleCount < 50 || !hasFreshClosedCandleData(series.candles, timeframe, Date.now())) {
+        if (closedCandleCount < 50 || !hasFreshClosedCandleData(series.candles, timeframe, Date.now(), config.marketDataMaxStaleTtlMultiplier, getMarket(symbol))) {
           failuresByKey.set(key, `Stale or insufficient closed ${timeframe} market data for ${symbol}; 50 fresh closed candles are required.`);
           continue;
         }
         seriesByKey.set(key, series);
       } catch (error) {
-        previousRequestWasFresh = true;
         const reason = error instanceof Error ? error.message : `Market data unavailable for ${symbol} ${timeframe}.`;
         failuresByKey.set(key, reason);
         if (error instanceof MarketDataProviderError && error.status === 404) recordProviderUnavailable(symbol, timeframe);
@@ -344,7 +352,7 @@ export class PaperAutopilotScheduler {
         const accountRequests = requestsByAccount.get(row.account_id)!;
         const missing = [...accountRequests.entries()].flatMap(([symbol, timeframes]) =>
           [...timeframes].map((timeframe) => failuresByKey.get(`${symbol}:${timeframe}`)).filter((reason): reason is string => Boolean(reason)));
-        const accountEntryPause = missing[0];
+        const accountEntryPause = missing[0] ?? readinessFailureByAccount.get(row.account_id);
         const entriesAllowed = accountEntriesAllowed({ autonomousEnabled: config.autonomousTradingEnabled, accountEnabled: row.enabled, pausedReason: row.paused_reason, dataFailure: accountEntryPause });
         const entryDataRequested = [...accountRequests.values()].some((timeframes) =>
           [...timeframes].some((timeframe) => timeframe !== traderConfig.MGMT_TIMEFRAME));

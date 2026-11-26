@@ -1,0 +1,21 @@
+import type { Market } from '../../../src/lib/types';
+import { config } from '../config';
+import { evaluateMarketSession, marketSessionCalendarFor } from '../trader/sessions';
+
+export type MarketDataStatus = 'LIVE' | 'DELAYED' | 'MARKET CLOSED' | 'OFFLINE';
+
+// Keep market closure separate from provider freshness; without a configured calendar, report polling state.
+export function deriveMarketDataStatus(input: {
+  market: Market;
+  stale: boolean;
+  liveTickAt: number | null;
+  fetchedAt: number;
+  hasCandles: boolean;
+}, now = Date.now(), calendars: typeof config.marketSessionCalendar = config.marketSessionCalendar): { status: MarketDataStatus; lastUpdateAt: number | null } {
+  const calendar = marketSessionCalendarFor(input.market, calendars);
+  const marketClosed = Boolean(calendar && !evaluateMarketSession(input.market, now, calendars).allowed);
+  const status = marketClosed ? 'MARKET CLOSED'
+    : input.stale || !input.hasCandles ? 'OFFLINE'
+      : input.liveTickAt ? 'LIVE' : 'DELAYED';
+  return { status, lastUpdateAt: input.liveTickAt ?? (input.hasCandles ? input.fetchedAt : null) };
+}

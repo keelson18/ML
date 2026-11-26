@@ -11,6 +11,7 @@ interface Props {
   symbol: string;
   timeframe: Timeframe;
   candles: Candle[];
+  signalTime: number | null;
   candlesStale: boolean;
   recommendation: Recommendation | null;
   serverDecision: BackendDecision | null;
@@ -23,7 +24,7 @@ interface Props {
   loading: boolean;
 }
 
-export default function AutonomousCommandCenter({ symbol, timeframe, candles, candlesStale, recommendation, serverDecision, serverDecisionError, signals, markets, onSymbolChange, theme, livePrice, loading }: Props) {
+export default function AutonomousCommandCenter({ symbol, timeframe, candles, signalTime, candlesStale, recommendation, serverDecision, serverDecisionError, signals, markets, onSymbolChange, theme, livePrice, loading }: Props) {
   const [botStatus, setBotStatus] = useState<BotStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const requestSequence = useRef(0);
@@ -85,8 +86,8 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, ca
         </aside>
 
         <div className="command-chart">
-          <div className="chart-caption"><span>EXECUTION CHART</span><span className="flex items-center gap-2">{candlesStale && <span role="status" className="rounded border border-warning/30 px-1.5 py-0.5 text-warning">STALE</span>}{formatMarketPrice(symbol, livePrice)}</span></div>
-          <div className="command-chart-canvas">{candles.length > 0 ? <TradingTerminal candles={candles} theme={theme} /> : <div className="command-empty">{loading ? 'Loading market data' : 'No market data available'}</div>}</div>
+          <div className="chart-caption"><span>EXECUTION CHART <small className="ml-2 text-muted">Markers show latest closed-bar signals</small></span><span className="flex items-center gap-2">{candlesStale && <span role="status" className="rounded border border-warning/30 px-1.5 py-0.5 text-warning">STALE</span>}{formatMarketPrice(symbol, livePrice)}</span></div>
+          <div className="command-chart-canvas">{candles.length > 0 ? <TradingTerminal candles={candles} theme={theme} signals={signals} signalTime={signalTime} /> : <div className="command-empty">{loading ? 'Loading market data' : 'No market data available'}</div>}</div>
         </div>
 
         <aside className="command-panel evidence-panel">

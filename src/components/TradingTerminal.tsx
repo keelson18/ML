@@ -1,18 +1,25 @@
 import { useMemo } from 'react';
 import PriceChart from './PriceChart';
-import { movingAverageOverlay } from './price-chart-overlays';
-import type { Candle } from '../lib/types';
+import { movingAverageOverlay, signalMarkersOverlay } from './price-chart-overlays';
+import { resolveThemeColors } from './price-chart-colors';
+import type { Candle, Signal } from '../lib/types';
 
 interface Props {
   candles: Candle[];
   theme: 'light' | 'dark';
+  signals?: Signal[];
+  signalTime?: number | null;
 }
 
-export default function TradingTerminal({ candles, theme }: Props) {
+const EMPTY_SIGNALS: Signal[] = [];
+
+export default function TradingTerminal({ candles, theme, signals = EMPTY_SIGNALS, signalTime = null }: Props) {
+  // Keep signal markers at the explicitly supplied closed-bar time alongside the trend overlay.
   const overlays = useMemo(() => {
     const average = movingAverageOverlay(candles, 20);
-    return average ? [average] : [];
-  }, [candles]);
+    const markers = signalMarkersOverlay(signals, signalTime, resolveThemeColors(theme));
+    return [...(average ? [average] : []), ...(markers ? [markers] : [])];
+  }, [candles, signals, signalTime, theme]);
 
   return <PriceChart candles={candles} theme={theme} overlays={overlays} />;
 }

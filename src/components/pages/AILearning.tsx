@@ -185,7 +185,7 @@ export default function AILearning() {
           {!journalRows.length && <Empty>No system journal activity or manual learning notes have been recorded.</Empty>}
         </div>
       </section>
-      <p className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">No AI Learning request, daily, or monthly quota is configured here. Provider budgets and bounded backend request protections remain separate operational safeguards.</p>
+      <p className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">No AI Learning request, daily, or monthly quota is configured here. Provider responses may still enforce provider-side limits; bounded backend request protections remain active.</p>
     </div>}
 
     {section === 'Learning Now' && <section className="rounded-xl border border-border bg-surface p-4">
@@ -259,9 +259,14 @@ export default function AILearning() {
         const run = runs.find((item) => item.id === result.run_id);
         const experiment = experiments.find((item) => item.id === run?.experiment_id);
         const validation = (result.artifacts.validation ?? {}) as JsonRecord;
+        const baselines = (result.artifacts.baselines ?? {}) as JsonRecord;
+        const usesEquityMetrics = result.artifacts.pipelineVersion === 'chronological-paper-replay-v2';
         return <article key={result.id} className="rounded-lg border border-border/60 bg-bg/50 p-3">
           <h3 className="text-sm font-medium">{experiment?.name ?? `Run ${result.run_id}`}</h3>
-          <p className="mt-1 text-xs text-muted">Validation {recordText(validation)} · Trades/sample {recordText(result.metrics.tradeCount)} · Test days {recordText(result.metrics.testDays)} · Expectancy R {recordText(result.metrics.expectancyR)} · Max drawdown R {recordText(result.metrics.maxDrawdownR)}</p>
+          {/* Legacy runs keep their original R metrics; v2 displays the comparable equity and baseline measures. */}
+          <p className="mt-1 text-xs text-muted">Validation {recordText(validation)} · Trades {recordText(result.metrics.tradeCount)} · Test days {recordText(result.metrics.testDays)} · Expectancy R {recordText(result.metrics.expectancyR)} · {usesEquityMetrics
+            ? `Net return ${recordText(result.metrics.netReturnPct) || 'N/A'}% · Equity drawdown ${recordText(result.metrics.maxDrawdownPct) || 'N/A'}% · Balance drawdown ${recordText(result.metrics.balanceDrawdownPct) || 'N/A'}% · Buy-and-hold ${recordText(baselines.buyAndHoldReturnPct) || 'N/A'}% / ${recordText(baselines.buyAndHoldMaxDrawdownPct) || 'N/A'}% drawdown · Random ${recordText(baselines.randomEntryReturnPct) || 'N/A'}% / ${recordText(baselines.randomEntryMaxDrawdownPct) || 'N/A'}% drawdown · Random positions/run ${recordText(baselines.randomEntryPositionsPerRun) || 'N/A'}`
+            : `Legacy drawdown ${recordText(result.metrics.maxDrawdownR)} R; baseline returns unavailable for this pipeline version.`}</p>
           <p className="mt-1 text-xs text-muted">{result.conclusion ?? 'No conclusion recorded.'} · Costs/configuration: {recordText(run?.configuration)}</p>
         </article>;
       })}{!results.length && <Empty>No immutable research results are available; no effectiveness metric can be calculated.</Empty>}</div>

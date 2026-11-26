@@ -141,7 +141,7 @@ class StreamClient {
       ? message.serverTime
       : null;
     if (seconds === undefined || (serverTime !== null && (time as number) + seconds <= serverTime / 1000)) return;
-    // Coinbase ticks carry no volume, so the streamed forming bar is zero-volume and must not be drawn as volume.
+    // Streamed ticks carry no volume, so the forming bar is zero-volume and must not be drawn as volume.
     const formed: Candle = { time: time as number, open: open as number, high: high as number, low: low as number, close: close as number, volume: 0 };
     for (const listener of this.listeners.get(symbol) ?? []) {
       if (listener.timeframe === timeframe) listener.onCandle(formed);

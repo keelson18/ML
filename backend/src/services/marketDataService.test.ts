@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../config';
 import { getMarket } from '../../../src/lib/markets';
-import { fetchMarketData, clearMarketDataCache, getCachedCandleFreshness, resetMassiveBudgetForTests } from './marketDataService';
+import { fetchMarketData, fetchHistoricalMarketData, clearMarketDataCache, getCachedCandleFreshness, resetProviderBackoffsForTests } from './marketDataService';
 
 const originalMassiveKey = config.massiveApiKey;
 const originalTwelveDataKey = config.twelveDataApiKey;
@@ -11,8 +11,7 @@ const btcMarket = getMarket('BTCUSD');
 const originalBtcProvider = btcMarket?.provider;
 const originalBtcSourceSymbol = btcMarket?.sourceSymbol;
 const originalBtcExchange = btcMarket?.exchange;
-config.massiveRequestsPerWindow = 1_000;
-resetMassiveBudgetForTests();
+resetProviderBackoffsForTests();
 
 const ALIGNED_HOUR_MS = Math.floor(1_700_000_000 / 3_600) * 3_600 * 1_000;
 
@@ -49,10 +48,31 @@ afterEach(() => {
   }
   vi.useRealTimers();
   clearMarketDataCache();
-  resetMassiveBudgetForTests();
+  resetProviderBackoffsForTests();
 });
 
 describe('market data instrument mapping', () => {
+  // Historical aggregate pagination must preserve every page and keep credentials in headers.
+  it('fetches a bounded Massive date range across continuation pages', async () => {
+    config.massiveApiKey = 'test-key';
+    const firstTime = Math.floor(1_700_000_000 / 3_600) * 3_600;
+    const secondTime = firstTime + 3_600;
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'OK', ticker: 'X:BTCUSD',
+        results: [{ t: firstTime * 1000, o: 100, h: 102, l: 99, c: 101, v: 10 }],
+        next_url: 'https://api.massive.com/v2/aggs/ticker/X%3ABTCUSD/range/1/hour/next?cursor=page-two' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'OK', ticker: 'X:BTCUSD',
+        results: [{ t: secondTime * 1000, o: 101, h: 103, l: 100, c: 102, v: 11 }] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await fetchHistoricalMarketData('BTCUSD', '1h', firstTime * 1000, (secondTime + 1) * 1000);
+
+    expect(result.candles.map(({ time }) => time)).toEqual([firstTime, secondTime]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.every(([, init]) => (init as RequestInit).headers !== undefined)).toBe(true);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(`/${firstTime * 1000}/${(secondTime + 1) * 1000}?`);
+  });
+
   it('requests true USD crypto data using the Massive source ticker', async () => {
     config.massiveApiKey = 'test-key';
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
@@ -354,24 +374,22 @@ describe('market data cache freshness and bounds', () => {
     expect(getCachedCandleFreshness(['BTCUSD'], ['1h'], 3)[0]?.latestClosedPrice).toBe(101);
   });
 
-  it('does not let an out-of-order older response overwrite a newer cached series', async () => {
+  it('deduplicates concurrent requests for the same symbol and timeframe', async () => {
     config.massiveApiKey = 'test-key';
     const older = deferred<Response>();
-    const newer = deferred<Response>();
-    const fetchMock = vi.fn().mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    const fetchMock = vi.fn().mockReturnValueOnce(older.promise);
     vi.stubGlobal('fetch', fetchMock);
 
-    // Different priorities create separate in-flight requests for the same cache key.
+    // Identical concurrent callers share one provider request regardless of origin.
     const olderRequest = fetchMarketData('BTCUSD', '1h', 100);
-    const newerRequest = fetchMarketData('BTCUSD', '1h', 100, { priority: true });
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const matchingRequest = fetchMarketData('BTCUSD', '1h', 100);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
 
-    newer.resolve(massiveResponse(ALIGNED_HOUR_MS + 3_600_000));
     older.resolve(massiveResponse(ALIGNED_HOUR_MS));
-    await Promise.all([olderRequest, newerRequest]);
+    await Promise.all([olderRequest, matchingRequest]);
 
     const cached = await fetchMarketData('BTCUSD', '1h', 100);
-    expect(cached.candles[0]?.time).toBe((ALIGNED_HOUR_MS + 3_600_000) / 1000);
+    expect(cached.candles[0]?.time).toBe(ALIGNED_HOUR_MS / 1000);
   });
 
   it('refetches after the timeframe TTL expires', async () => {

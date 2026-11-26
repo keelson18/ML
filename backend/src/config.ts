@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { MARKET_UNIVERSE } from '../../src/lib/markets';
 import { paperSettlementEligible } from '../../src/lib/marketCapabilities';
 import { twelveDataSymbol } from './domain/LiveSymbolMap';
+import { createDefaultMarketSessionCalendars, type WeeklyClosure } from './trader/default-market-calendars';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
@@ -12,6 +13,13 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 export function parseAutonomousTradingEnabled(value: string | undefined): boolean {
   const parsed = z.enum(['true', 'false']).safeParse(value ?? 'false');
   if (!parsed.success) throw new Error('AUTONOMOUS_TRADING must be either true or false.');
+  return parsed.data === 'true';
+}
+
+// Live market streaming stays off unless the server receives an explicit validated opt-in.
+export function parseLiveFeedEnabled(value: string | undefined): boolean {
+  const parsed = z.enum(['true', 'false']).safeParse(value ?? 'false');
+  if (!parsed.success) throw new Error('LIVE_FEED_ENABLED must be either true or false.');
   return parsed.data === 'true';
 }
 
@@ -23,22 +31,9 @@ const internalSettings = {
   marketDataMaxStaleTtlMultiplier: 3,
   marketProbeIntervalMs: 1_000,
   marketProbeRateLimitMax: 1,
-  massiveRequestsPerWindow: 5,
-  massiveBudgetWindowMs: 60_000,
-  massiveBudgetMaxWaitMs: 5_000,
-  massiveBudgetMaxQueue: 10,
-  massiveTraderReservedRequests: 2,
-  twelveDataRequestsPerWindow: 8,
-  twelveDataTraderReservedRequests: 2,
-  twelveDataBudgetWindowMs: 60_000,
-  twelveDataBudgetMaxWaitMs: 5_000,
-  twelveDataBudgetMaxQueue: 10,
-  twelveDataDailyCredits: 800,
-  twelveDataTraderReservedCredits: 450,
   researchCollectionStartLeadMs: 300_000,
   liveFeed: {
-    enabled: false,
-    coinbase: { enabled: true, maxSymbols: 20 },
+    enabled: parseLiveFeedEnabled(process.env.LIVE_FEED_ENABLED),
     twelveData: { enabled: true, symbols: [] as string[], maxSymbols: 8 },
     maxClients: 100,
     staleMs: 10_000,
@@ -60,6 +55,12 @@ const sessionCalendarEntry = z.object({
   close: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   weekdays: z.array(z.number().int().min(0).max(6)).min(1),
   holidays: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).default([]),
+  closedWeekly: z.array(z.object({
+    startWeekday: z.number().int().min(0).max(6),
+    start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    endWeekday: z.number().int().min(0).max(6),
+    end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  })).optional(),
   openAuctionBlackoutMinutes: z.number().int().nonnegative().max(240).default(10),
   closeAuctionBlackoutMinutes: z.number().int().nonnegative().max(240).default(10),
   scoreMultiplier: z.number().finite().positive().max(1).default(1),
@@ -74,7 +75,8 @@ const parsedSessionCalendar = (() => {
     try { new Intl.DateTimeFormat('en-US', { timeZone: calendar.timezone }); }
     catch { throw new Error(`MARKET_SESSION_CALENDAR_JSON has an invalid timezone for ${exchange}.`); }
   }
-  return result.data;
+  const defaults = createDefaultMarketSessionCalendars();
+  return { ...defaults, ...result.data } as Record<string, z.infer<typeof sessionCalendarEntry> & { closedWeekly?: WeeklyClosure[] }>;
 })();
 
 export function parseLiveFeedConfig() {
@@ -106,7 +108,7 @@ export const config = {
   adminOverviewCacheTtlMs: adminOverviewSettings.data.ADMIN_OVERVIEW_CACHE_TTL_MS,
   adminOverviewRefreshMs: adminOverviewSettings.data.ADMIN_OVERVIEW_REFRESH_MS,
   adminCandleStaleMultiplier: adminOverviewSettings.data.ADMIN_CANDLE_STALE_MULTIPLIER,
-  port: Number(process.env.BACKEND_PORT ?? 3001),
+  port: Number(process.env.PORT ?? 3001),
   corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:5173',
   supabaseUrl: process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL ?? '',
   supabaseAnonKey: process.env.SUPABASE_ANON_KEY ?? process.env.VITE_SUPABASE_ANON_KEY ?? '',

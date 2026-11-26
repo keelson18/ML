@@ -3,7 +3,6 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { config } from '../config';
 import { getMarketAvailability, isProbeableMarket, MarketProbeInProgressError, probeAllMarkets } from '../services/marketAvailability';
-import { getMassiveBudgetSnapshot, getTwelveDataBudgetSnapshot } from '../services/marketDataService';
 import { getMarket } from '../../../src/lib/markets';
 import { getSupabaseClient, getSupabaseClientWithToken } from '../db';
 
@@ -22,7 +21,6 @@ export function hasConfiguredProbeProvider(symbols: readonly string[]): boolean 
 export async function marketAvailabilityRoutes(app: FastifyInstance) {
   app.get('/api/v1/market/availability', { preHandler: app.requireAuth }, async () => ({ markets: getMarketAvailability() }));
   app.get('/api/v1/admin/markets/availability', { preHandler: app.requireAdmin }, async () => ({ markets: getMarketAvailability() }));
-  app.get('/api/v1/admin/markets/budget', { preHandler: app.requireAdmin }, async () => ({ massive: getMassiveBudgetSnapshot(), twelveData: getTwelveDataBudgetSnapshot() }));
   app.get('/api/v1/admin/markets/restrictions', { preHandler: app.requireAdmin, config: { rateLimit: { max: config.marketRateLimitMax, timeWindow: config.rateLimitWindowMs } } }, async (_request, reply) => {
     const { data, error } = await getSupabaseClient().from('market_access_restrictions').select('symbol, blocked, reason, updated_at').eq('blocked', true).order('symbol');
     if (error) return reply.code(503).send({ error: 'Market access restrictions are not available.' });
@@ -35,7 +33,7 @@ export async function marketAvailabilityRoutes(app: FastifyInstance) {
       p_symbol: parsed.data.symbol, p_blocked: parsed.data.blocked, p_reason: parsed.data.reason,
     });
     if (error) {
-      if (error.code === '42501') return reply.code(403).send({ error: 'Market restriction changes require administrator access with MFA.' });
+      if (error.code === '42501') return reply.code(403).send({ error: 'Market restriction changes require administrator access.' });
       if (error.code === '22023') return reply.code(400).send({ error: error.message });
       request.log.error({ error, symbol: parsed.data.symbol }, 'market restriction update failed');
       return reply.code(503).send({ error: 'Market access restriction could not be updated.' });

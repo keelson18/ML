@@ -6,11 +6,6 @@ import type { Market } from '../../../src/lib/types';
 // Mappings are derived from the registry's assigned provider; a market is never indexed for a
 // provider it is not configured to use.
 
-function coinbaseProductFor(market: Market): string | undefined {
-  if (market.marketType !== 'crypto' || market.quoteAsset !== 'USD') return undefined;
-  return `${market.baseAsset}-USD`;
-}
-
 function twelveDataSymbolFor(market: Market): string | undefined {
   if (providerAdapterFor(market.provider) !== 'twelvedata') return undefined;
   return resolveSourceSymbol(market) ?? undefined;
@@ -35,16 +30,7 @@ function buildIndex(providerSymbolFor: (market: Market) => string | undefined): 
   return { toProvider, toInternal };
 }
 
-const coinbaseIndex = buildIndex(coinbaseProductFor);
 const twelveDataIndex = buildIndex(twelveDataSymbolFor);
-
-export function coinbaseProductId(symbol: string): string | undefined {
-  return coinbaseIndex.toProvider.get(symbol);
-}
-
-export function internalSymbolFromCoinbaseProduct(productId: string): string | undefined {
-  return coinbaseIndex.toInternal.get(productId);
-}
 
 export function twelveDataSymbol(symbol: string): string | undefined {
   return twelveDataIndex.toProvider.get(symbol);

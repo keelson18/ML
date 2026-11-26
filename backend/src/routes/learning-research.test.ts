@@ -270,13 +270,14 @@ describe('learning and research persistence routes', () => {
     await app.close();
   });
 
-  it('fails closed for non-crypto research until a provider session calendar is verified', async () => {
+  // The shipped commodity calendar passes validation before the missing experiment fixture returns 404.
+  it('uses the default commodity session calendar for research', async () => {
     const app = await createApp();
     const response = await app.inject({
       method: 'POST', url: `/api/v1/research/experiments/${TEST_ID}/run`, headers: { authorization: 'Bearer session-token' },
       payload: { symbol: 'XAUUSD', timeframe: '15m', historyLimit: 1000 },
     });
-    expect(response.statusCode).toBe(422);
+    expect(response.statusCode).toBe(404);
     expect(marketMocks.fetchMarketData).not.toHaveBeenCalled();
     await app.close();
   });

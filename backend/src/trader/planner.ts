@@ -56,13 +56,16 @@ function uniqueLevels(candles: Candle[], symbol: string, timeframe: Timeframe, i
     .sort((left, right) => left - right);
 }
 
+// Share the planner's structure and liquidity levels with the seeded random-entry control.
+export function getPlannerPriceLevels(candles: Candle[], symbol: string, timeframe: Timeframe, id: string): number[] {
+  return uniqueLevels(candles, symbol, timeframe, id);
+}
+
 export function createTradePlan(input: PlannerInput): PlannerResult {
   const market = getMarket(input.symbol);
   if (!market) return { bias: 'unclear', regime: 'uncertain', keyLevels: [], qualityScore: 0, reason: `No plan: ${input.symbol} is not in the instrument registry.` };
   const providerInfo = providerSupport(market);
   if (!providerInfo.supported) return { bias: 'unclear', regime: 'uncertain', keyLevels: [], qualityScore: 0, reason: `No plan: ${providerInfo.reason}` };
-  const session = evaluateMarketSession(market);
-  if (!session.allowed) return { bias: 'unclear', regime: 'uncertain', keyLevels: [], qualityScore: 0, reason: `No plan: ${session.reason}` };
   const daily = input.htfCandles['1d'] ?? [];
   const fourHour = input.htfCandles['4h'] ?? [];
   const setupCandles = input.setupCandles;
@@ -71,10 +74,13 @@ export function createTradePlan(input: PlannerInput): PlannerResult {
   if (!latestSetup || !latestTrigger) {
     return { bias: 'unclear', regime: 'uncertain', keyLevels: [], qualityScore: 0, reason: 'No plan: closed 1h setup and 15m confirmation history are both required.' };
   }
-  const setupClose = latestSetup.time + candleSeconds(traderConfig.SETUP_TIMEFRAME, latestSetup.time);
-  const triggerClose = latestTrigger.time + candleSeconds(traderConfig.TRIGGER_TIMEFRAMES[0] as Timeframe, latestTrigger.time);
-  const dailyClose = daily.at(-1) && daily.at(-1)!.time + candleSeconds('1d', daily.at(-1)!.time);
-  const fourHourClose = fourHour.at(-1) && fourHour.at(-1)!.time + candleSeconds('4h', fourHour.at(-1)!.time);
+  const setupClose = latestSetup.closeTime ?? latestSetup.time + candleSeconds(traderConfig.SETUP_TIMEFRAME, latestSetup.time);
+  const triggerClose = latestTrigger.closeTime ?? latestTrigger.time + candleSeconds(traderConfig.TRIGGER_TIMEFRAMES[0] as Timeframe, latestTrigger.time);
+  // Historical planning evaluates market hours at the latest closed trigger candle, not now.
+  const session = evaluateMarketSession(market, triggerClose * 1000);
+  if (!session.allowed) return { bias: 'unclear', regime: 'uncertain', keyLevels: [], qualityScore: 0, reason: `No plan: ${session.reason}` };
+  const dailyClose = daily.at(-1) && (daily.at(-1)!.closeTime ?? daily.at(-1)!.time + candleSeconds('1d', daily.at(-1)!.time));
+  const fourHourClose = fourHour.at(-1) && (fourHour.at(-1)!.closeTime ?? fourHour.at(-1)!.time + candleSeconds('4h', fourHour.at(-1)!.time));
   if (setupClose > triggerClose || dailyClose === undefined || dailyClose > setupClose || fourHourClose === undefined || fourHourClose > setupClose) {
     return { bias: 'unclear', regime: 'uncertain', keyLevels: [], qualityScore: 0, reason: 'No plan: timeframe snapshots are incomplete or not chronologically aligned.' };
   }
@@ -113,7 +119,10 @@ export function createTradePlan(input: PlannerInput): PlannerResult {
   }
 
   const entryZone = { low: support - atr * 0.25, high: support + atr * 0.25 };
-  const invalidation = support - atr;
+  // Backtests can vary the support-based ATR stop; live callers retain the existing 1 ATR default.
+  const stopAtrMultiple = input.stopAtrMultiple ?? 1;
+  const targetR = Math.max(traderConfig.MIN_RR, input.targetR ?? traderConfig.MIN_RR);
+  const invalidation = support - atr * stopAtrMultiple;
   const setupBias = biasFor(setupCandles, input.symbol, traderConfig.SETUP_TIMEFRAME, `${input.datasetId}:setup-1h`);
   if (setupBias !== 'bull') {
     return { bias, regime: analysis.regime.result.regime, keyLevels, qualityScore: 0, reason: 'No plan: 1h setup structure and momentum are not bullish.' };
@@ -123,8 +132,8 @@ export function createTradePlan(input: PlannerInput): PlannerResult {
   const entryReference = Math.max(entryZone.high, latestSetup.high);
   const risk = entryReference - invalidation;
   // Derive the initial objective from the same explicit levels/volatility used by the decision engines.
-  const resistance = levels.find((level) => level > entryReference + risk * traderConfig.MIN_RR);
-  const targetPrice = resistance ?? entryReference + risk * traderConfig.MIN_RR;
+  const resistance = levels.find((level) => level > entryReference + risk * targetR);
+  const targetPrice = resistance ?? entryReference + risk * targetR;
   const decisionLevels: Pick<TradeDecision, 'entryZone' | 'invalidation' | 'targets' | 'strategy'> = {
     entryZone: { low: entryZone.low, high: entryZone.high },
     invalidation,
@@ -137,8 +146,8 @@ export function createTradePlan(input: PlannerInput): PlannerResult {
   const signalAgreement = analysis.strategy.result.signals.some((signal) => signal.side === 'buy');
   const qualityScore = Math.min(1, analysis.structure.result.trendStrength * 0.6 + (signalAgreement ? 0.2 : 0) + Math.min(0.2, analysis.liquidity.result.observedCount / 50));
   const grade = qualityScore >= 0.7 ? 'A' : 'B';
-  if (rr < traderConfig.MIN_RR || !traderConfig.ALLOWED_GRADES.includes(grade)) {
-    return { bias, regime: analysis.regime.result.regime, keyLevels, qualityScore, reason: rr < traderConfig.MIN_RR ? `No plan: risk/reward ${rr.toFixed(2)} is below ${traderConfig.MIN_RR}.` : `No plan: grade ${grade} is not allowed.` };
+  if (rr < targetR || !traderConfig.ALLOWED_GRADES.includes(grade)) {
+    return { bias, regime: analysis.regime.result.regime, keyLevels, qualityScore, reason: rr < targetR ? `No plan: risk/reward ${rr.toFixed(2)} is below ${targetR}.` : `No plan: grade ${grade} is not allowed.` };
   }
 
   const engineVersions = Object.fromEntries([
@@ -148,17 +157,19 @@ export function createTradePlan(input: PlannerInput): PlannerResult {
     ['pattern-intelligence', analysis.patterns.engineVersion], ['indicator-intelligence', analysis.indicators.engineVersion],
     ['strategy-intelligence', analysis.strategy.engineVersion],
   ]);
+  // Reuse one timestamp so historical artifacts and live plan metadata stay internally consistent.
+  const planTimestamp = new Date(input.asOf ?? Date.now()).toISOString();
   const plan: TradePlan = {
     id: planId, accountId: input.accountId, symbol: input.symbol, side: 'long', setupType: 'trend-pullback', htfBias: bias,
     zone: entryZone, trigger: { kind: 'close_above_level', level: latestSetup.high }, triggerTimeframe,
     invalidation, targets: [{ price: targetPrice, fractionOfPosition: 1 }],
-    minRR: traderConfig.MIN_RR, createdAtBar: lastTriggerBar,
+    minRR: targetR, createdAtBar: lastTriggerBar,
     expiresAtBar: lastTriggerBar + Math.min(traderConfig.PLAN_EXPIRY_BARS,
       Math.ceil(traderConfig.SETUP_EXPIRY_BARS * candleSeconds(traderConfig.SETUP_TIMEFRAME, latestSetup.time) / candleSeconds(triggerTimeframe, latestTrigger.time))),
     thesis: `${input.symbol} has aligned bullish 1d and 4h context, a bullish 1h reclaim of ${support}, and awaits a 15m close above ${latestSetup.high}.`,
     falsification: `A closed 4h candle below ${invalidation} invalidates the bullish pullback thesis.`, grade, status: 'WATCHING',
     contextSnapshot: { currentPrice, support, atr, rr, qualityScore, setupTime: latestSetup.time, setupHigh: latestSetup.high, setupLow: latestSetup.low, triggerLevel: latestSetup.high }, engineVersions, datasetId: input.datasetId,
-    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    createdAt: planTimestamp, updatedAt: planTimestamp,
   };
   return { plan, bias, regime: analysis.regime.result.regime, keyLevels, qualityScore, reason: 'Plan created: aligned bullish trend, pullback level, and risk/reward gate passed.' };
 }

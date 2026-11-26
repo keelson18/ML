@@ -1,15 +1,18 @@
 // Deterministic candle replay using the same trigger executor and position manager as paper mode.
 import { createHash } from 'node:crypto';
-import type { Candle } from '../../../src/lib/types';
+import type { Candle, Timeframe } from '../../../src/lib/types';
 import { reducePaperPosition, simulatePaperOrder, type PaperAccountState, type PaperPosition } from '../engines/paper-execution';
 import { traderConfig } from './config';
 import { advanceTradePlan, type EntryGateResult } from './executor';
 import { managePaperPosition } from './manager';
 import type { TradePlan } from './types';
-import { calculatePositionSize, estimateOpenLongStopRisk, markToMarket } from './risk';
+import { evaluatePaperEntryRiskGate, markToMarket } from './risk';
 import { candleSeconds } from './candle-math';
+import { atr } from '../../../src/lib/indicators';
+import { analyzeMarketStructure } from '../../../src/lib/market-structure';
 
 export interface ReplayTrade {
+  positionId: string;
   planId: string;
   symbol: string;
   entryTime: number;
@@ -17,6 +20,7 @@ export interface ReplayTrade {
   entryPrice: number;
   exitPrice: number;
   quantity: number;
+  barsHeld: number;
   fees: number;
   slippage: number;
   pnlAfterCosts: number;
@@ -24,6 +28,33 @@ export interface ReplayTrade {
   maeR: number | null;
   mfeR: number | null;
   exitReason: string;
+  exits: ReplayExitLeg[];
+}
+
+export interface ReplayExitLeg {
+  time: number;
+  price: number;
+  quantity: number;
+  fees: number;
+  slippage: number;
+  pnlAfterCosts: number;
+  maeR: number | null;
+  mfeR: number | null;
+  reason: string;
+}
+
+export interface ReplayEquityPoint {
+  barIndex: number;
+  time: number;
+  balance: number;
+  equity: number | null;
+  unrealizedPnl: number | null;
+  missingMarkSymbols: string[];
+}
+
+export interface ReplayOpenPosition {
+  position: PaperPosition;
+  exits: ReplayExitLeg[];
 }
 
 export interface ReplayResult {
@@ -32,79 +63,93 @@ export interface ReplayResult {
   engineVersions: Record<string, string>;
   barsProcessed: number;
   trades: ReplayTrade[];
+  openPositions: ReplayOpenPosition[];
+  equityCurve: ReplayEquityPoint[];
   finalPlans: TradePlan[];
   shadowSignals: Array<{ barIndex: number; planId: string; reason: string }>;
 }
 
+// Cancellation is a distinct terminal outcome so job workers never persist a partial replay as complete.
+export class ReplayCancelledError extends Error {
+  constructor() { super('Paper replay was cancelled.'); this.name = 'ReplayCancelledError'; }
+}
+
 export function replayClosedCandles(input: {
+  symbol: string;
+  timeframe: Timeframe;
   candles: Candle[];
   invalidationCandles?: Candle[];
   datasetId: string;
-  config?: { feeRate: number; slippageRate: number };
+  config?: { feeRate: number; slippageRate: number; initialEquity?: number; riskPercent?: number;
+    trailingStopEnabled?: boolean; timeStopBars?: number; stopAtrMultiple?: number; targetR?: number };
   plansAt?: (history: Candle[], barIndex: number) => TradePlan[];
   gate?: (plan: TradePlan, entryPrice: number) => EntryGateResult;
   shadowMode?: boolean;
   engineVersions?: Record<string, string>;
+  onProgress?: (completedBars: number, totalBars: number) => void;
+  shouldCancel?: () => boolean;
 }): ReplayResult {
   const candles = input.candles;
   for (let index = 0; index < candles.length; index += 1) {
     const candle = candles[index]!;
+    // Poll cancellation and progress at deterministic bar boundaries in the worker thread.
+    if (input.shouldCancel?.()) throw new ReplayCancelledError();
+    if (index === 0 || index === candles.length - 1 || index % 25 === 0) input.onProgress?.(index + 1, candles.length);
     if (index > 0 && candle.time <= candles[index - 1]!.time) throw new Error('Replay candles must be strictly chronological.');
     if (![candle.open, candle.high, candle.low, candle.close, candle.volume].every(Number.isFinite)) throw new Error('Replay candle contains non-finite data.');
     if (candle.high < Math.max(candle.open, candle.close) || candle.low > Math.min(candle.open, candle.close)) throw new Error('Replay candle OHLC values are inconsistent.');
   }
-  const costs = input.config ?? { feeRate: traderConfig.FEE_RATE, slippageRate: traderConfig.SLIPPAGE_RATE };
+  // Hash the full effective run configuration so changed settings produce a distinct replay identity.
+  const costs = { feeRate: input.config?.feeRate ?? traderConfig.FEE_RATE,
+    slippageRate: input.config?.slippageRate ?? traderConfig.SLIPPAGE_RATE,
+    initialEquity: input.config?.initialEquity ?? traderConfig.TRADER_STARTING_EQUITY,
+    riskPercent: input.config?.riskPercent ?? traderConfig.RISK_PER_TRADE_PCT,
+    trailingStopEnabled: input.config?.trailingStopEnabled ?? true,
+    timeStopBars: input.config?.timeStopBars ?? traderConfig.TIME_STOP_BARS,
+    stopAtrMultiple: input.config?.stopAtrMultiple ?? 1, targetR: input.config?.targetR ?? traderConfig.MIN_RR };
   if (![costs.feeRate, costs.slippageRate].every((value) => Number.isFinite(value) && value >= 0 && value < 1)) throw new Error('Replay costs must be rates from zero up to (but not including) one.');
   const configHash = createHash('sha256').update(JSON.stringify({ costs, traderConfig })).digest('hex');
   let plans: TradePlan[] = [];
   const pending: Map<string, NonNullable<ReturnType<typeof advanceTradePlan>['pendingOrder']>> = new Map();
   let positions: PaperPosition[] = [];
-  let replayAccount: PaperAccountState = { accountId: 'replay', cash: traderConfig.TRADER_STARTING_EQUITY, positions: [], trades: [] };
+  let replayAccount: PaperAccountState = { accountId: 'replay', cash: costs.initialEquity, positions: [], trades: [] };
   const trades: ReplayTrade[] = [];
+  const exitsByPosition = new Map<string, ReplayExitLeg[]>();
+  const equityCurve: ReplayEquityPoint[] = [];
   const shadowSignals: ReplayResult['shadowSignals'] = [];
   const entryReservations = new Map<string, string>();
-  const dailyEntries = new Map<string, number>();
   for (let index = 0; index < candles.length; index += 1) {
     const candle = candles[index]!;
+    const candleClose = candle.time + candleSeconds(input.timeframe, candle.time);
     // Planner receives a copy ending at the current closed candle; it cannot read future bars.
     const newPlans = input.plansAt?.(candles.slice(0, index + 1), index) ?? [];
-    for (const plan of newPlans) if (!plans.some((existing) => existing.id === plan.id)) plans.push(plan);
+    for (const plan of newPlans) {
+      if (plan.symbol !== input.symbol) throw new Error(`Replay plan symbol ${plan.symbol} does not match the replay symbol ${input.symbol}.`);
+      if (!plans.some((existing) => existing.id === plan.id)) plans.push(plan);
+    }
     if (input.shadowMode ?? traderConfig.SHADOW_MODE_ENABLED) {
       for (const plan of newPlans) shadowSignals.push({ barIndex: index, planId: plan.id, reason: 'Would evaluate this pre-registered plan in shadow mode.' });
       continue;
     }
     const nextPlans = [...plans];
     const openedOnBar = new Set<string>();
-    const dayKey = new Date(candle.time * 1000).toISOString().slice(0, 10);
     const replayGate = (plan: TradePlan, price: number) => {
       if (input.gate) return input.gate(plan, price);
-      if (plan.side !== 'long') return { approved: false, quantity: 0, reason: 'Replay paper account only supports long entries.' };
-      const otherReservations = [...entryReservations.entries()].filter(([planId]) => planId !== plan.id).map(([, symbol]) => symbol);
-      const occupied = [...positions.filter((position) => position.status === 'open').map((position) => position.symbol), ...otherReservations];
-      if (occupied.includes(plan.symbol)) return { approved: false, quantity: 0, reason: 'A paper position or pending entry is already reserved for this symbol.' };
-      if (positions.filter((position) => position.status === 'open').length + otherReservations.length >= traderConfig.MAX_CONCURRENT_POSITIONS) return { approved: false, quantity: 0, reason: 'Maximum concurrent paper positions reached.' };
-      if ((dailyEntries.get(dayKey) ?? 0) + otherReservations.length >= traderConfig.MAX_TRADES_PER_DAY) return { approved: false, quantity: 0, reason: 'Daily replay trade cap reached.' };
-      const marked = markToMarket(replayAccount, Object.fromEntries(positions.filter((position) => position.status === 'open').map((position) => [position.symbol, candle.close])));
-      if (marked.missingMarkSymbols.length) return { approved: false, quantity: 0, reason: 'Replay risk approval is missing current marks.' };
-      const dayStart = Date.parse(`${dayKey}T00:00:00.000Z`);
-      const weekStart = dayStart - ((new Date(dayStart).getUTCDay() + 6) % 7) * 86_400_000;
-      const dailyPnl = replayAccount.trades.filter((trade) => Date.parse(trade.closedAt) >= dayStart).reduce((sum, trade) => sum + trade.realizedPnl, 0);
-      const weeklyPnl = replayAccount.trades.filter((trade) => Date.parse(trade.closedAt) >= weekStart).reduce((sum, trade) => sum + trade.realizedPnl, 0);
-      if (dailyPnl <= -(marked.equity * traderConfig.DAILY_LOSS_STOP_PCT / 100)) return { approved: false, quantity: 0, reason: 'Daily replay loss limit reached.' };
-      if (weeklyPnl <= -(marked.equity * traderConfig.WEEKLY_LOSS_STOP_PCT / 100)) return { approved: false, quantity: 0, reason: 'Weekly replay loss limit reached.' };
-      if (marked.drawdownPct >= traderConfig.MAX_DRAWDOWN_PCT) return { approved: false, quantity: 0, reason: 'Replay maximum drawdown reached.' };
-      const sizing = calculatePositionSize({ equity: marked.equity, entry: price, invalidation: plan.invalidation,
-        cash: replayAccount.cash, grossExposure: marked.grossExposure,
-        symbolExposure: marked.positions.filter(({ position }) => position.symbol === plan.symbol).reduce((sum, item) => sum + item.currentPrice * item.position.quantity, 0),
-        feeRate: costs.feeRate, slippageRate: costs.slippageRate });
-      if (!sizing.accepted) return { approved: false, quantity: 0, reason: sizing.reason };
-      const openRisk = positions.filter((position) => position.status === 'open')
-        .reduce((sum, position) => sum + estimateOpenLongStopRisk(position, costs), 0);
-      const heatHeadroom = Math.max(0, marked.equity * traderConfig.MAX_PORTFOLIO_HEAT_PCT / 100 - openRisk);
-      const quantity = Math.min(sizing.quantity, heatHeadroom / sizing.perUnitRisk);
-      if (!Number.isFinite(quantity) || quantity <= 0) return { approved: false, quantity: 0, reason: 'Replay portfolio heat limit reached.' };
-      entryReservations.set(plan.id, plan.symbol);
-      return { approved: true, quantity };
+      const result = evaluatePaperEntryRiskGate({
+        account: replayAccount,
+        plan,
+        entryPrice: price,
+        timestampMs: candleClose * 1000,
+        timeframe: plan.triggerTimeframe ?? '15m',
+        markPrices: { [input.symbol]: candle.close },
+        reservations: [...entryReservations].map(([planId, symbol]) => ({ planId, symbol })),
+        feeRate: costs.feeRate,
+        slippageRate: costs.slippageRate,
+        riskPercent: costs.riskPercent,
+        startingEquity: costs.initialEquity,
+      });
+      if (result.approved) entryReservations.set(plan.id, plan.symbol);
+      return result;
     };
     for (const [planIndex, plan] of plans.entries()) {
       if (!['WATCHING', 'ARMED', 'PENDING_ORDER'].includes(plan.status)) continue;
@@ -134,12 +179,15 @@ export function replayClosedCandles(input: {
           openedOnBar.add(position.id);
           positions.push(position);
           entryReservations.delete(plan.id);
-          dailyEntries.set(dayKey, (dailyEntries.get(dayKey) ?? 0) + 1);
         }
       }
       if (!['WATCHING', 'ARMED', 'PENDING_ORDER'].includes(step.plan.status)) entryReservations.delete(plan.id);
     }
     plans = nextPlans;
+    // Manager inputs use only the replay history available at this closed candle.
+    const managementHistory = positions.some((position) => position.status === 'open') ? candles.slice(0, index + 1) : undefined;
+    const managementAtr = managementHistory ? atr(managementHistory, 14).at(-1) : undefined;
+    const structure = managementHistory ? analyzeMarketStructure(managementHistory) : undefined;
     const stillOpen: PaperPosition[] = [];
     for (const position of positions) {
       if (position.status !== 'open') continue;
@@ -157,8 +205,13 @@ export function replayClosedCandles(input: {
       const managed = managePaperPosition({
         position: thesisInvalidatedAt ? { ...position, thesisInvalidatedAt } : position,
         candle,
+        atr: managementAtr,
+        swingLow: structure?.lows.at(-1)?.value,
+        swingHigh: structure?.highs.at(-1)?.value,
         thesisInvalidatedAt,
         feeRate: costs.feeRate,
+        trailingStopEnabled: costs.trailingStopEnabled,
+        timeStopBars: costs.timeStopBars,
       });
       const managedPosition = { ...managed.position, quantity: position.quantity, entryFee: position.entryFee, entrySlippage: position.entrySlippage, status: 'open' as const };
       replayAccount = { ...replayAccount, positions: replayAccount.positions.map((candidate) => candidate.id === position.id ? managedPosition : candidate) };
@@ -169,25 +222,58 @@ export function replayClosedCandles(input: {
         if ('error' in reduced) continue;
         replayAccount = reduced.account;
         const trade = reduced.trade;
-        const risk = (position.initialRisk ?? 0) * trade.quantity;
-        trades.push({
-          planId: position.planId ?? '', symbol: position.symbol, entryTime: Date.parse(position.openedAt) / 1000,
-          exitTime: candle.time, entryPrice: position.entryPrice, exitPrice: trade.exitPrice, quantity: trade.quantity,
-          fees: trade.fees, slippage: trade.slippage, pnlAfterCosts: trade.realizedPnl,
-          rMultipleAfterCosts: risk > 0 ? trade.realizedPnl / risk : 0, maeR: trade.maeR, mfeR: trade.mfeR,
-          exitReason: exit.reason,
-        });
+        const legs = exitsByPosition.get(position.id) ?? [];
+        legs.push({ time: candle.time, price: trade.exitPrice, quantity: trade.quantity, fees: trade.fees,
+          slippage: trade.slippage, pnlAfterCosts: trade.realizedPnl, maeR: trade.maeR, mfeR: trade.mfeR, reason: exit.reason });
+        exitsByPosition.set(position.id, legs);
       }
       const current = replayAccount.positions.find((candidate) => candidate.id === position.id);
       if (current?.status === 'open') stillOpen.push(current);
-      else if (plan) {
-        const planIndex = plans.indexOf(plan);
-        if (planIndex >= 0 && plan.status === 'OPEN') plans[planIndex] = { ...plan, status: 'CLOSED', updatedAt: new Date(candle.time * 1000).toISOString() };
+      else {
+        const legs = exitsByPosition.get(position.id) ?? [];
+        const totalQuantity = legs.reduce((sum, leg) => sum + leg.quantity, 0);
+        const totalPnl = legs.reduce((sum, leg) => sum + leg.pnlAfterCosts, 0);
+        const risk = (position.initialRisk ?? 0) * (position.initialQuantity ?? totalQuantity);
+        // Each paper exit leg already includes its allocated opening and exit costs; sum legs once.
+        const totalFees = legs.reduce((sum, leg) => sum + leg.fees, 0);
+        const totalSlippage = legs.reduce((sum, leg) => sum + leg.slippage, 0);
+        const lastExit = legs.at(-1);
+        if (lastExit && totalQuantity > 0) trades.push({
+          positionId: position.id, planId: position.planId ?? '', symbol: position.symbol,
+          entryTime: Date.parse(position.openedAt) / 1000, exitTime: lastExit.time, entryPrice: position.entryPrice,
+          exitPrice: legs.reduce((sum, leg) => sum + leg.price * leg.quantity, 0) / totalQuantity,
+          quantity: totalQuantity, barsHeld: (position.barsHeld ?? 0) + 1, fees: totalFees, slippage: totalSlippage, pnlAfterCosts: totalPnl,
+          rMultipleAfterCosts: risk > 0 ? totalPnl / risk : 0, maeR: lastExit?.maeR ?? null,
+          mfeR: lastExit?.mfeR ?? null, exitReason: [...new Set(legs.map((leg) => leg.reason))].join(' + '), exits: legs,
+        });
+        exitsByPosition.delete(position.id);
+        if (plan) {
+          const planIndex = plans.indexOf(plan);
+          if (planIndex >= 0 && plan.status === 'OPEN') plans[planIndex] = { ...plan, status: 'CLOSED', updatedAt: new Date(candle.time * 1000).toISOString() };
+        }
       }
     }
     positions = stillOpen;
+
+    // Only the replay instrument has a verified mark; unsupported cross-symbol plans are rejected above.
+    const knownMarks = { [input.symbol]: candle.close };
+    const liquidationMarks = Object.fromEntries(Object.entries(knownMarks).map(([symbol, price]) =>
+      [symbol, price * (1 - costs.slippageRate) * (1 - costs.feeRate)]));
+    const marked = markToMarket(replayAccount, liquidationMarks, costs.initialEquity);
+    const realizedPnl = replayAccount.trades.reduce((sum, trade) => sum + trade.realizedPnl, 0);
+    const missingMarkSymbols = marked.missingMarkSymbols;
+    equityCurve.push({
+      barIndex: index,
+      time: candleClose,
+      balance: costs.initialEquity + realizedPnl,
+      equity: missingMarkSymbols.length ? null : marked.equity,
+      unrealizedPnl: missingMarkSymbols.length ? null : marked.unrealizedPnl,
+      missingMarkSymbols,
+    });
   }
-  return { datasetId: input.datasetId, configHash, engineVersions: input.engineVersions ?? {}, barsProcessed: candles.length, trades, finalPlans: plans, shadowSignals };
+  const openPositions = positions.map((position) => ({ position, exits: exitsByPosition.get(position.id) ?? [] }));
+  return { datasetId: input.datasetId, configHash, engineVersions: input.engineVersions ?? {}, barsProcessed: candles.length,
+    trades, openPositions, equityCurve, finalPlans: plans, shadowSignals };
 }
 
 export function evaluateCostSensitivity(input: Parameters<typeof replayClosedCandles>[0]) {

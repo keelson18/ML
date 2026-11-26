@@ -2,7 +2,6 @@ import { api } from '../../api';
 import { DomainError } from '../errors';
 import { createCorrelationId, createLogEvent, writeLog } from '../observability';
 import type { LearningContext } from '../../../backend/src/engines/learning-engine';
-import type { ResearchContext } from '../../../backend/src/engines/research-engine';
 
 export async function persistLearningEvent(context: LearningContext, userId: string, correlationId = createCorrelationId()): Promise<string> {
   try {
@@ -17,25 +16,5 @@ export async function persistLearningEvent(context: LearningContext, userId: str
     return result.id;
   } catch (e) {
     throw new DomainError('DATA_ERROR', `Learning event persistence failed: ${e instanceof Error ? e.message : 'unknown'}`, { resource: 'learning_event' }, correlationId);
-  }
-}
-
-export async function persistResearchExperiment(context: ResearchContext, userId: string, correlationId = createCorrelationId()): Promise<string> {
-  try {
-    const result = await api.post<{ id: string }>('/api/v1/research/experiments', {
-      name: context.experimentVersion,
-      hypothesis: `Research experiment ${context.experimentVersion}`,
-      datasetId: context.datasetId,
-      parameters: {
-        testStartTime: context.testStartTime ?? Math.ceil(Date.now() / 1000) + 120,
-        transactionCostRate: context.transactionCostRate,
-        slippageRate: context.slippageRate,
-      },
-      status: 'draft',
-    });
-    writeLog(createLogEvent('info', 'research.experiment.persisted', correlationId, { experimentId: result.id, userId }));
-    return result.id;
-  } catch (e) {
-    throw new DomainError('DATA_ERROR', `Research experiment persistence failed: ${e instanceof Error ? e.message : 'unknown'}`, { resource: 'research_experiment' }, correlationId);
   }
 }

@@ -23,17 +23,30 @@ function input(overrides: Partial<Parameters<typeof runResearchReplay>[0]> = {})
 
 describe('server research replay artifact', () => {
   it('replays deterministically and binds exact provider series, costs, split and versions', () => {
-    const first = runResearchReplay(input());
-    const second = runResearchReplay(input());
+    const first = runResearchReplay(input({ randomRuns: 8 }));
+    const second = runResearchReplay(input({ randomRuns: 8 }));
     expect(first).toEqual(second);
     expect(first.datasetId).toMatch(/^research:[a-f0-9]{64}$/);
     expect(first.costs).toEqual({ feeRate: 0.001, slippageRate: 0.0005 });
     expect(first.split).toMatchObject({ trainingEndIndex: 100, testStartIndex: 120 });
     expect(first.snapshot.map((item) => item.candles.length)).toEqual([220, 100, 60, 60]);
     expect(first.validation.promotionEligible).toBe(false);
-    expect(first.baselines.buyAndHoldExpectancyR).not.toBeNull();
-    expect(first.baselines.randomEntryExpectancyR).not.toBeNull();
-    expect(first.baselines.randomRuns).toBeGreaterThan(0);
+    expect(first.pipelineVersion).toBe('chronological-paper-replay-v2');
+    expect(first.metrics.netReturnPct).toBeTypeOf('number');
+    expect(first.metrics.maxDrawdownPct).toBeTypeOf('number');
+    expect(first.baselines.buyAndHoldReturnPct).not.toBeNull();
+    expect(first.baselines.buyAndHoldMaxDrawdownPct).not.toBeNull();
+    const holdoutBars = input().series[0]!.candles;
+    const holdEntry = holdoutBars[122]!;
+    const holdExit = holdoutBars.at(-1)!;
+    const expectedHoldReturn = ((holdExit.close * (1 - 0.0005) * (1 - 0.001))
+      / (holdEntry.open * (1 + 0.0005) * (1 + 0.001)) * (1 - 1e-12) - 1) * 100;
+    expect(first.baselines.buyAndHoldReturnPct).toBeCloseTo(expectedHoldReturn, 8);
+    expect(first.baselines.randomEntryReturnPct).toBeNull();
+    expect(first.baselines.randomEntryMaxDrawdownPct).toBeNull();
+    expect(first.baselines.randomRuns).toBe(8);
+    expect(first.replay.equityCurve.length).toBeGreaterThan(0);
+    expect(first.validation.reasons).toContain('Seeded random-entry baseline is unavailable: no valid planner exit geometry or complete marked runs.');
   });
 
   it('changes dataset identity when a provider correction changes one candle', () => {
@@ -56,5 +69,10 @@ describe('server research replay artifact', () => {
     expect(() => runResearchReplay(input({ series: mixed }))).toThrow('one provider');
     const duplicate = [...source.series, source.series[0]!];
     expect(() => runResearchReplay(input({ series: duplicate }))).toThrow('duplicate timeframe');
+  });
+
+  // Cancellation remains responsive between seeded random replay iterations.
+  it('checks cancellation before starting the next random-entry replay', () => {
+    expect(() => runResearchReplay(input({ randomRuns: 8, shouldCancel: () => true }))).toThrow('Paper replay was cancelled.');
   });
 });

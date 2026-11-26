@@ -7,10 +7,9 @@ import { analyzeMarketStructure } from '../../../src/lib/market-structure';
 import { getSupabaseClient } from '../db';
 import { fetchMarketData } from './marketDataService';
 import { traderConfig } from '../trader/config';
-import { calculatePositionSize, estimateOpenLongStopRisk, lossStreakCooldownReason, markToMarket } from '../trader/risk';
+import { evaluatePaperEntryRiskGate } from '../trader/risk';
 import { managePaperPosition } from '../trader/manager';
 import { advanceTradePlan, type EntryGateResult } from '../trader/executor';
-import { getCorrelationCluster } from '../trader/constants';
 import type { PendingPaperOrder, PlanEvent, TradePlan } from '../trader/types';
 import type { Timeframe } from '../../../src/lib/types';
 import { randomUUID, createHash } from 'node:crypto';
@@ -155,7 +154,7 @@ export async function advanceStoredTradePlans(input: {
       return;
     }
     try {
-      const series = await fetchMarketData(symbol, '1m', 3, { priority: true });
+      const series = await fetchMarketData(symbol, '1m', 3);
       const closed = freshestClosedCandle(series.candles, '1m', series.stale);
       if (!closed) return;
       riskMarks[symbol] = closed.close;
@@ -179,14 +178,13 @@ export async function advanceStoredTradePlans(input: {
     for (let index = 0; index < plans.length; index += 1) {
       const plan = plans[index]!;
       if (plan.symbol !== input.symbol || (plan.triggerTimeframe ?? traderConfig.TRIGGER_TIMEFRAMES[0]) !== input.timeframe || !['WATCHING', 'ARMED', 'PENDING_ORDER'].includes(plan.status)) continue;
-      let gateResult: EntryGateResult = { approved: false, quantity: 0, reason: 'Entry gates have not passed.' };
       const gate = (entryPrice: number): EntryGateResult => {
-        if (input.entriesAllowed !== true || !entryCandleIsFreshNow(input.candle, input.timeframe)) return gateResult = { approved: false, quantity: 0, reason: 'Entry paused: trigger candle is not fresh at execution time or exceeds the configured maximum entry age.' };
+        if (input.entriesAllowed !== true || !entryCandleIsFreshNow(input.candle, input.timeframe)) return { approved: false, quantity: 0, reason: 'Entry paused: trigger candle is not fresh at execution time or exceeds the configured maximum entry age.' };
         const eventDecision = evaluateEventEntryGate(eventRisk, traderConfig.eventBlackoutMinImpact);
-        if (!eventDecision.approved) return gateResult = { approved: false, quantity: 0, reason: eventDecision.reason, activeEventIds: eventDecision.activeEventIds };
+        if (!eventDecision.approved) return { approved: false, quantity: 0, reason: eventDecision.reason, activeEventIds: eventDecision.activeEventIds };
         const market = getMarket(plan.symbol);
         const availability = getMarketAvailability().find((candidate) => candidate.symbol === plan.symbol)?.status;
-        if (!market?.isActive || !paperSettlementEligible(market) || availability !== 'verified') return gateResult = {
+        if (!market?.isActive || !paperSettlementEligible(market) || availability !== 'verified') return {
           approved: false,
           quantity: 0,
           reason: availability === 'unavailable' ? 'Market is unavailable from the configured provider.'
@@ -198,60 +196,26 @@ export async function advanceStoredTradePlans(input: {
                       : paperEligibilityReason(market),
         };
         if (!supportsPlanSide(market, plan.side)) {
-          return gateResult = { approved: false, quantity: 0, reason: `Spot paper accounts only support long entries; ${market.symbol} is not shortable.` };
+          return { approved: false, quantity: 0, reason: `Spot paper accounts only support long entries; ${market.symbol} is not shortable.` };
         }
         // Exchange-traded instruments may only fill inside their configured session; crypto is continuous.
         const session = evaluateMarketSession(market, input.candle.time * 1000);
-        if (!session.allowed) return gateResult = { approved: false, quantity: 0, reason: session.reason };
-        if (!traderConfig.ALLOWED_GRADES.includes(plan.grade) || !traderConfig.ALLOWED_SETUP_TYPES.includes(plan.setupType)) return gateResult = { approved: false, quantity: 0, reason: 'Setup grade or type is not enabled.' };
-        if (!isShadow && !promotedSetups.has(plan.setupType)) return gateResult = { approved: false, quantity: 0, reason: 'Setup has not passed the server-validated research promotion gate.' };
+        if (!session.allowed) return { approved: false, quantity: 0, reason: session.reason };
+        if (!traderConfig.ALLOWED_GRADES.includes(plan.grade) || !traderConfig.ALLOWED_SETUP_TYPES.includes(plan.setupType)) return { approved: false, quantity: 0, reason: 'Setup grade or type is not enabled.' };
+        if (!isShadow && !promotedSetups.has(plan.setupType)) return { approved: false, quantity: 0, reason: 'Setup has not passed the server-validated research promotion gate.' };
         const target = plan.targets[0]?.price;
         const stopDistance = entryPrice - plan.invalidation;
-        if (!target || stopDistance <= 0 || (target - entryPrice) / stopDistance < Math.max(traderConfig.MIN_RR, plan.minRR)) return gateResult = { approved: false, quantity: 0, reason: 'Plan risk/reward is below the configured minimum.' };
-        const instant = input.candle.time * 1000;
-        const dayStart = new Date(instant).setUTCHours(0, 0, 0, 0);
-        const openPositions = account.positions.filter((position) => position.status === 'open');
-        const dailyEntries = new Map<string, string>();
-        for (const trade of account.trades) if (Date.parse(trade.openedAt) >= dayStart) dailyEntries.set(trade.positionId, trade.symbol);
-        for (const position of account.positions) if (Date.parse(position.openedAt) >= dayStart) dailyEntries.set(position.id, position.symbol);
-        if (dailyEntries.size >= traderConfig.MAX_TRADES_PER_DAY) return gateResult = { approved: false, quantity: 0, reason: `Daily trade cap reached (${traderConfig.MAX_TRADES_PER_DAY}).` };
-        const symbolEntries = [...dailyEntries.values()].filter((symbol) => symbol === plan.symbol).length;
-        if (symbolEntries >= traderConfig.MAX_TRADES_PER_SYMBOL_PER_DAY) return gateResult = { approved: false, quantity: 0, reason: `Daily trade cap for ${plan.symbol} reached (${traderConfig.MAX_TRADES_PER_SYMBOL_PER_DAY}).` };
-        if (openPositions.some((position) => position.symbol === plan.symbol)) return gateResult = { approved: false, quantity: 0, reason: 'A paper position is already open for this symbol.' };
-        if (openPositions.length >= traderConfig.MAX_CONCURRENT_POSITIONS) return gateResult = { approved: false, quantity: 0, reason: 'Maximum concurrent paper positions reached.' };
-        const cluster = getCorrelationCluster(plan.symbol);
-        const correlated = openPositions.filter((position) => getCorrelationCluster(position.symbol) === cluster).length;
-        if (cluster && correlated >= traderConfig.MAX_CORRELATED_POSITIONS) return gateResult = { approved: false, quantity: 0, reason: 'Correlation cluster limit reached.' };
-        const weekStart = dayStart - ((new Date(dayStart).getUTCDay() + 6) % 7) * 86_400_000;
-        const dailyPnl = account.trades.filter((trade) => Date.parse(trade.closedAt) >= dayStart).reduce((sum, trade) => sum + trade.realizedPnl, 0);
-        const weeklyPnl = account.trades.filter((trade) => Date.parse(trade.closedAt) >= weekStart).reduce((sum, trade) => sum + trade.realizedPnl, 0);
-        const snapshot = markToMarket(account, riskMarks);
-        if (snapshot.missingMarkSymbols.length > 0) return gateResult = {
-          approved: false, quantity: 0,
-          reason: `Risk approval requires a fresh mark for every open position: ${snapshot.missingMarkSymbols.join(', ')}.`,
-        };
-        if (dailyPnl <= -(snapshot.equity * traderConfig.DAILY_LOSS_STOP_PCT / 100)) return gateResult = { approved: false, quantity: 0, reason: 'Daily loss limit reached.' };
-        if (weeklyPnl <= -(snapshot.equity * traderConfig.WEEKLY_LOSS_STOP_PCT / 100)) return gateResult = { approved: false, quantity: 0, reason: 'Weekly loss limit reached.' };
-        if (snapshot.drawdownPct >= traderConfig.MAX_DRAWDOWN_PCT) return gateResult = { approved: false, quantity: 0, reason: 'Maximum drawdown limit reached.' };
-        const cooldownReason = lossStreakCooldownReason({
-          trades: account.trades,
-          closedPositionIds: new Set(account.positions.filter((position) => position.status === 'closed').map((position) => position.id)),
-          asOfMs: (input.candle.time + candleSeconds(input.timeframe, input.candle.time)) * 1000,
+        if (!target || stopDistance <= 0 || (target - entryPrice) / stopDistance < Math.max(traderConfig.MIN_RR, plan.minRR)) return { approved: false, quantity: 0, reason: 'Plan risk/reward is below the configured minimum.' };
+        const result = evaluatePaperEntryRiskGate({
+          account,
+          plan,
+          entryPrice,
+          timestampMs: (input.candle.time + candleSeconds(input.timeframe, input.candle.time)) * 1000,
           timeframe: input.timeframe,
+          markPrices: riskMarks,
+          reservations: pendingOrders.filter((order) => order.status === 'pending').map((order) => ({ planId: order.planId, symbol: order.symbol })),
         });
-        if (cooldownReason) return gateResult = { approved: false, quantity: 0, reason: cooldownReason };
-        const sizing = calculatePositionSize({
-          equity: snapshot.equity, entry: entryPrice, invalidation: plan.invalidation, cash: account.cash,
-          grossExposure: snapshot.grossExposure,
-          symbolExposure: snapshot.positions.filter((position) => position.position.symbol === plan.symbol).reduce((sum, position) => sum + position.currentPrice * position.position.quantity, 0),
-        });
-        if (!sizing.accepted) return gateResult = { approved: false, quantity: 0, reason: sizing.reason };
-        const openRisk = openPositions.reduce((sum, position) => sum + estimateOpenLongStopRisk(position), 0);
-        const heatHeadroom = Math.max(0, snapshot.equity * traderConfig.MAX_PORTFOLIO_HEAT_PCT / 100 - openRisk);
-        const quantity = Math.min(sizing.quantity, heatHeadroom / sizing.perUnitRisk);
-        if (quantity <= 0) return gateResult = { approved: false, quantity: 0, reason: 'Portfolio heat limit reached.' };
-        gateResult = { approved: true, quantity };
-        return gateResult;
+        return result;
       };
 
       const previousCandle = input.candles.at(-2);
@@ -405,7 +369,7 @@ function recordPaperTrade(account: PaperAccountState, trade: PaperTrade, timefra
 }
 
 export async function closeOpenPaperPosition(accountId: string, symbol: string): Promise<PaperTrade> {
-  const series = await fetchMarketData(symbol, '1m', 3, { priority: true });
+  const series = await fetchMarketData(symbol, '1m', 3);
   const candle = freshestClosedCandle(series.candles, '1m', series.stale);
   const exitPrice = candle?.close;
   if (!candle || !exitPrice) throw new Error('A fresh, closed market price is unavailable; the paper position was not changed.');
