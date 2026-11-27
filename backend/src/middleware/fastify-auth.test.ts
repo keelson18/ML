@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerAuthGuards } from './fastify-auth';
 
 const authState = vi.hoisted(() => ({
-  role: 'admin', aal: 'aal2', factorStatus: 'verified' as string | null,
+  role: 'admin',
   authenticated: true, unavailable: false, denials: [] as string[],
 }));
 
@@ -14,9 +14,8 @@ vi.mock('../db.js', () => ({
     return {
       auth: {
         getUser: vi.fn(async () => authState.authenticated
-          ? { data: { user: { id: 'user-a', factors: authState.factorStatus ? [{ status: authState.factorStatus }] : [] } }, error: null }
+          ? { data: { user: { id: 'user-a' } }, error: null }
           : { data: { user: null }, error: { message: 'test-only invalid token' } }),
-        getClaims: vi.fn(async () => ({ data: { claims: { aal: authState.aal } }, error: null })),
       },
       from: vi.fn(() => ({
         select: vi.fn(() => ({
@@ -29,8 +28,6 @@ vi.mock('../db.js', () => ({
 
 beforeEach(() => {
   authState.role = 'admin';
-  authState.aal = 'aal2';
-  authState.factorStatus = 'verified';
   authState.authenticated = true;
   authState.unavailable = false;
   authState.denials.length = 0;
@@ -44,7 +41,7 @@ async function createApp() {
   return app;
 }
 
-describe('admin authentication assurance', () => {
+describe('admin authorization', () => {
   it('authenticates before checking administrator role', async () => {
     const app = await createApp();
     const response = await app.inject('/admin');
@@ -70,8 +67,7 @@ describe('admin authentication assurance', () => {
     await app.close();
   });
 
-  it('allows an admin at aal1 even when a TOTP factor is enrolled', async () => {
-    authState.aal = 'aal1';
+  it('allows an authenticated administrator based on role', async () => {
     const app = await createApp();
     const response = await app.inject({ url: '/admin', headers: { authorization: 'Bearer valid-token' } });
     expect(response.statusCode).toBe(200);
@@ -79,18 +75,7 @@ describe('admin authentication assurance', () => {
     await app.close();
   });
 
-  it('allows an admin at aal1 when no TOTP factor is enrolled', async () => {
-    authState.factorStatus = null;
-    authState.aal = 'aal1';
-    const app = await createApp();
-    const response = await app.inject({ url: '/admin', headers: { authorization: 'Bearer valid-token' } });
-    expect(response.statusCode).toBe(200);
-    expect(authState.denials).toEqual([]);
-    await app.close();
-  });
-
-  it('preserves admin role checks regardless of assurance level', async () => {
-    authState.aal = 'aal1';
+  it('preserves admin role checks', async () => {
     const app = await createApp();
     const allowed = await app.inject({ url: '/admin', headers: { authorization: 'Bearer valid-token' } });
     expect(allowed.statusCode).toBe(200);

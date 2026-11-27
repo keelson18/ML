@@ -8,8 +8,7 @@ vi.mock('../context/AuthContext', () => ({ useAuth: () => auth }));
 beforeEach(() => { auth.profile = { role: 'admin' }; auth.loading = false; });
 
 describe('AdminRoute', () => {
-  // An authenticated admin reaches the protected page at AAL1 without an MFA challenge.
-  it('renders administrator content without requesting MFA', () => {
+  it('renders content for an authenticated administrator', () => {
     expect(renderToStaticMarkup(<AdminRoute><p>Admin content</p></AdminRoute>)).toContain('Admin content');
   });
 

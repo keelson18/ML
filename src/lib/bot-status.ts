@@ -39,8 +39,10 @@ export function botToneClass(tone: BotActionPresentation['tone']): string {
           : 'text-muted';
 }
 
-export function describeBotBias(bias: BotStatus['analysis']['marketBias']): string {
-  return bias === 'BUY' ? 'Bullish' : bias === 'SELL' ? 'Bearish' : bias === 'NEUTRAL' ? 'Mixed' : 'Unknown';
+export function describeBotBias(bias: BotStatus['analysis']['marketBias'] | 'BUY' | 'SELL' | 'NEUTRAL'): string {
+  return bias === 'Bullish_trend' || bias === 'BUY' ? 'Bullish'
+    : bias === 'Bearish_trend' || bias === 'SELL' ? 'Bearish'
+      : bias === 'Consolidation' || bias === 'NEUTRAL' ? 'Mixed' : 'Unknown';
 }
 
 export function describePlan(plan: BotStatus['plan']): string {

@@ -97,10 +97,10 @@ export async function buildAdminOverview(): Promise<AdminOverview> {
   })();
   const denialPromise = (async () => {
     try {
-      const { count, error } = await client!.from('admin_audit_events').select('id', { count: 'exact', head: true }).in('action', ['admin.mfa_denied', 'admin.access_denied']).gte('created_at', new Date(Date.now() - 86_400_000).toISOString());
+      const { count, error } = await client!.from('admin_audit_events').select('id', { count: 'exact', head: true }).eq('action', 'admin.access_denied').gte('created_at', new Date(Date.now() - 86_400_000).toISOString());
       const safeCount = nonNegativeCount(count);
       if (error || safeCount === null) throw new Error();
-      return { status: 'ok' as const, count: safeCount, reason: 'Recorded admin access and MFA denials in the last 24 hours.', checkedAt };
+      return { status: 'ok' as const, count: safeCount, reason: 'Recorded admin access denials in the last 24 hours.', checkedAt };
     } catch { return { status: 'unverified' as const, count: 0, reason: 'Admin denial count is unavailable.', checkedAt }; }
   })();
 
@@ -176,7 +176,7 @@ export async function adminOverviewRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/admin/overview/ledger/reverify', {
-    // Full ledger verification remains admin-only and rate-limited; it no longer requires MFA.
+    // Full ledger verification remains admin-only and rate-limited.
     preHandler: app.requireAdmin,
     config: { rateLimit: { max: 1, timeWindow: 60_000 } },
   }, async (request, reply) => {

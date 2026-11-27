@@ -5,10 +5,9 @@ import AuthScreen from './components/AuthScreen';
 import Dashboard from './components/Dashboard';
 import LandingPage from './components/LandingPage';
 import ErrorBoundary from './components/ErrorBoundary';
-import MfaChallenge from './components/MfaChallenge';
 
 function Gate() {
-  const { session, loading, mfaChallengeRequired } = useAuth();
+  const { session, loading } = useAuth();
   const [pathname, setPathname] = useState(window.location.pathname);
 
   useEffect(() => {
@@ -29,7 +28,6 @@ function Gate() {
       </div>
     );
   }
-  if (mfaChallengeRequired) return <MfaChallenge />;
   if (session) return <Dashboard />;
   if (pathname === '/login' || pathname === '/signup') {
     return <AuthScreen initialMode={pathname === '/signup' ? 'signup' : 'signin'} onHome={() => navigate('/')} onModeChange={(mode) => navigate(mode === 'signup' ? '/signup' : '/login')} />;

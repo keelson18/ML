@@ -22,7 +22,7 @@
 - **Kinetic Coach** — Gemini-powered trading assistant
 - **Explainable trade cards** — reasoning breakdown per signal
 - **Multi-timeframe analysis** — 1m through 1M
-- **Role-based access** — User / Admin with CMS content management, manual event blackouts, and Supabase MFA support
+- **Role-based access** — User / Admin with CMS content management and manual event blackouts
 - **AI Learning review** — Admin-only research registry and evidence-linked backlog. Questions are manually curated, priorities are human-assigned, and all creation/status changes are audited; no automatic strategy promotion occurs.
 
 ## Architecture

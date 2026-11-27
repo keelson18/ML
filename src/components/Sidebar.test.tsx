@@ -12,8 +12,6 @@ describe('Sidebar', () => {
     expect(markup).toContain('class="app-sidebar"');
     expect(markup).toContain('aria-label="Main navigation"');
     expect(markup).not.toMatch(/collapse navigation|expand navigation|is-collapsed|sidebar-toggle/i);
-    expect(markup).toContain('Sign out');
-    expect(markup).toContain('sidebar-sign-out');
     expect(markup).not.toContain('Admin Panel');
     expect(markup).not.toContain('AI Learning');
   });

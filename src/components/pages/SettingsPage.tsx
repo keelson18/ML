@@ -7,7 +7,6 @@ import { supabase } from '../../lib/supabase';
 import { resolveAvatarUrl } from '../../lib/avatar';
 import { changePasswordWithReauthentication, signOutOtherSessions, validateAvatarFile } from '../../lib/account-security';
 import { downloadPersonalDataExport } from '../../lib/backend-api';
-import MfaSettings from './MfaSettings';
 
 const DEFAULT_NOTIFICATIONS: UserPreferences['notifications'] = { marketAlerts: true, news: false };
 
@@ -175,8 +174,6 @@ export default function SettingsPage() {
           <div><div className="text-sm font-medium mb-1">Account</div><div className="text-xs text-muted">{user?.email}</div><div className="text-xs text-muted mt-1">Role: {profile?.role ?? 'user'}</div><div className="text-xs text-muted mt-1">Last sign-in: {user?.lastSignInAt ? new Date(user.lastSignInAt).toLocaleString() : 'Unavailable'}</div></div>
           <div className="flex flex-wrap gap-2"><button type="button" disabled={sessionsBusy} onClick={() => void signOutOthers()} className="inline-flex items-center gap-2 rounded-lg border border-danger/30 px-3 py-2 text-xs text-danger hover:bg-danger/10 disabled:opacity-50"><MonitorX className="h-3.5 w-3.5" />{sessionsBusy ? 'Signing out…' : 'Sign out of other devices'}</button><button type="button" disabled={exportBusy} onClick={() => void exportData()} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs disabled:opacity-50"><Download className="h-3.5 w-3.5" />{exportBusy ? 'Preparing…' : 'Export my data'}</button></div>
         </div>
-        <MfaSettings isAdmin={profile?.role === 'admin'} />
-
         <div className="border-t border-border/60 pt-4">
           <div className="flex items-center gap-2 mb-3"><Bell className="w-4 h-4 text-primary" /><h2 className="text-sm font-medium">Notifications</h2></div>
           {loading ? <div className="text-xs text-muted">Loading preferences…</div> : <div className="space-y-3">

@@ -3,7 +3,7 @@ import { Activity, AlertTriangle, ShieldCheck, Target, TrendingDown, TrendingUp 
 import TradingTerminal from './TradingTerminal';
 import type { BackendDecision, BotStatus } from '../lib/backend-api';
 import { fetchBotStatus } from '../lib/backend-api';
-import { botToneClass, describeBotBias, describeExecution, describePlan, describeRisk, describeTrigger, formatBotTimestamp, presentBotAction } from '../lib/bot-status';
+import { botToneClass, describeBotBias, describeExecution, describePlan, describeRisk, describeTrigger, presentBotAction } from '../lib/bot-status';
 import type { Candle, Market, Recommendation, Signal, Timeframe } from '../lib/types';
 import { formatMarketPrice } from '../lib/markets';
 
@@ -44,7 +44,7 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, si
           if (cancelled || sequence !== requestSequence.current) return;
           // Never keep showing a previous successful status as if it were current.
           setBotStatus(null);
-          setStatusError(cause instanceof Error ? cause.message : 'Bot status is unavailable.');
+          setStatusError(cause instanceof Error ? cause.message : 'Status is unavailable.');
         });
     };
     refresh();
@@ -52,9 +52,14 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, si
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [symbol, timeframe]);
 
-  const serverDirection = serverDecision?.marketBias ?? (serverDecision?.decision === 'BUY' ? 'buy' : serverDecision?.decision === 'SELL' ? 'sell' : 'neutral');
   const botBias = botStatus?.analysis.marketBias;
-  const direction = botBias === 'BUY' ? 'buy' : botBias === 'SELL' ? 'sell' : botBias === 'NEUTRAL' ? 'neutral' : serverDecision ? serverDirection : recommendation?.side ?? 'neutral';
+  const direction = botBias === 'Bullish_trend' ? 'bullish'
+    : botBias === 'Bearish_trend' ? 'bearish'
+      : botBias === 'Consolidation' ? 'consolidation'
+        : serverDecision?.marketBias === 'Bullish_trend' || serverDecision?.decision === 'BUY' ? 'bullish'
+          : serverDecision?.marketBias === 'Bearish_trend' || serverDecision?.decision === 'SELL' ? 'bearish'
+            : serverDecision ? 'consolidation' : recommendation?.side === 'buy' ? 'bullish' : recommendation?.side === 'sell' ? 'bearish' : 'consolidation';
+  const directionLabel = direction === 'bullish' ? 'BULLISH TREND' : direction === 'bearish' ? 'BEARISH TREND' : 'consolidation state';
   const confidenceScore = serverDecision?.confidence ?? (recommendation ? Math.abs(recommendation.score) : 0);
   const confidenceLabel = confidenceScore >= 0.7 ? 'HIGH' : confidenceScore >= 0.4 ? 'MODERATE' : 'LOW';
   const evidence = useMemo(() => signals.slice(0, 6), [signals]);
@@ -62,14 +67,14 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, si
   const live = Boolean(botStatus && ['MONITORING', 'ANALYZING', 'PLAN_CREATED', 'WAITING_FOR_TRIGGER', 'TRIGGER_CONFIRMED', 'READY_FOR_PAPER_EXECUTION', 'PAPER_ORDER_PENDING', 'POSITION_OPEN', 'PAPER_BUY', 'PAPER_SELL'].includes(botStatus.action));
   const actionLabel = presentation ? presentation.label : statusError ? 'UNAVAILABLE' : 'LOADING';
   const decisionMessage = statusError
-    ? `Bot status connection failed: ${statusError.replace(/[.!?]+$/, '')}. No previous state is shown because it may no longer be current.`
-    : botStatus?.blockingReason ?? presentation?.description ?? 'Loading the authoritative bot lifecycle from the backend.';
+    ? `Status connection failed: ${statusError.replace(/[.!?]+$/, '')}. No previous state is shown because it may no longer be current.`
+    : botStatus?.blockingReason ?? presentation?.description ?? '...Loading.';
 
   return (
     <section className="command-center" aria-label="Autonomous trading command center">
       <div className="command-center-header">
-        <div><span className="command-kicker">AUTONOMOUS COMMAND CENTER</span><h2>{symbol} <span>{timeframe} execution</span></h2></div>
-        <div className="command-health"><span className={`health-dot ${live ? 'is-live' : ''}`} />{statusError ? 'API OFFLINE' : presentation ? presentation.label : 'CONNECTING'}</div>
+        <div><h2>{symbol} <span>{timeframe} execution</span></h2></div>
+        <div className="command-health"><span className={`health-dot ${live ? 'live' : ''}`} />{statusError ? 'OFFLINE' : presentation ? presentation.label : 'CONNECTING'}</div>
       </div>
 
       <div className="command-center-grid">
@@ -77,23 +82,22 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, si
           <PanelTitle label={`WATCHLIST / ${timeframe.toUpperCase()} BIAS`} icon={<Activity className="w-3.5 h-3.5" />} />
           <div className="command-watchlist">{markets.slice(0, 6).map((market) => <button key={market.symbol} className={market.symbol === symbol ? 'is-active' : ''} onClick={() => onSymbolChange(market.symbol)}><span>{market.baseAsset}</span><small>{market.symbol === symbol ? 'ACTIVE' : market.label}</small></button>)}</div>
 
-          <div className={`bias-badge ${direction === 'buy' ? 'bullish' : direction === 'sell' ? 'bearish' : 'neutral'}`}>{direction === 'buy' ? <TrendingUp className="w-4 h-4" /> : direction === 'sell' ? <TrendingDown className="w-4 h-4" /> : <Target className="w-4 h-4" />} {direction.toUpperCase()}</div>
-          <ContextRow label="Market bias" value={botStatus ? describeBotBias(botStatus.analysis.marketBias) : direction === 'neutral' ? 'Unknown' : direction === 'buy' ? 'Bullish' : 'Bearish'} />
+          <div className={`bias-badge ${direction}`}>{direction === 'bullish' ? <TrendingUp className="w-4 h-4" /> : direction === 'bearish' ? <TrendingDown className="w-4 h-4" /> : <Target className="w-4 h-4" />} {directionLabel}</div>
+          <ContextRow label="Market bias" value={botStatus ? describeBotBias(botStatus.analysis.marketBias) : direction === 'bullish' ? 'Bullish' : direction === 'bearish' ? 'Bearish' : 'Unknown'} />
           <ContextRow label="Active plan" value={describePlan(botStatus?.plan ?? null)} />
           <ContextRow label="Data" value={statusError ? 'Unavailable' : botStatus ? `${botStatus.data.status}${botStatus.data.provider ? ` · ${botStatus.data.provider}` : ''}` : loading ? 'Loading' : 'Connecting'} />
           <ContextRow label="Shadow mode" value={botStatus ? (botStatus.shadowMode ? 'On · no paper fill' : 'Off') : 'Unknown'} />
-          <div className="context-note">The engine watches, decides, and manages paper positions automatically. This view is for oversight.</div>
         </aside>
 
         <div className="command-chart">
-          <div className="chart-caption"><span>EXECUTION CHART <small className="ml-2 text-muted">Markers show latest closed-bar signals</small></span><span className="flex items-center gap-2">{candlesStale && <span role="status" className="rounded border border-warning/30 px-1.5 py-0.5 text-warning">STALE</span>}{formatMarketPrice(symbol, livePrice)}</span></div>
+          <div className="chart-caption"><span>EXECUTION CHART</span><span className="flex items-center gap-2">{candlesStale && <span role="status" className="rounded border border-warning/30 px-1.5 py-0.5 text-warning">STALE</span>}{formatMarketPrice(symbol, livePrice)}</span></div>
           <div className="command-chart-canvas">{candles.length > 0 ? <TradingTerminal candles={candles} theme={theme} signals={signals} signalTime={signalTime} /> : <div className="command-empty">{loading ? 'Loading market data' : 'No market data available'}</div>}</div>
         </div>
 
         <aside className="command-panel evidence-panel">
           <PanelTitle label="EVIDENCE" icon={<ShieldCheck className="w-3.5 h-3.5" />} />
           <div className="evidence-meter">
-            <div><span>OVERALL CONFIDENCE</span><strong>{confidenceLabel}</strong></div>
+            <div><span>CONFIDENCE</span><strong>{confidenceLabel}</strong></div>
             <small>{serverDecision ? 'Canonical decision-engine classification.' : 'Local bias context; awaiting canonical analysis.'}</small>
           </div>
           {(serverDecision?.supportingEvidence ?? evidence.map((signal) => ({ source: signal.strategy, score: signal.confidence, explanation: signal.reason }))).map((item) => <Meter key={item.source} label={item.source} value={Math.round((item.score ?? 0) * 100)} detail={item.explanation} />)}
@@ -111,7 +115,7 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, si
       </div>
 
       <div className="command-decision-bar">
-        <div className={`command-decision decision-${botStatus?.execution.finalAction === 'SELL' ? 'sell' : botStatus?.execution.finalAction === 'BUY' ? 'buy' : 'neutral'}`}>
+        <div className={`command-decision decision-${botStatus?.execution.finalAction === 'SELL' ? 'sell' : botStatus?.execution.finalAction === 'BUY' ? 'buy' : 'consolidation'}`}>
           <span>ACTION</span>
           <strong className={presentation ? botToneClass(presentation.tone) : undefined}>{actionLabel}</strong>
         </div>
@@ -122,9 +126,7 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, si
         <div className="decision-risk"><span>Closed trades</span><strong>{botStatus?.closedTradeCount ?? 0}</strong></div>
         {botStatus?.action === 'PAUSED' && <span title="Automatic engine paused after a safety event"><AlertTriangle className="w-4 h-4 text-warning" /></span>}
       </div>
-      <div className="decision-explanation border-t border-border/60 pt-2 text-xs text-muted">
-        Market bias {botStatus ? describeBotBias(botStatus.analysis.marketBias) : 'unknown'} · Last bot cycle {formatBotTimestamp(botStatus?.scheduler.lastCycleAt ?? null)} · Last processed candle {formatBotTimestamp(botStatus?.lastProcessedCandleAt ?? null)} · Bias is context only and never an approved paper trade.
-      </div>
+
       {serverDecisionError && <p role="status" className="decision-explanation text-xs text-warning">Decision analysis is unavailable: {serverDecisionError.replace(/[.!?]+$/, '')}. This does not change the bot lifecycle state above.</p>}
       {serverDecision?.stages && <div className="decision-explanation border-t border-border/50 px-3 py-2 text-xs text-muted" aria-label="Decision stages">
         Setup: {serverDecision.stages.setupDetection.status.replaceAll('_', ' ')} · Entry: {serverDecision.stages.entryConfirmation.status.replaceAll('_', ' ')} · Final: {serverDecision.stages.finalDecision.action.replaceAll('_', ' ')}

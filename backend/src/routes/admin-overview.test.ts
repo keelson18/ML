@@ -41,8 +41,7 @@ describe('GET /api/v1/admin/overview', () => {
     process.env.NODE_ENV = 'test';
     getSupabaseClientWithToken.mockImplementation((token: string) => ({
       auth: {
-        getUser: vi.fn(async () => ({ data: { user: { id: 'regular-user', factors: [] } }, error: null })),
-        getClaims: vi.fn(async () => ({ data: { claims: { aal: 'aal2' } }, error: null })),
+        getUser: vi.fn(async () => ({ data: { user: { id: 'regular-user' } }, error: null })),
       },
       from: vi.fn((table: string) => queryBuilder(table, token === 'user-token' ? 'user' : 'admin')),
     }));
@@ -64,8 +63,7 @@ describe('GET /api/v1/admin/overview', () => {
     });
     getSupabaseClientWithToken.mockReturnValue({
       auth: {
-        getUser: vi.fn(async () => ({ data: { user: { id: 'admin-user', factors: [{ status: 'verified' }] } }, error: null })),
-        getClaims: vi.fn(async () => ({ data: { claims: { aal: 'aal2' } }, error: null })),
+        getUser: vi.fn(async () => ({ data: { user: { id: 'admin-user' } }, error: null })),
       },
       from: vi.fn((table: string) => queryBuilder(table)),
     });
@@ -90,8 +88,7 @@ describe('GET /api/v1/admin/overview', () => {
     process.env.NODE_ENV = 'test';
     getSupabaseClientWithToken.mockImplementation(() => ({
       auth: {
-        getUser: vi.fn(async () => ({ data: { user: { id: 'regular-user', factors: [] } }, error: null })),
-        getClaims: vi.fn(async () => ({ data: { claims: { aal: 'aal2' } }, error: null })),
+        getUser: vi.fn(async () => ({ data: { user: { id: 'regular-user' } }, error: null })),
       },
       from: vi.fn((table: string) => queryBuilder(table, 'user')),
     }));
@@ -103,14 +100,13 @@ describe('GET /api/v1/admin/overview', () => {
     await app.close();
   });
 
-  it('allows full ledger verification for an admin session at AAL1', async () => {
+  it('allows full ledger verification for an authenticated admin', async () => {
     process.env.NODE_ENV = 'test';
     const rpc = vi.fn(async () => ({ data: { status: 'verified', checkedAccounts: 1 }, error: null }));
     getSupabaseClient.mockReturnValue({ rpc, from: vi.fn((table: string) => queryBuilder(table)) });
     getSupabaseClientWithToken.mockReturnValue({
       auth: {
-        getUser: vi.fn(async () => ({ data: { user: { id: 'admin-user', factors: [] } }, error: null })),
-        getClaims: vi.fn(async () => ({ data: { claims: { aal: 'aal1' } }, error: null })),
+        getUser: vi.fn(async () => ({ data: { user: { id: 'admin-user' } }, error: null })),
       },
       from: vi.fn((table: string) => queryBuilder(table)),
     });
@@ -128,8 +124,7 @@ describe('GET /api/v1/admin/overview', () => {
     getSupabaseClient.mockReturnValue({ rpc, from: vi.fn((table: string) => queryBuilder(table)) });
     getSupabaseClientWithToken.mockReturnValue({
       auth: {
-        getUser: vi.fn(async () => ({ data: { user: { id: 'admin-user', factors: [] } }, error: null })),
-        getClaims: vi.fn(async () => ({ data: { claims: { aal: 'aal1' } }, error: null })),
+        getUser: vi.fn(async () => ({ data: { user: { id: 'admin-user' } }, error: null })),
       },
       from: vi.fn((table: string) => queryBuilder(table)),
       rpc: audit,

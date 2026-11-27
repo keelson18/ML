@@ -6,7 +6,7 @@ import { WindowLimiter } from '../utils/limits';
 type Guard = (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
 const adminDenialLimiter = new WindowLimiter(20, config.rateLimitWindowMs);
 
-// Keep a rate-limited audit trail for role denials; admin MFA is not required by policy.
+// Keep a rate-limited audit trail for role denials.
 async function recordAdminDenial(request: FastifyRequest, action: 'admin.access_denied') {
   const actorId = request.authenticatedUserId;
   if (!actorId || !adminDenialLimiter.consume(actorId)) return;

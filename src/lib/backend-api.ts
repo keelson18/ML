@@ -12,23 +12,23 @@ export async function authenticatedBackendRequest<T>(path: string, init: Request
   try {
     response = await fetch(path, { ...init, headers });
   } catch {
-    throw new Error('The trading backend is unreachable. Run `npm run dev` to start the API and web app, then retry.');
+    throw new Error('Try Again.');
   }
   const { raw, payload } = await readJsonSafe<T & { error?: string; reason?: string }>(response);
   if (!response.ok) {
     if (payload?.error) throw new Error(payload.error);
     if (response.status !== 401 && (!raw || [502, 503, 504].includes(response.status))) {
-      throw new Error('The trading backend is unreachable. Check that it is running, then retry.');
+      throw new Error('Try Again.');
     }
     throw new Error(`Backend request failed (${response.status}).`);
   }
-  if (payload === null) throw new Error('The backend returned an empty or invalid response.');
+  if (payload === null) throw new Error('Invalid response.');
   return payload;
 }
 
 export interface BackendDecision {
   decision: 'BUY' | 'SELL' | 'HOLD' | 'WATCH' | 'NO_TRADE';
-  marketBias?: 'buy' | 'sell' | 'neutral';
+  marketBias?: 'Bullish_trend' | 'Bearish_trend' | 'consolidation';
   stages?: {
     setupDetection: { status: 'not_evaluated'; reason: string };
     entryConfirmation: { status: 'not_confirmed'; reason: string };
@@ -487,7 +487,7 @@ export interface BotStatus {
     sessionOpen: boolean;
     sessionReason: string;
   };
-  analysis: { state: 'NOT_RUN' | 'NO_SETUP' | 'PLAN_AVAILABLE'; marketBias: 'BUY' | 'SELL' | 'NEUTRAL' | 'UNKNOWN' };
+  analysis: { state: 'NOT_RUN' | 'NO_SETUP' | 'PLAN_AVAILABLE'; marketBias: 'Bullish_trend' | 'Bearish_trend' | 'Consolidation' | 'UNKNOWN' };
   plan: {
     id: string; symbol: string; side: 'long' | 'short'; status: string; htfBias: string;
     triggerTimeframe: Timeframe | null; triggerLevel: number | null; invalidation: number; targets: number[];
