@@ -1,8 +1,8 @@
 // Server-backed tester layout; unsupported test modes are not shown as runnable controls.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, History, Loader2, Play, Square } from 'lucide-react';
-import type { Candle } from '../../lib/types';
-import { getTrackedMarkets, getMarketTypeLabel, isSupportedProductMarket } from '../../lib/markets';
+import { Download, History, Loader2, Play } from 'lucide-react';
+import type { Candle, MarketType } from '../../lib/types';
+import { ALL_MARKET_TYPES, getTrackedMarkets, getMarketTypeLabel, isSupportedProductMarket } from '../../lib/markets';
 import PriceChart from '../PriceChart';
 import type { ChartOverlay } from '../price-chart-overlays';
 import BacktestGraph from './BacktestGraph';
@@ -18,10 +18,10 @@ interface Props {
   candles: Candle[]; timeframe: string; symbol: string; theme: 'light' | 'dark'; marketLoading: boolean;
   marketError: string | null; onRetryMarketData: () => void;
 }
-type TesterTab = 'Settings' | 'Inputs' | 'Results' | 'Graph' | 'Trades' | 'Journal' | 'Robustness';
+type TesterTab = 'Settings' | 'Inputs' | 'Results' | 'Graph' | 'Trades' | 'Journal' | 'Robustness' | 'Saved Runs' | 'Optimization' | 'Replay' | 'Compare';
 type JournalEntry = { time: string; message: string };
 type TradeFilter = 'all' | 'winners' | 'losers';
-const tabs: TesterTab[] = ['Settings', 'Inputs', 'Results', 'Graph', 'Trades', 'Journal', 'Robustness'];
+const tabs: TesterTab[] = ['Settings', 'Inputs', 'Results', 'Graph', 'Trades', 'Journal', 'Robustness', 'Saved Runs', 'Optimization', 'Replay', 'Compare'];
 const markets = getTrackedMarkets().filter((market) => isSupportedProductMarket(market));
 
 function dateString(date: Date): string { return date.toISOString().slice(0, 10); }
@@ -47,7 +47,6 @@ function errorLabel(code: string | null): string {
 export default function BacktestingCenter({ symbol: initialSymbol, theme }: Props) {
   const initialRange = useMemo(defaultDateRange, []);
   const [tab, setTab] = useState<TesterTab>('Settings');
-  const [panelHeight, setPanelHeight] = useState(470);
   const [selectedSymbol, setSelectedSymbol] = useState(initialSymbol);
   const [startDate, setStartDate] = useState(initialRange.start);
   const [endDate, setEndDate] = useState(initialRange.end);
@@ -80,7 +79,7 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
   const [journal, setJournal] = useState<JournalEntry[]>([]);
   const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
   const [tradeFilter, setTradeFilter] = useState<TradeFilter>('all');
-  const [sideFilter, setSideFilter] = useState<'all' | 'long' | 'short'>('all');
+  const [sideFilter, setSideFilter] = useState<'all' | 'long'>('all');
   const [exitFilter, setExitFilter] = useState('all');
   const progressBucket = useRef(0);
   const stopRobustnessRun = useRef(false);
@@ -122,13 +121,18 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
   const verdict = report && settings ? backtestVerdict(report, settings.minimumTradesForStats) : null;
   const robustness = useMemo(() => result && run?.request ? buildRobustnessSummary(result, run.request) : null, [result, run?.request]);
 
-  // Saved comparisons reload only at mount and when the active run reaches a new state.
+  // Reload persisted runs and recover an active server job after a browser refresh.
   useEffect(() => {
     let active = true;
-    void fetchBacktestRuns().then((items) => { if (active) { setSavedRuns(items); setSavedRunsError(null); } })
+    void fetchBacktestRuns().then((items) => {
+      if (!active) return;
+      setSavedRuns(items); setSavedRunsError(null);
+      const resumable = items.find((item) => item.status === 'queued' || item.status === 'running');
+      if (resumable && !runId) { setRun(resumable); setRunId(resumable.id); }
+    })
       .catch((error: unknown) => { if (active) setSavedRunsError(error instanceof Error ? error.message : 'Saved runs are unavailable.'); });
     return () => { active = false; };
-  }, [run?.status]);
+  }, [run?.status, runId]);
 
   // Poll only the authenticated run endpoint and keep the visible journal sanitized to returned state fields.
   useEffect(() => {
@@ -190,9 +194,8 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
   const filteredTrades = useMemo(() => (result?.trades ?? []).filter((trade) => {
     if (tradeFilter === 'winners' && trade.pnlAfterCosts <= 0) return false;
     if (tradeFilter === 'losers' && trade.pnlAfterCosts >= 0) return false;
-    if (sideFilter === 'short') return false;
     return exitFilter === 'all' || trade.exitReason.split(' + ').includes(exitFilter);
-  }).slice().reverse(), [result, tradeFilter, exitFilter, sideFilter]);
+  }).slice().reverse(), [result, tradeFilter, exitFilter]);
 
   // The request signature covers every executable control; changed inputs mark the displayed artifact stale.
   async function startRun() {
@@ -271,38 +274,45 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = `paper-backtest-${selectedSymbol}.csv`; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  return <div className="page-frame space-y-3">
-    <header className="page-heading">
-      <div className="page-heading-copy">
-        <div className="page-eyebrow"><History className="h-3.5 w-3.5" /> Paper research</div>
-        <h1>Backtesting Center</h1>
-        <p>Server replay using closed 15-minute candles and the paper execution engine. Results are exploratory and do not activate strategies.</p>
+  const status = run?.status ?? 'idle';
+  return <main className="page-frame space-y-3 pb-5">
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+      <div className="min-w-0">
+        <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted"><History className="h-3.5 w-3.5 text-primary" /> Research terminal <span className="rounded border border-border px-1.5 py-0.5 tracking-normal">ADMIN</span></div>
+        <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1"><h1 className="text-xl font-semibold tracking-tight">Backtesting Centre</h1><span className="font-mono text-sm text-muted">{selectedSymbol} / 15m</span><span className="text-xs text-muted">Trend pullback · long only</span></div>
+        <p className="mt-1 text-[11px] text-muted">Historical paper replay · provider candles · research only</p>
+      </div>
+      <div className="flex items-center gap-2">
+        <span className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-medium uppercase tracking-wide ${status === 'completed' ? 'border-success/40 text-success' : status === 'failed' || status === 'cancelled' ? 'border-danger/40 text-danger' : status === 'running' || status === 'queued' ? 'border-primary/40 text-primary' : 'border-border text-muted'}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{status}</span>
+        <button type="button" disabled title="Saved configurations are not supported by the current backtest API" className="min-h-8 rounded border border-border px-2.5 text-[11px] text-muted opacity-60">Save configuration</button>
+        <button type="button" disabled={isRunning || !formRequest || !settings} onClick={() => void startRun()} className="inline-flex min-h-8 items-center gap-1.5 rounded bg-primary px-3 text-[11px] font-semibold text-black disabled:opacity-50">{isRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}{isRunning ? 'Running' : 'Run backtest'}</button>
       </div>
     </header>
 
-    <section className="overflow-hidden rounded-xl border border-border bg-surface">
-      <div className="flex items-center justify-between border-b border-border px-3 py-2">
-        <div className="text-xs font-medium text-muted">Price chart · {selectedSymbol} · 15m</div>
-        {selectedTrade && <div className="text-xs text-muted">Focused trade {selectedTrade.positionId.slice(0, 10)} · click a trade row to change</div>}
+    <section className="overflow-hidden border border-border bg-surface">
+      <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b border-border px-3">
+        <div className="flex items-center gap-2 text-xs"><span className="font-semibold text-text">{markets.find((item) => item.symbol === selectedSymbol)?.label ?? selectedSymbol}</span><span className="text-muted">{getMarketTypeLabel(markets.find((item) => item.symbol === selectedSymbol)?.marketType ?? 'crypto')}</span><span className="border-l border-border pl-2 font-mono text-muted">15m · OHLC</span>{result && <span className="border-l border-border pl-2 font-mono text-muted">{result.source.provider} · {result.barsProcessed.toLocaleString()} bars</span>}</div>
+        {selectedTrade && <div className="text-[10px] text-primary">Focused trade {selectedTrade.positionId.slice(0, 10)} · {formatUtc(selectedTrade.entryTime)} → {formatUtc(selectedTrade.exitTime)}</div>}
       </div>
-      <div className="h-[280px] lg:h-[min(42vh,520px)]">
+      <div className="h-[300px] md:h-[min(48vh,560px)]">
         {result?.source.priceCandles.length ? <PriceChart candles={chartCandles} theme={theme} overlays={chartOverlays} />
-          : <div className="flex h-full items-center justify-center px-4 text-center text-xs text-muted">Run a test to load the same provider candles used by the replay.</div>}
+          : <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center"><span className="text-xs font-medium text-muted">Historical chart appears after a completed replay</span><span className="max-w-md text-[10px] text-muted">No candles are synthesized. Run a test to inspect the exact provider bars used by the engine.</span></div>}
       </div>
+      {report && <div className="grid grid-cols-2 border-t border-border sm:grid-cols-3 lg:grid-cols-6">{[
+        ['Net return', percent(report.netReturn), report.netReturn === null ? '' : report.netReturn >= 0 ? 'text-success' : 'text-danger'],
+        ['Ending equity', money(report.endingEquity), 'text-text'], ['Max drawdown', percent(report.maxDrawdown), 'text-danger'],
+        ['Win rate', percent(report.winRate), 'text-text'], ['Profit factor', report.profitFactor?.toFixed(2) ?? 'N/A', 'text-text'], ['Trades', String(report.tradeCount), 'text-text'],
+      ].map(([label, value, color]) => <div key={label} className="border-r border-border px-3 py-2 last:border-r-0"><div className="text-[9px] uppercase tracking-wider text-muted">{label}</div><div className={`mt-0.5 text-sm font-semibold tabular-nums ${color}`}>{value}</div></div>)}</div>}
     </section>
 
-    <div role="separator" aria-orientation="horizontal" aria-label="Resize tester panel" aria-valuemin={330} aria-valuemax={720} aria-valuenow={panelHeight} tabIndex={0}
-      onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); }}
-      onPointerMove={(event) => { if (event.buttons === 1) setPanelHeight(Math.min(720, Math.max(330, panelHeight + event.movementY))); }}
-      onKeyDown={(event) => { if (event.key === 'ArrowUp') setPanelHeight((height) => Math.min(720, height + 24)); if (event.key === 'ArrowDown') setPanelHeight((height) => Math.max(330, height - 24)); }}
-      className="hidden h-2 cursor-row-resize rounded bg-border/60 hover:bg-primary/50 md:block" />
+    {(isRunning || runError || outdated) && <section className="border border-border bg-surface px-3 py-2"><div className="flex flex-wrap items-center gap-3 text-[11px]"><span className="font-semibold uppercase tracking-wider">Execution</span><span className="font-mono text-muted">Job {runId ?? '—'}</span><span className="capitalize">{run?.status ?? 'submitting'}</span>{run?.started_at && <span className="text-muted">{formatElapsed(run.started_at)}</span>}{isRunning && <><progress aria-label="Backtest progress" max={100} value={run?.progress ?? 0} className="h-1.5 min-w-28 flex-1 accent-primary" /><span className="text-muted">{run?.progress ?? 0}%</span><button type="button" onClick={() => void stopRun()} className="rounded border border-border px-2 py-1">Cancel</button></>}{outdated && <span role="status" className="text-warning">Displayed result uses an earlier configuration</span>}{runError && <span role="alert" className="basis-full text-danger">{runError}</span>}</div></section>}
 
-    <section className="overflow-hidden rounded-xl border border-border bg-surface md:flex md:flex-col" style={{ minHeight: 330, height: `min(${panelHeight}px, 72vh)` }}>
-      <nav aria-label="Backtest tabs" className="flex flex-wrap border-b border-border bg-surface-2/40 px-2">
+    <section className="overflow-hidden border border-border bg-surface">
+      <nav aria-label="Backtest tabs" className="flex overflow-x-auto border-b border-border bg-surface-2/30 px-1">
         {tabs.map((item) => <button key={item} type="button" role="tab" aria-selected={tab === item} onClick={() => setTab(item)}
-          className={`min-h-10 border-b-2 px-3 text-xs font-medium ${tab === item ? 'border-primary text-text' : 'border-transparent text-muted hover:text-text'}`}>{item}</button>)}
+          className={`min-h-9 shrink-0 border-b-2 px-3 text-[11px] font-medium ${tab === item ? 'border-primary text-text' : 'border-transparent text-muted hover:text-text'}`}>{item}</button>)}
       </nav>
-      <div role="tabpanel" aria-label={`${tab} tab`} className="min-h-0 flex-1 overflow-y-auto p-3 md:p-4">
+      <div role="tabpanel" aria-label={`${tab} tab`} className="min-h-[230px] max-h-[56vh] overflow-y-auto p-3 md:p-4">
         {tab === 'Settings' && <SettingsPanel
           selectedSymbol={selectedSymbol} setSelectedSymbol={setSelectedSymbol} startDate={startDate} setStartDate={setStartDate}
           endDate={endDate} setEndDate={setEndDate} initialEquity={initialEquity} setInitialEquity={setInitialEquity}
@@ -326,24 +336,14 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
           costSensitivityError={costSensitivityError} startCostSensitivity={() => void startCostSensitivity()}
           stopCostSensitivity={() => { stopRobustnessRun.current = true; }} canRunCostSensitivity={Boolean(run?.result && !walkForwardBusy && !isRunning)}
           startBaseline={() => void startRandomBaseline()} baselineBusy={isRunning} canRunBaseline={Boolean(run?.result && !isRunning && !walkForwardBusy && !costSensitivityBusy)} />}
+        {tab === 'Saved Runs' && <SavedRunsPanel runs={savedRuns} error={savedRunsError} onOpen={(saved) => { setRun(saved); setRunId(saved.id); setResult(saved.result); setResultSignature(saved.result ? signature(saved.request) : null); setSelectedSymbol(saved.request.symbol); setTab(saved.result ? 'Results' : 'Journal'); }} />}
+        {tab === 'Optimization' && <EmptyResult message="Strategy optimization is not exposed by the current backend. Parameter combinations are not simulated in the browser." />}
+        {tab === 'Replay' && <EmptyResult message="Progressive historical replay is not supported by the current API. A run returns a completed historical result." />}
+        {tab === 'Compare' && <EmptyResult message="Persisted runs can be inspected in Saved Runs. Multi-run curve comparison is not available in the current report contract." />}
       </div>
-      <footer className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2">
-        <button type="button" disabled={isRunning || !formRequest || !settings} onClick={() => void startRun()}
-          className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-xs font-semibold text-black disabled:opacity-50">
-          {isRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}{isRunning ? 'Running' : 'Start'}
-        </button>
-        <button type="button" disabled={!isRunning} onClick={() => void stopRun()}
-          className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-xs disabled:opacity-50"><Square className="h-3 w-3" />Stop</button>
-        {isRunning && <><progress aria-label="Backtest progress" max={100} value={run?.progress ?? 0} className="h-2 min-w-28 flex-1 accent-primary" />
-          <span className="text-xs tabular-nums text-muted">{run?.progress ?? 0}% · {formatElapsed(run?.started_at)}</span></>}
-        {outdated && <span role="status" className="text-xs font-medium text-warning">Result outdated · settings changed</span>}
-        {runError && <span role="alert" className="w-full text-xs text-danger">{runError}</span>}
-        {!settings && !settingsError && <span role="status" className="text-xs text-muted">Loading server defaults…</span>}
-        {settings && !formRequest && <span role="alert" className="text-xs text-danger">{!rangeValid ? 'Choose a valid date range up to 180 days.' : 'Check deposit, risk, cost and exit settings against their displayed limits.'}</span>}
-        {settingsError && <span role="alert" className="text-xs text-danger">{settingsError}</span>}
-      </footer>
+
     </section>
-  </div>;
+  </main>;
 }
 
 // Layout helpers keep the dense tester controls accessible at desktop and mobile widths.
@@ -363,11 +363,15 @@ function SettingsPanel(props: {
   applyPreset: (value: 'Quick' | 'Realistic' | 'Stress') => void;
 }) {
   const market = markets.find((item) => item.symbol === props.selectedSymbol);
+  const [assetClass, setAssetClass] = useState<MarketType>(market?.marketType ?? 'crypto');
+  useEffect(() => { if (market) setAssetClass(market.marketType); }, [market]);
+  const classMarkets = markets.filter((item) => item.marketType === assetClass);
   return <div className="space-y-4">
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <Field id="bt-strategy" label="Strategy"><select id="bt-strategy" className={inputClass()} value="trend-pullback" disabled><option value="trend-pullback">Trend pullback · long only</option></select></Field>
+      <Field id="bt-asset-class" label="Asset class"><select id="bt-asset-class" className={inputClass()} value={assetClass} onChange={(event) => { const next = event.target.value as MarketType; setAssetClass(next); const first = markets.find((item) => item.marketType === next); if (first) props.setSelectedSymbol(first.symbol); }}>{ALL_MARKET_TYPES.map((type) => <option key={type} value={type}>{getMarketTypeLabel(type)}</option>)}</select></Field>
       <Field id="bt-symbol" label="Symbol"><select id="bt-symbol" className={inputClass()} value={props.selectedSymbol} onChange={(event) => props.setSelectedSymbol(event.target.value)}>
-        {markets.map((item) => <option key={item.symbol} value={item.symbol}>{item.label} · {getMarketTypeLabel(item.marketType)}</option>)}</select></Field>
+        {classMarkets.map((item) => <option key={item.symbol} value={item.symbol}>{item.label} · {item.symbol}</option>)}</select></Field>
       <Field id="bt-timeframe" label="Timeframe"><select id="bt-timeframe" className={inputClass()} value="15m" disabled><option value="15m">15m OHLC</option></select></Field>
       <Field id="bt-source" label="Data source"><input id="bt-source" className={inputClass()} value="Configured server provider" readOnly /></Field>
       <Field id="bt-start" label="Start date"><input id="bt-start" className={inputClass()} type="date" value={props.startDate} max={props.endDate} onChange={(event) => props.setStartDate(event.target.value)} /></Field>
@@ -386,7 +390,7 @@ function SettingsPanel(props: {
     <div className="grid grid-cols-1 gap-2 border-t border-border pt-3 text-[11px] text-muted sm:grid-cols-2 xl:grid-cols-4">
       <div><b className="text-text">Modelling:</b> closed 15m OHLC bars; stop wins when stop and target touch in one bar.</div>
       <div><b className="text-text">Fill timing:</b> next eligible bar after a closed signal.</div>
-      <div><b className="text-text">Direction:</b> long only, matching spot paper accounts.</div>
+      <div><b className="text-text">Direction:</b> long-only spot model for historical research.</div>
       <div><b className="text-text">Spread:</b> provider-defined; fee and slippage are separate assumptions.</div>
     </div>
     {props.settingsError && <p role="alert" className="text-xs text-danger">{props.settingsError}</p>}
@@ -465,14 +469,14 @@ function GraphPanel({ result, report, theme }: { result: BacktestResult | null; 
 // Trade filters and CSV export operate on completed position-level results, including their partial exit totals.
 function TradesPanel(props: { trades: BacktestTrade[]; allTrades: BacktestTrade[]; plans: BacktestResult['finalPlans']; selectedTradeId: string | null;
   setSelectedTradeId: (value: string | null) => void; tradeFilter: TradeFilter; setTradeFilter: (value: TradeFilter) => void;
-  exitFilter: string; setExitFilter: (value: string) => void; sideFilter: 'all' | 'long' | 'short';
-  setSideFilter: (value: 'all' | 'long' | 'short') => void; exportTrades: () => void }) {
+  exitFilter: string; setExitFilter: (value: string) => void; sideFilter: 'all' | 'long';
+  setSideFilter: (value: 'all' | 'long') => void; exportTrades: () => void }) {
   const reasons = [...new Set(props.allTrades.flatMap((trade) => trade.exitReason.split(' + ')))].sort();
   const entryReason = (trade: BacktestTrade) => props.plans.find((plan) => plan.id === trade.planId)?.thesis ?? 'Plan rationale unavailable';
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center gap-2">
       <label className="text-[10px] text-muted" htmlFor="bt-trade-filter">Outcome</label><select id="bt-trade-filter" className="control-input min-h-8 w-auto" value={props.tradeFilter} onChange={(event) => props.setTradeFilter(event.target.value as TradeFilter)}><option value="all">All</option><option value="winners">Winners</option><option value="losers">Losers</option></select>
-      <label className="text-[10px] text-muted" htmlFor="bt-side-filter">Side</label><select id="bt-side-filter" className="control-input min-h-8 w-auto" value={props.sideFilter} onChange={(event) => props.setSideFilter(event.target.value as 'all' | 'long' | 'short')}><option value="all">All</option><option value="long">Long</option><option value="short">Short</option></select>
+      <label className="text-[10px] text-muted" htmlFor="bt-side-filter">Side</label><select id="bt-side-filter" className="control-input min-h-8 w-auto" value={props.sideFilter} onChange={(event) => props.setSideFilter(event.target.value as 'all' | 'long')}><option value="all">All</option><option value="long">Long only · engine</option></select>
       <label className="text-[10px] text-muted" htmlFor="bt-exit-filter">Exit reason</label><select id="bt-exit-filter" className="control-input min-h-8 w-auto" value={props.exitFilter} onChange={(event) => props.setExitFilter(event.target.value)}><option value="all">All reasons</option>{reasons.map((reason) => <option key={reason}>{reason}</option>)}</select>
       <button type="button" disabled={!props.trades.length} onClick={props.exportTrades} className="ml-auto inline-flex min-h-8 items-center gap-1.5 rounded border border-border px-2 text-[11px] disabled:opacity-50"><Download className="h-3 w-3" />Export CSV</button>
     </div>
@@ -490,6 +494,18 @@ function TradesPanel(props: { trades: BacktestTrade[]; allTrades: BacktestTrade[
 }
 
 // Journal rows combine locally timestamped UI actions with server-reported progress and run results.
+function SavedRunsPanel({ runs, error, onOpen }: { runs: BacktestRun[]; error: string | null; onOpen: (run: BacktestRun) => void }) {
+  if (error) return <p role="alert" className="text-xs text-danger">{error}</p>;
+  if (!runs.length) return <EmptyResult message="No persisted backtest runs are available for this account." />;
+  return <div className="overflow-auto"><table className="w-full min-w-[780px] text-left text-[11px]"><thead className="sticky top-0 bg-surface text-muted"><tr>{['Run', 'Instrument', 'Strategy', 'Period', 'Created', 'State', 'Return', 'Drawdown', 'Trades', ''].map((title) => <th key={title} className="border-b border-border px-2 py-2 font-medium">{title}</th>)}</tr></thead><tbody>
+    {runs.map((item) => { const summary = item.result ? buildBacktestReport(item.result, item.request) : null; return <tr key={item.id} className="border-b border-border/60 hover:bg-surface-2/30">
+      <td className="px-2 py-2 font-mono">{item.id.slice(0, 10)}</td><td className="px-2 py-2">{item.request.symbol} · {item.request.timeframe}</td><td className="px-2 py-2">Trend pullback</td>
+      <td className="px-2 py-2">{formatUtc(Date.parse(item.request.start) / 1000)} – {formatUtc(Date.parse(item.request.end) / 1000)}</td><td className="px-2 py-2">{new Date(item.created_at).toLocaleString()}</td>
+      <td className="px-2 py-2 capitalize">{item.status}</td><td className="px-2 py-2">{percent(summary?.netReturn)}</td><td className="px-2 py-2">{percent(summary?.maxDrawdown)}</td><td className="px-2 py-2">{summary?.tradeCount ?? '—'}</td>
+      <td className="px-2 py-2"><button type="button" onClick={() => onOpen(item)} className="rounded border border-border px-2 py-1">Open</button></td></tr>; })}
+  </tbody></table></div>;
+}
+
 function JournalPanel({ entries, run }: { entries: JournalEntry[]; run: BacktestRun | null }) {
   if (!entries.length) return <EmptyResult message="Start a run to record its queue, progress, completion, or sanitized error status here." />;
   return <div className="space-y-2 font-mono text-[10px]">

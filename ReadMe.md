@@ -189,7 +189,11 @@ supabase functions deploy decision-analyze
 
 - The current ML model is a **baseline logistic regression** trained on 14 engineered features. It is intentionally simple and serves as a starting point, not a production-grade predictor.
 - A successful build or unit test does not establish provider availability, deployed migration state, account-security policy, or live end-to-end operation. Check `docs/VERIFICATION.md` for the current evidence status.
-- **No real money trading.** This is a paper-trading / research platform only.
+- **No trading execution.** The product generates informational analysis and signals. It does not simulate an account or create orders, positions, or fills. Historical paper records remain available for retention and audit, while the retired paper/trader API routes return `410 Gone`.
+
+### Autonomous market intelligence
+
+The backend can monitor adapter-supported, probe-verified instruments on fresh closed candles, persist auditable analysis runs and signals, and evaluate later closed-candle outcomes. Configure `MARKET_INTELLIGENCE_ENABLED`, `MARKET_INTELLIGENCE_CONCURRENCY`, `MARKET_INTELLIGENCE_POLL_MS`, and `MARKET_INTELLIGENCE_TIMEFRAMES` in the backend environment. Worker startup requires the intelligence schema migration and valid provider configuration. See [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md) and [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ---
 

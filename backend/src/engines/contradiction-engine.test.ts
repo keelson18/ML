@@ -26,17 +26,25 @@ function buildContext(overrides: Partial<ContradictionEngineContext> = {}): Cont
 
 describe('contradiction engine', () => {
   it('detects opposing ML direction only when model lineage is complete', () => {
-    const result = contradictionEngine.analyze(buildContext({
+    const context = buildContext();
+    const market = {
+      ...context.market,
+      strategy: { ...context.market.strategy, result: { ...context.market.strategy.result, signals: [] } },
+      regime: { ...context.market.regime, result: { ...context.market.regime.result, regime: 'trending' as const } },
+      context: { ...context.market.context, result: { ...context.market.context.result, trendState: 'ranging' as const, momentumState: 'neutral' as const } },
+    };
+    const result = contradictionEngine.analyze({ ...context, market,
       mlDirection: 'sell',
       mlLineageComplete: true,
       historicalSampleQuality: 'high',
-    }));
+    });
 
     expect(result.result.contradictions).toContainEqual({
       severity: 'medium',
       detail: 'ML prediction (sell) conflicts with the deterministic direction (buy).',
       involvedSources: ['ml-intelligence', 'strategy-intelligence'],
     });
+    expect(result.result.blocksDecision).toBe(false);
     expect(result.evidence.some((item) => item.source === 'contradiction')).toBe(true);
     expect(result.inputContextId).toBe('contradiction-engine-test');
   });

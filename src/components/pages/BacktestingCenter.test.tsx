@@ -12,14 +12,15 @@ describe('BacktestingCenter', () => {
   // The tester has its own market/date controls and honest fixed engine capabilities.
   it('renders the settings and inputs workflow around the server replay', () => {
     const markup = renderPage();
-    expect(markup).toContain('Backtesting Center');
-    for (const tab of ['Settings', 'Inputs', 'Results', 'Graph', 'Trades', 'Journal', 'Robustness']) expect(markup).toContain(tab);
+    expect(markup).toContain('Backtesting Centre');
+    for (const tab of ['Settings', 'Inputs', 'Results', 'Graph', 'Trades', 'Journal', 'Robustness', 'Saved Runs', 'Optimization', 'Replay', 'Compare']) expect(markup).toContain(tab);
     expect(markup).toContain('Initial deposit');
     expect(markup).toContain('Configured server provider');
     expect(markup).toContain('15m OHLC');
     expect(markup).toContain('next eligible bar');
-    expect(markup).toContain('Start');
-    expect(markup).toContain('Stop');
+    expect(markup).toContain('Run backtest');
+    expect(markup).toContain('Save configuration');
+    expect(markup).toContain('Saved configurations are not supported');
   });
 
   // Dashboard candle errors do not leak into this independent, date-ranged backtest workflow.
@@ -27,6 +28,6 @@ describe('BacktestingCenter', () => {
     const markup = renderToStaticMarkup(<BacktestingCenter candles={[]} timeframe="1h" symbol="BTCUSD" theme="dark"
       marketLoading={false} marketError="Dashboard feed unavailable." onRetryMarketData={() => undefined} />);
     expect(markup).not.toContain('Dashboard feed unavailable.');
-    expect(markup).toContain('Run a test to load the same provider candles used by the replay.');
+    expect(markup).toContain('Historical chart appears after a completed replay');
   });
 });

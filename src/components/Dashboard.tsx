@@ -5,12 +5,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { type Candle, type Timeframe, type Signal, type Recommendation, type MLPrediction, type MarketType, type CMSContent } from '../lib/types';
+import { type Candle, type Timeframe, type Signal, type Recommendation, type MarketType, type CMSContent } from '../lib/types';
 import { selectClosedCandles } from '../lib/candle-clock';
 import { getDataProvider } from '../lib/providers';
 import { runAllStrategies } from '../lib/strategies/index';
 import { combineSignals } from '../lib/recommendation';
-import { fetchMLPrediction, fetchCachedMLPrediction } from '../lib/mlClient';
 import { isPerfOverlayEnabled, measureAsync } from '../lib/perf';
 import PerfOverlay from './PerfOverlay';
 import AdminRoute from './AdminRoute';
@@ -27,9 +26,8 @@ const AdminPanel = lazy(() => import('./AdminPanel'));
 const CMSManager = lazy(() => import('./CMS/CMSManager'));
 const MultiTimeframeTerminal = lazy(() => import('./MultiTimeframeTerminal'));
 const MarketsPage = lazy(() => import('./pages/MarketsPage'));
-const AIAnalysis = lazy(() => import('./pages/AIAnalysis'));
+const SignalIntelligence = lazy(() => import('./pages/SignalIntelligence'));
 const StrategyLab = lazy(() => import('./pages/StrategyLab'));
-const PortfolioPage = lazy(() => import('./pages/PortfolioPage'));
 const BacktestingCenter = lazy(() => import('./pages/BacktestingCenter'));
 const WatchlistsPage = lazy(() => import('./pages/WatchlistsPage'));
 const AlertsPage = lazy(() => import('./pages/AlertsPage'));
@@ -37,7 +35,6 @@ const NewsPage = lazy(() => import('./pages/NewsPage'));
 const RiskManagement = lazy(() => import('./pages/RiskManagement'));
 const AILearning = lazy(() => import('./pages/AILearning'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
-const TraderDesk = lazy(() => import('./pages/TraderDesk'));
 const AutonomousCommandCenter = lazy(() => import('./AutonomousCommandCenter'));
 
 
@@ -71,9 +68,6 @@ export default function Dashboard() {
   const [lastUpdateAt, setLastUpdateAt] = useState<number | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [livePrice, setLivePrice] = useState<number | null>(null);
-  const [ml, setMl] = useState<MLPrediction | null>(null);
-  const [mlLoading, setMlLoading] = useState(false);
-  const [mlStatus, setMlStatus] = useState<'idle' | 'loading' | 'ready' | 'cached' | 'unavailable'>('idle');
   const candlesRef = useRef<Candle[]>([]);
   // Each cached series carries the backend timestamp used for its candle-closure checks.
   const candleCacheRef = useRef(new Map<string, { candles: Candle[]; fetchedAt: number }>());
@@ -181,8 +175,6 @@ export default function Dashboard() {
     setDataStale(false);
     setMarketDataStatus('OFFLINE');
     setLastUpdateAt(null);
-    setMl(null);
-    setMlStatus('idle');
 
     (async () => {
       try {
@@ -264,49 +256,12 @@ export default function Dashboard() {
     return () => { cancelled = true; };
   }, [decisionCandles, symbol, timeframe]);
 
-  // Fetch cached ML prediction instantly
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const cached = await fetchCachedMLPrediction(symbol, timeframe);
-      if (!cancelled && cached) {
-        setMl(cached);
-        setMlStatus('cached');
-      }
-      if (decisionCandles.length >= 60) {
-        if (!cancelled) setMlStatus('loading');
-        const fresh = await fetchMLPrediction(symbol, timeframe);
-        if (!cancelled) {
-          if (fresh) {
-            setMl(fresh);
-            setMlStatus('ready');
-          } else {
-            setMlStatus(cached ? 'cached' : 'unavailable');
-          }
-        }
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [symbol, timeframe, decisionCandles.length]);
-
-  const refreshML = async () => {
-    setMlLoading(true);
-    const pred = await fetchMLPrediction(symbol, timeframe);
-    if (pred) {
-      setMl(pred);
-      setMlStatus('ready');
-    } else {
-      setMlStatus(ml ? 'cached' : 'unavailable');
-    }
-    setMlLoading(false);
-  };
-
   const { signals, recommendation } = useMemo(() => {
     if (decisionCandles.length < 60) return { signals: [] as Signal[], recommendation: null as Recommendation | null };
     const sigs = runAllStrategies(decisionCandles, timeframe);
-    const rec = combineSignals(sigs, ml, decisionCandles, symbol, timeframe);
+    const rec = combineSignals(sigs, null, decisionCandles, symbol, timeframe);
     return { signals: sigs, recommendation: rec };
-  }, [decisionCandles, ml, symbol, timeframe]);
+  }, [decisionCandles, symbol, timeframe]);
 
   // Signal overlays use the same last closed bar that fed strategy evaluation.
   const signalCandleTime = decisionCandles.at(-1)?.time ?? null;
@@ -336,12 +291,10 @@ export default function Dashboard() {
     }
 
     if (sidebarTab === 'settings') return <SettingsPage />;
-    if (sidebarTab === 'trader-desk') return <TraderDesk />;
 
     if (sidebarTab === 'markets') return <MarketsPage />;
-    if (sidebarTab === 'ai-analysis') return <AIAnalysis symbol={symbol} timeframe={timeframe} serverDecision={serverDecision} signals={signals} ml={ml} mlStatus={mlStatus} recommendation={recommendation} onRefreshML={refreshML} mlLoading={mlLoading} candleCount={candles.length} marketLoading={loading} marketError={dataError || serverDecisionError} />;
+    if (sidebarTab === 'ai-analysis') return <SignalIntelligence symbol={symbol} timeframe={timeframe} onOpenChart={(nextSymbol, nextTimeframe) => { setSymbol(nextSymbol); setTimeframe(nextTimeframe); navigateToTab('terminal'); }} />;
     if (sidebarTab === 'strategies') return <StrategyLab signals={signals} candles={decisionCandles} timeframe={timeframe} />;
-    if (sidebarTab === 'portfolio') return <PortfolioPage />;
     if (sidebarTab === 'backtesting') return <BacktestingCenter candles={decisionCandles} timeframe={timeframe} symbol={symbol} theme={theme} marketLoading={loading} marketError={dataError} onRetryMarketData={() => setReloadKey((key) => key + 1)} />;
     if (sidebarTab === 'watchlists') return <WatchlistsPage key={user?.id ?? 'local'} userId={user?.id} />;
     if (sidebarTab === 'alerts') return <AlertsPage key={user?.id ?? 'local'} />;
@@ -417,7 +370,6 @@ export default function Dashboard() {
         activeTab={sidebarTab}
         onTabChange={navigateToTab}
         isAdmin={isAdmin}
-        onSignOut={() => void signOut()}
       />
 
       <div className="flex-1 flex flex-col min-w-0">

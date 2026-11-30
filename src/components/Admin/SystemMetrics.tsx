@@ -1,25 +1,25 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, Database, RefreshCw, ShieldCheck, Timer, Wifi } from 'lucide-react';
-import { fetchAdminOverview, type AdminOverview } from '../../lib/backend-api';
+import { Activity, Database, RefreshCw, Signal, Timer, Wifi } from 'lucide-react';
+import { fetchAutonomyStatus, fetchMarketAvailability, type AutonomyStatus, type MarketAvailabilityRecord } from '../../lib/backend-api';
 
 function Metric({ label, value, detail, icon: Icon }: { label: string; value: string | number; detail: string; icon: typeof Activity }) {
-  return <article className="rounded-xl border border-border bg-bg/50 p-4">
-    <div className="flex items-center gap-2 text-muted"><Icon className="h-4 w-4 text-primary" /><h3 className="text-sm font-medium">{label}</h3></div>
-    <p className="mt-3 text-2xl font-semibold tabular-nums">{value}</p>
-    <p className="mt-1 break-words text-xs text-muted">{detail}</p>
-  </article>;
+  return <article className="rounded-xl border border-border bg-bg/50 p-4"><div className="flex items-center gap-2 text-muted"><Icon className="h-4 w-4 text-primary" /><h3 className="text-sm font-medium">{label}</h3></div><p className="mt-3 text-2xl font-semibold tabular-nums">{value}</p><p className="mt-1 break-words text-xs text-muted">{detail}</p></article>;
 }
 
 export default function SystemMetrics() {
-  const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [status, setStatus] = useState<AutonomyStatus | null>(null);
+  const [markets, setMarkets] = useState<MarketAvailabilityRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setError('');
-    try { setOverview(await fetchAdminOverview()); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'System metrics are unavailable.'); }
+    try {
+      const [nextStatus, nextMarkets] = await Promise.all([fetchAutonomyStatus(), fetchMarketAvailability(true)]);
+      setStatus(nextStatus);
+      setMarkets(nextMarkets);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Market intelligence metrics are unavailable.'); }
     finally { setLoading(false); }
   }, []);
 
@@ -29,26 +29,20 @@ export default function SystemMetrics() {
     return () => window.clearInterval(timer);
   }, [refresh]);
 
-  const feedsUp = overview?.feeds.filter((feed) => feed.status === 'ok').length ?? 0;
-  const providersReady = overview?.providers.filter((provider) => provider.status === 'ok').length ?? 0;
-  const verifiedAccounts = overview?.ledger.hashChain.checkedAccounts ?? 0;
-  const schemaValue = !overview ? '—' : overview.schema.status === 'ok' ? 'Ready' : overview.schema.status.toUpperCase();
+  const verifiedTimeframes = markets.reduce((sum, market) => sum + (market.timeframes?.filter((item) => item.status === 'verified').length ?? 0), 0);
+  const cards = [
+    { label: 'Worker state', value: status?.state ?? 'Unavailable', detail: status?.lastError ?? 'No worker issue reported.', icon: Activity },
+    { label: 'Verified markets', value: `${status?.verifiedMarkets ?? 0} / ${status?.registeredMarkets ?? 0}`, detail: 'Active adapter-supported markets with verified availability.', icon: Wifi },
+    { label: 'Verified timeframes', value: verifiedTimeframes, detail: 'Market/timeframe checks with verified provider data.', icon: Timer },
+    { label: 'Analyses persisted', value: status?.analysesPersisted ?? 0, detail: status?.lastAnalysisAt ? `Last analysis ${new Date(status.lastAnalysisAt).toLocaleString()}` : 'No analysis persisted yet.', icon: Database },
+    { label: 'Signals published', value: status?.signalsPublished ?? 0, detail: 'Informational BUY/SELL findings; no orders or positions.', icon: Signal },
+    { label: 'Outcomes evaluated', value: status?.outcomesEvaluated ?? 0, detail: `${status?.signalsCompleted ?? 0} signal observation horizons or invalidations completed.`, icon: Activity },
+  ];
 
   return <section className="space-y-5" aria-busy={loading}>
-    <header className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-base font-semibold">System overview</h2><p className="mt-1 text-sm text-muted">Live operational metrics from the admin health service. Values are measured, never estimated.</p></div><div className="flex items-center gap-3"><span className="text-xs text-muted">{overview ? `Updated ${new Date(overview.generatedAt).toLocaleTimeString()}` : 'Not yet updated'}</span><button type="button" onClick={() => void refresh()} disabled={loading} aria-label="Refresh system metrics" className="min-h-11 min-w-11 rounded-lg border border-border hover:bg-bg disabled:opacity-50"><RefreshCw className={`mx-auto h-4 w-4 text-muted ${loading ? 'animate-spin' : ''}`} /></button></div></header>
-    {error && <div role="alert" className="rounded-lg border border-danger/25 bg-danger/10 p-3 text-sm text-danger">System metrics could not be loaded: {error}</div>}
-    {loading && !overview ? <p className="py-8 text-center text-sm text-muted">Loading system metrics…</p> : overview && <>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        <Metric label="Database schema" value={schemaValue} detail={overview.schema.reason} icon={Database} />
-        <Metric label="Paper autopilot accounts" value={overview.autopilot.enrolledAccounts} detail={`${overview.autopilot.pausedAccounts} paused · ${overview.autopilot.symbolsInUse}/${overview.autopilot.symbolCap} symbols configured`} icon={Activity} />
-        <Metric label="Scheduler" value={overview.scheduler.state} detail={`${overview.scheduler.running ? 'Running' : 'Stopped'} · ${overview.scheduler.activeLeaseCount} active leases · ${overview.scheduler.leaseContentionCount} lease conflicts · ${overview.scheduler.leaseClaimFailureCount + overview.scheduler.leaseRenewalFailureCount} lease failures · ${overview.scheduler.entriesEnabled ? 'new entries enabled' : 'existing positions only'}${overview.scheduler.lastCycleAt ? ` · last cycle ${new Date(overview.scheduler.lastCycleAt).toLocaleString()}` : ''}`} icon={Timer} />
-        <Metric label="Market data providers" value={`${providersReady}/${overview.providers.length}`} detail={overview.providers.map((item) => `${item.provider}: ${item.status}`).join(' · ')} icon={Wifi} />
-        <Metric label="Live feeds" value={`${feedsUp}/${overview.feeds.length}`} detail={overview.feeds.map((item) => `${item.feed}: ${item.connectedClients} clients · ${item.droppedUpdates} dropped`).join(' · ')} icon={Activity} />
-        <Metric label="Ledger verification" value={overview.ledger.hashChain.status} detail={`${verifiedAccounts} accounts checked · ${overview.ledger.hashChain.checkedRows} rows verified · ${overview.ledger.hashChain.brokenAccounts} failures`} icon={ShieldCheck} />
-        <Metric label="Accounting checks" value={`${overview.ledger.accounting.checkedAccounts} checked`} detail={`${overview.ledger.accounting.brokenAccounts} failures · ${overview.ledger.accounting.reason}`} icon={Database} />
-        <Metric label="Admin access denials · 24h" value={overview.auditDenials24h.status === 'unverified' ? 'Unavailable' : overview.auditDenials24h.count} detail={overview.auditDenials24h.reason} icon={ShieldCheck} />
-      </div>
-      {error && <p role="status" className="text-xs text-warning">Showing the last successfully loaded metrics.</p>}
-    </>}
+    <header className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-base font-semibold">Market intelligence metrics</h2><p className="mt-1 text-sm text-muted">Measured analysis and provider coverage. No account balances, simulated returns, or execution totals are reported.</p></div><div className="flex items-center gap-3"><span className="text-xs text-muted">{status?.lastCycleAt ? `Updated ${new Date(status.lastCycleAt).toLocaleTimeString()}` : 'No cycle completed'}</span><button type="button" onClick={() => void refresh()} disabled={loading} aria-label="Refresh market intelligence metrics" className="min-h-11 min-w-11 rounded-lg border border-border hover:bg-bg disabled:opacity-50"><RefreshCw className={`mx-auto h-4 w-4 text-muted ${loading ? 'animate-spin' : ''}`} /></button></div></header>
+    {error && <div role="alert" className="rounded-lg border border-danger/25 bg-danger/10 p-3 text-sm text-danger">Metrics could not be loaded: {error}</div>}
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{cards.map((card) => <Metric key={card.label} {...card} />)}</div>
+    <p className="text-xs text-muted">Monitoring timeframes: {status?.monitoredTimeframes.join(', ') || 'Not configured'}{status?.lastError ? ` · Latest issue: ${status.lastError}` : ''}</p>
   </section>;
 }

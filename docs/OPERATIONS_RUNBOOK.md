@@ -1,40 +1,28 @@
-# Paper trading operations runbook
+# Market intelligence operations runbook
 
-## Current operating boundary
+## Product boundary
 
-This repository supports paper simulation and research only. `AUTONOMOUS_TRADING` defaults to false. Keep it false for migration, testing, and initial deployment verification. Do not connect a brokerage execution API or describe the simulator as real-money capable.
+The application generates informational market analysis and signals. It does not create simulated accounts, orders, positions, fills, or execute brokerage trades. Legacy paper records remain in the database for audit and retention; paper/trader HTTP routes return `410 Gone` and the paper scheduler is not started.
 
-## Setup and preflight
+## Configure monitoring
 
-1. Use the documented environment in `.env.example`; keep provider and Supabase service credentials server-side. Never put privileged values in `VITE_` variables.
-2. Back up the target database. Compare its migration history with `supabase/migrations/`; apply only pending additive migrations using `docs/DB_APPLY.md` and `docs/MIGRATIONS.md`. Do not reset or replay an existing database.
-3. Confirm Supabase URL, schema readiness, user ownership policies, service-only RPC grants, and ledger reconciliation in the target environment.
-4. Confirm provider access, canonical symbol/quote mapping, fresh closed candles and session continuity. Keep unverified instruments blocked.
-5. Start the persistent backend worker only after the fenced-lease migration is applied and the database lease tests pass. Until then, operate no more than one scheduler instance; source-level leases do not protect a deployment missing the migration.
-6. Check API health plus authenticated system health, worker recency, provider freshness, paused state, risk checks, and ledger/accounting reconciliation. `/health` alone is liveness, not paper-trading readiness.
+1. Keep provider API keys and Supabase server credentials in the backend environment only. Never put privileged values in `VITE_` variables.
+2. Back up the target database and apply pending migrations through the established process in `docs/DB_APPLY.md` and `docs/MIGRATIONS.md`. Do not reset or replay an existing database.
+3. Configure `MARKET_INTELLIGENCE_ENABLED=true` (default), `MARKET_INTELLIGENCE_CONCURRENCY` (1–16), `MARKET_INTELLIGENCE_POLL_MS` (10,000–3,600,000), and `MARKET_INTELLIGENCE_TIMEFRAMES` (supported closed-candle frames: `5m,15m,1h,4h,1d,1w`).
+4. Set provider credentials for the actual market set. Monitoring includes only active instruments supported by an adapter and successfully probe-verified. A symbol's presence in the registry does not imply live availability.
+5. Confirm `verify_intelligence_schema` succeeds. The backend starts its bounded worker only when the database schema is ready. The authenticated health response includes worker state, verified-market count, analysis and signal totals, last cycle, and errors.
+6. Inspect `/api/v1/signals` and `/api/v1/signals/:id` with an authenticated user. Signals and lifecycle/outcome rows are server-written; clients have read-only RLS access.
 
-## Enabling and pausing
+## Pause, resume and failure handling
 
-Only in an explicitly paper-only environment, after every preflight item passes, set `AUTONOMOUS_TRADING=true` and restart using the deployment's controlled configuration process. Record operator, environment, revision, and acknowledgement in the deployment/change audit. No setting in this repository makes live brokerage execution safe or available.
+Set `MARKET_INTELLIGENCE_ENABLED=false` and restart to stop new analysis cycles. Set it to `true` to resume after providers and schema are healthy. This switch affects market observation only; it does not change any execution mode or paper account state.
 
-To stop new entries, set `AUTONOMOUS_TRADING=false` or pause the paper account, then confirm the worker reports entries disabled. Continue monitoring open paper positions: the worker is designed to manage them while entries are disabled, but exits require fresh management data. If data freshness, database writes, reconciliation or worker health fails, keep entries disabled and investigate before resuming.
+- Provider outage, stale data or failed probe: the affected market is excluded until a later successful verification. No synthetic candles are used.
+- Database/schema failure: workers stay stopped. Apply migrations using the reviewed migration process, then restart and verify readiness.
+- Analysis failure: inspect structured backend logs (`market_intelligence_job_failed`) and health `lastError`; the worker retries on a later cycle.
+- Signal outcomes use only subsequent verified closed candles. Missing candles do not produce inferred outcomes. Invalidation and horizon completion are persisted as lifecycle events.
+- Historical paper tables and audit rows are retained. Do not delete them as part of the UI retirement.
 
-## Failure handling and recovery
+## Verification limits
 
-- Provider outage, stale/misaligned candles, invalid provenance: keep entries disabled; do not substitute synthetic quotes or manually mark a trade filled.
-- Database outage or schema/reconciliation failure: keep entries disabled; preserve database and research evidence; restore from the approved backup procedure and verify in a disposable environment first.
-- Worker crash: restart one instance, inspect persisted plan/account checkpoints and ledger before resuming. Unit replay coverage simulates resuming after a worker termination; a SQL rollback/retry pgTAP contract is present. Neither the SQL test nor a deployed restart recovery was run in this environment, so production recovery remains unverified.
-- Duplicate processing or inconsistent ledger: pause entries and use the existing administrative reconciliation path only after a backup; preserve audit and ledger rows.
-- Shut down by disabling entries, allow management work to checkpoint while dependencies are healthy, then stop the persistent process and verify final account/ledger reconciliation.
-
-## Verification limitations
-
-No backup restore, deployment restart, provider outage drill, DB outage drill, or candle-to-ledger recovery test was run for the audited checkout. These procedures require a disposable Supabase environment and protected provider credentials. See `AUTONOMOUS_PAPER_TRADER_GAP_AUDIT.md` and `DATABASE_AND_SECURITY_VERIFICATION.md` for evidence requirements.
-
-## Release evidence required before enabling entries
-
-- Apply migrations only to an explicitly disposable Supabase project first. Run all pgTAP tests and verify fresh install plus supported upgrade paths, RLS owner isolation, service-only RPC grants, stale-version rejection, idempotent writes, and injected failure rollback. Confirm the deployed `verify_paper_schema()` result before testing the backend against that same project.
-- In a paper-only test account, capture a provider dataset ID and fresh closed candle, then follow one deterministic plan through pending order, confirmed paper fill, management update, exit, journal record, cash/equity reconciliation, ledger hash verification, backend restart, and duplicate replay. Compare pre/post restart account JSON and ledger rows. Do not use a production account for this test.
-- Keep exactly one scheduler worker until migration `20261023000001_fenced_paper_autopilot_leases.sql` is deployed and its concurrent-worker/fencing database test passes. The account-write RPC rejects expired or superseded worker fences. On any data, provider, database, ledger, or reconciliation uncertainty, pause entries; keep position management enabled only while its required fresh marks and writes are healthy.
-- `npm run check:secrets` must pass on the full reachable Git history after affected credentials have been rotated and an owner-approved history rewrite has completed. The current check reports historical secret-shaped material and credential-bearing Supabase CLI state; do not treat ignored local files as removal from history.
-- CI must pass typechecks, lint, tests, build, environment/migration/secret checks. Confirm the hosted workflow run and required branch protection in GitHub before release. This repository does not add brokerage connectivity; execution remains paper-only.
+Local tests and builds do not prove deployed provider availability, migration state, worker operation, or end-to-end signal production. Verify those in the target environment. This system is informational and has no trading execution integration.

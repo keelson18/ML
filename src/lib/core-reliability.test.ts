@@ -28,6 +28,9 @@ describe('core reliability contracts', () => {
     expect(pathForSidebarTab('backtesting')).toBe('/backtesting');
     expect(sidebarTabFromPath('/strategies')).toBe('strategies');
     expect(sidebarTabFromPath('/missing')).toBe('dashboard');
+    expect(sidebarTabFromPath('/trader-desk')).toBe('dashboard');
+    expect(sidebarTabFromPath('/portfolio')).toBe('dashboard');
+    expect(sidebarTabFromPath('/signals')).toBe('ai-analysis');
   });
 
   it('exposes all documented strategies by their requested categories', () => {

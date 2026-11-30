@@ -1,11 +1,11 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AutonomousPipeline } from '../autonomy/pipeline';
-import { config } from '../config';
 import { decisionRoutes } from './decisions';
 
 const mocks = vi.hoisted(() => ({
   fetchMarketData: vi.fn(),
+  fetchMLPrediction: vi.fn(),
   analyze: vi.fn(),
   appendAiLearningJournalEvent: vi.fn(),
   availabilityStatus: 'verified' as 'verified' | 'unavailable' | 'unverified',
@@ -17,6 +17,7 @@ vi.mock('../services/marketDataService', async (importOriginal) => ({
   fetchMarketData: mocks.fetchMarketData,
 }));
 vi.mock('../services/decisionService', () => ({ analyze: mocks.analyze }));
+vi.mock('../services/mlPredictionService', () => ({ fetchMLPrediction: mocks.fetchMLPrediction }));
 vi.mock('../services/marketAvailability', () => ({
   getMarketAvailability: () => mocks.availabilitySymbols.map((symbol) => ({ symbol, status: mocks.availabilityStatus, checkedAt: 1 })),
 }));
@@ -44,8 +45,8 @@ vi.mock('../db', async (importOriginal) => ({
 let lastClosedTime = 0;
 
 function series() {
-  const closed = Array.from({ length: 60 }, (_, index) => ({
-    time: lastClosedTime - (59 - index) * 3600,
+  const closed = Array.from({ length: 240 }, (_, index) => ({
+    time: lastClosedTime - (239 - index) * 3600,
     open: 100, high: 101, low: 99, close: 100, volume: 1,
   }));
   const forming = { time: lastClosedTime + 10 * 3600, open: 100, high: 101, low: 99, close: 100, volume: 1 };
@@ -93,6 +94,9 @@ describe('server-side decision analysis', () => {
     mocks.availabilitySymbols = ['BTCUSD'];
     lastClosedTime = Math.floor(Date.now() / 3_600_000) * 3_600 - 3_600;
     mocks.fetchMarketData.mockImplementation(async () => series());
+    mocks.fetchMLPrediction.mockResolvedValue({ pair: 'BTCUSD', timeframe: '1h', prediction: 'up', probability: 0.7, expected_move_pct: null,
+      model_version: 'route-test-model', training_dataset_id: 'test-training', confidence: 'medium', edge_status: 'beats-momentum-baseline',
+      dataset_id: 'test-provider:test-series', data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() });
     mocks.analyze.mockImplementation(async () => ({ decision: { result: { decision: 'NO_TRADE' } } }));
     mocks.appendAiLearningJournalEvent.mockResolvedValue('journal-event-id');
   });
@@ -111,6 +115,18 @@ describe('server-side decision analysis', () => {
     const response = await analyzeRequest(app, 'user-unknown', { symbol: 'NOTREAL', timeframe: '1h' });
     expect(response.statusCode).toBe(400);
     expect(mocks.fetchMarketData).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('attaches ML evidence and real computed OHLCV features server-side', async () => {
+    const app = await createApp();
+    const response = await analyzeRequest(app, 'user-ml-features');
+    expect(response.statusCode).toBe(200);
+    expect(mocks.fetchMLPrediction).toHaveBeenCalledWith('BTCUSD', '1h', 'user-ml-features');
+    const input = mocks.analyze.mock.calls[0]?.[0];
+    expect(input.ml.datasetId).toBe('test-provider:test-series');
+    expect(Object.keys(input.ml.featureSnapshot)).toHaveLength(14);
+    expect(input.ml.featureSnapshot).toHaveProperty('rsi14');
     await app.close();
   });
 

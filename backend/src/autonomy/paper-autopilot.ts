@@ -138,6 +138,20 @@ export class PaperAutopilotScheduler {
   private lastCycleAt: string | null = null;
   private nextScheduledAt: string | null = null;
   private lastError: string | null = null;
+  private readonly gateBlockedCounts: Record<string, number> = {};
+  private readonly lastGateBlocks: Record<string, { accountId: string; reason: string; cycleAt: string }> = {};
+  private readonly loggedGateEvents = new Map<string, true>();
+
+  private logGateBlocked(accountId: string, cycleAt: number, gate: string, reason: string): void {
+    const cycle = new Date(cycleAt).toISOString();
+    const key = `${accountId}:${gate}:${cycle}`;
+    if (this.loggedGateEvents.has(key)) return;
+    this.loggedGateEvents.set(key, true);
+    if (this.loggedGateEvents.size > 2000) this.loggedGateEvents.clear();
+    this.gateBlockedCounts[gate] = (this.gateBlockedCounts[gate] ?? 0) + 1;
+    this.lastGateBlocks[gate] = { accountId, reason, cycleAt: cycle };
+    console.warn(JSON.stringify({ event: 'paper_autopilot_gate_blocked', accountId, cycleAt: cycle, gate, reason }));
+  }
 
   diagnostics() {
     return {
@@ -151,6 +165,8 @@ export class PaperAutopilotScheduler {
       lastBoundaries: Object.fromEntries(this.lastBoundaries),
       nextScheduledAt: this.nextScheduledAt,
       lastError: this.lastError,
+      gateBlockedCounts: { ...this.gateBlockedCounts },
+      lastGateBlocks: { ...this.lastGateBlocks },
     };
   }
 
@@ -210,7 +226,7 @@ export class PaperAutopilotScheduler {
           const rows = (data ?? []) as PaperAutopilotConfig[];
           const result = await this.runAccounts(rows, due, now);
           for (const timeframe of due) this.lastBoundaries.set(timeframe, boundaries.get(timeframe)!);
-          if (result.pausedReason) this.lastError = 'One or more autopilot accounts were paused after a safety failure.';
+          if (result.pausedReason) this.lastError = result.pausedReason;
           else this.lastError = null;
         } else {
           this.lastError = null;
@@ -356,6 +372,14 @@ export class PaperAutopilotScheduler {
         const entriesAllowed = accountEntriesAllowed({ autonomousEnabled: config.autonomousTradingEnabled, accountEnabled: row.enabled, pausedReason: row.paused_reason, dataFailure: accountEntryPause });
         const entryDataRequested = [...accountRequests.values()].some((timeframes) =>
           [...timeframes].some((timeframe) => timeframe !== traderConfig.MGMT_TIMEFRAME));
+        if (!config.autonomousTradingEnabled) this.logGateBlocked(row.account_id, now, 'autonomousTradingEnabled', 'AUTONOMOUS_TRADING is disabled.');
+        if (!row.enabled) this.logGateBlocked(row.account_id, now, 'accountEnabled', 'This paper_autopilot account is disabled.');
+        if (row.paused_reason) this.logGateBlocked(row.account_id, now, 'pausedReason', row.paused_reason);
+        if (missing.length) this.logGateBlocked(row.account_id, now, 'missingSeries', missing.join('; '));
+        const readinessFailure = readinessFailureByAccount.get(row.account_id);
+        if (readinessFailure) this.logGateBlocked(row.account_id, now, 'readiness', readinessFailure);
+        if (!entriesAllowed) this.logGateBlocked(row.account_id, now, 'entriesAllowed', accountEntryPause ?? row.paused_reason ?? (!row.enabled ? 'Account is disabled.' : 'Autonomous trading is disabled.'));
+        if (entryDataRequested && traderConfig.SHADOW_MODE_ENABLED) this.logGateBlocked(row.account_id, now, 'shadowMode', 'SHADOW_MODE_ENABLED is true; trigger signals are recorded without paper fills.');
         if (accountEntryPause) {
           pausedReason = accountEntryPause;
           await getSupabaseClient().rpc('pause_paper_autopilot', { p_account_id: row.account_id, p_reason: accountEntryPause });
@@ -435,6 +459,7 @@ export class PaperAutopilotScheduler {
     return replaySequentialCandles(candles, checkpoint, traderConfig.SCHEDULER_MAX_CATCH_UP_BARS,
       async (candle, history) => {
         const allowEntries = entryCandleIsFresh(candle, timeframe, Date.now());
+        if (!allowEntries) this.logGateBlocked(accountId, now, 'entryCandleIsFresh', `Closed ${timeframe} candle ${candle.time} exceeds MAX_ENTRY_AGE_BARS.`);
         await advanceStoredTradePlans({ accountId, symbol, timeframe, candle, candles: history, entriesAllowed: allowEntries, writeFence: lease });
       });
   }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Activity, AlertTriangle, ClipboardList, RefreshCw, ShieldCheck } from 'lucide-react';
 import PageFrame from '../PageFrame';
-import { fetchActiveEventBlackouts, fetchAutonomyStatus, fetchBackendHealth, fetchBotStatus, fetchTraderAutopilot, fetchTraderHistory, fetchTraderOverview, fetchTraderPlans, refreshTraderPlans, runTraderAutopilotNow, updateTraderAutopilot, type AutonomyStatus, type BackendHealth, type BotStatus, type EventBlackout, type TraderAutopilotRunResult, type TraderAutopilotSettings, type TraderOverview, type TraderPlan } from '../../lib/backend-api';
+import { fetchActiveEventBlackouts, fetchAutonomyStatus, fetchBackendHealth, fetchBotStatus, fetchTraderAutopilot, fetchTraderHistory, fetchTraderOverview, fetchTraderPlans, refreshTraderPlans, resumeTraderAutopilot, runTraderAutopilotNow, updateTraderAutopilot, type AutonomyStatus, type BackendHealth, type BotStatus, type EventBlackout, type TraderAutopilotRunResult, type TraderAutopilotSettings, type TraderOverview, type TraderPlan } from '../../lib/backend-api';
 import { botToneClass, describeBotBias, describeExecution, describePlan, describeRisk, describeTrigger, formatBotTimestamp, presentBotAction } from '../../lib/bot-status';
 import { getPaperTradableMarkets } from '../../lib/markets';
 
@@ -92,6 +92,17 @@ export default function TraderDesk() {
     } finally { setAutopilotBusy(false); }
   };
 
+  const resumeAutopilot = async () => {
+    setAutopilotBusy(true);
+    setAutopilotError(null);
+    try {
+      await resumeTraderAutopilot();
+      await load();
+    } catch (cause) {
+      setAutopilotError(cause instanceof Error ? cause.message : 'Paper autopilot could not be resumed.');
+    } finally { setAutopilotBusy(false); }
+  };
+
   const refresh = async () => {
     setRefreshing(true);
     setError(null);
@@ -179,7 +190,8 @@ export default function TraderDesk() {
         </div>
         {/* Show the server's plain readiness result beside each paper-autopilot market choice. */}
         <fieldset className="mt-3"><legend className="text-xs font-medium text-text">Symbols (maximum {autopilot?.maxSymbolsPerUser ?? 0})</legend><div className="mt-2 grid gap-2 sm:grid-cols-2">{AUTOPILOT_MARKETS.map((market) => { const readiness = autopilot?.marketReadiness?.find((item) => item.symbol === market.symbol); return <label key={market.symbol} className="flex items-start gap-2 text-xs text-muted"><input type="checkbox" checked={autopilotSymbols.includes(market.symbol)} onChange={(event) => { const next = event.target.checked ? [...autopilotSymbols, market.symbol] : autopilotSymbols.filter((symbol) => symbol !== market.symbol); setAutopilotSymbols(next); setAutopilotDirty(true); }} className="mt-0.5 h-4 w-4 accent-primary" /><span><b className="text-text">{market.symbol}</b> · {readiness?.state ?? 'Not ready'}{readiness?.state === 'Not ready' && readiness.reason ? `: ${readiness.reason}` : ''}</span></label>; })}</div></fieldset>
-        {autopilot?.pausedReason && <p role="status" className="mt-3 rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">Autopilot paused: {autopilot.pausedReason}. Existing positions continue to manage while this state is active.</p>}
+        {autopilot?.pausedReason && <div role="status" className="mt-3 rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning"><p><strong>Bot paused because:</strong> {autopilot.pausedReason}. Existing positions continue to manage while this state is active.</p><button type="button" onClick={() => void resumeAutopilot()} disabled={autopilotBusy} className="mt-2 rounded border border-warning/40 px-2.5 py-1.5 font-medium disabled:opacity-50">{autopilotBusy ? 'Checking readiness…' : 'Resume after readiness check'}</button></div>}
+        {autopilot?.diagnostics && <div className="mt-3 rounded border border-border px-3 py-2 text-[11px] text-muted"><div className="flex flex-wrap gap-x-4 gap-y-1"><span>Scheduler cycle: {autopilot.diagnostics.lastCycleAt ? new Date(autopilot.diagnostics.lastCycleAt).toLocaleString() : 'not recorded'}</span><span>Active leases: {autopilot.diagnostics.activeLeaseCount}</span><span>Lease contention: {autopilot.diagnostics.leaseContentionCount}</span></div>{autopilot.diagnostics.lastError && <p className="mt-1 text-danger">Latest scheduler error: {autopilot.diagnostics.lastError}</p>}{Object.entries(autopilot.diagnostics.lastGateBlocks).length > 0 && <ul className="mt-1 flex flex-wrap gap-x-4">{Object.entries(autopilot.diagnostics.lastGateBlocks).map(([gate, item]) => <li key={gate}>{gate}: {item.reason}</li>)}</ul>}</div>}
         {autopilotRun?.queued && <p role="status" className="mt-3 text-xs text-muted">Run now queued on the server; check the paused status and last-run time after processing.</p>}
         {autopilotError && <p role="alert" className="mt-3 text-xs text-danger">{autopilotError}</p>}
         <div className="mt-4 flex flex-wrap gap-2"><button type="button" onClick={() => void saveAutopilot()} disabled={!autopilot || autopilotBusy || autopilotSymbols.length === 0} className="rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-text disabled:opacity-50">Save settings</button><button type="button" onClick={() => void runAutopilot()} disabled={!autopilot || autopilotBusy} className="rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-black disabled:opacity-50">Run now</button></div>
@@ -204,7 +216,7 @@ export default function TraderDesk() {
         <section className="rounded-xl border border-border bg-surface p-4" aria-labelledby="why-title">
           <div className="mb-4 flex items-center justify-between"><div><h2 id="why-title" className="font-semibold text-text">Why no trade</h2><p className="mt-1 text-xs text-muted">Current reason and autonomy state for waiting plans.</p></div></div>
           {waitingPlans.length ? <div className="space-y-2">{waitingPlans.slice(0, 5).map((plan) => <div key={plan.id} className="rounded-lg bg-bg/60 p-3 text-sm text-text"><b>{plan.symbol}</b>: {plan.lastReason ?? 'No reason logged yet.'}</div>)}</div> : <Empty>No active plan is waiting for a trigger.</Empty>}
-          <div className="mt-3 border-t border-border pt-3 text-xs text-muted">Autonomy: <b className="text-text">{autonomy?.state ?? 'status unavailable'}</b>{autonomy?.lastRunAt ? ` · last run ${new Date(autonomy.lastRunAt).toLocaleString()}` : ''}</div>
+          <div className="mt-3 border-t border-border pt-3 text-xs text-muted">Autonomy: <b className="text-text">{autonomy?.state ?? 'status unavailable'}</b>{autonomy?.lastCycleAt ? ` · last market-intelligence cycle ${new Date(autonomy.lastCycleAt).toLocaleString()}` : ''}</div>
         </section>
 
         <section className="rounded-xl border border-border bg-surface p-4" aria-labelledby="journal-title">

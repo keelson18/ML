@@ -6,9 +6,11 @@ import { getSupabaseClient } from './db';
 // Provide a deterministic authenticated user for route-security tests.
 vi.mock('./db.js', () => ({
   getSupabaseClient: vi.fn(),
-  getSupabaseClientWithToken: vi.fn(() => ({
-    auth: { getUser: vi.fn(async () => ({ data: { user: { id: 'server-test-user' } }, error: null })) },
-    from: vi.fn(),
+  getSupabaseClientWithToken: vi.fn((token: string) => ({
+    auth: { getUser: vi.fn(async () => ({ data: { user: { id: `server-${token}` } }, error: null })) },
+    from: vi.fn(() => ({ select: vi.fn(() => ({ eq: vi.fn((_column: string, _id: string) => ({
+      maybeSingle: vi.fn(async () => ({ data: { role: token === 'user-token' ? 'user' : 'admin' }, error: null })),
+    })) })) })),
   })),
 }));
 
@@ -52,7 +54,7 @@ describe('database schema readiness', () => {
 
     await expect(readSchemaHealth()).resolves.toEqual({
       ok: false,
-      missing: ['database role cannot execute verify_paper_schema (check server key and RPC grants)'],
+      missing: ['database role cannot execute verify_intelligence_schema (check server key and RPC grants)'],
       failure: 'access',
     });
   });
@@ -77,7 +79,7 @@ describe('database schema readiness', () => {
 
     await expect(readSchemaHealth()).resolves.toEqual({
       ok: false,
-      missing: ['verify_paper_schema'],
+      missing: ['verify_intelligence_schema'],
       failure: 'schema',
     });
   });
@@ -144,39 +146,46 @@ describe('Fastify security headers', () => {
     await app.close();
   });
 
-  it('requires authentication for the Trader Desk overview and plan resources', async () => {
+  it('retires the Trader Desk and portfolio API without exposing historic account data', async () => {
     process.env.NODE_ENV = 'test';
     const { app } = buildServer();
     const overview = await app.inject('/api/v1/trader/overview');
     const plans = await app.inject('/api/v1/trader/plans');
     const trades = await app.inject('/api/v1/trader/trades?symbol=BTCUSD');
-    expect(overview.statusCode).toBe(401);
-    expect(plans.statusCode).toBe(401);
-    expect(trades.statusCode).toBe(401);
+    const positions = await app.inject('/api/v1/paper/positions');
+    const execute = await app.inject({ method: 'POST', url: '/api/v1/paper/execute', payload: { symbol: 'BTCUSD', timeframe: '15m' } });
+    const legacyAdminOverview = await app.inject('/api/v1/admin/overview');
+    expect(overview.statusCode).toBe(410);
+    expect(plans.statusCode).toBe(410);
+    expect(trades.statusCode).toBe(410);
+    expect(positions.statusCode).toBe(410);
+    expect(execute.statusCode).toBe(410);
+    expect(legacyAdminOverview.statusCode).toBe(404);
     expect((await app.inject('/api/v1/me/health')).statusCode).toBe(401);
     expect((await app.inject('/api/v1/system/health')).statusCode).toBe(401);
     await app.close();
   });
 
-  it('requires authentication for autopilot and does not expose browser-driven advancement', async () => {
+  it('retires paper execution and autopilot endpoints', async () => {
     process.env.NODE_ENV = 'test';
     const { app } = buildServer();
     const settings = await app.inject('/api/v1/trader/autopilot');
     const run = await app.inject({ method: 'POST', url: '/api/v1/trader/autopilot/run' });
     const oldAdvance = await app.inject({ method: 'POST', url: '/api/v1/trader/advance' });
-    expect(settings.statusCode).toBe(401);
-    expect(run.statusCode).toBe(401);
-    expect(oldAdvance.statusCode).toBe(404);
+    expect(settings.statusCode).toBe(410);
+    expect(run.statusCode).toBe(410);
+    expect(oldAdvance.statusCode).toBe(410);
     await app.close();
   });
 
-  // Backtest endpoints use bearer authentication before validation or owner-scoped reads.
-  it('requires authentication for backtest jobs and validates creation input', async () => {
+  // Backtest endpoints require the platform's highest role before validation or owner-scoped reads.
+  it('requires admin access for backtest jobs and validates creation input', async () => {
     process.env.NODE_ENV = 'test';
     const { app } = buildServer();
     const unauthorized = await app.inject({ method: 'POST', url: '/api/v1/backtests', payload: {} });
     const listUnauthorized = await app.inject('/api/v1/backtests');
     const defaultsUnauthorized = await app.inject('/api/v1/backtests/defaults/BTCUSD');
+    const nonAdmin = await app.inject({ url: '/api/v1/backtests', headers: { authorization: 'Bearer user-token' } });
     const invalid = await app.inject({ method: 'POST', url: '/api/v1/backtests',
       headers: { authorization: 'Bearer test-token' }, payload: { strategy: 'invented' } });
     const invalidSizing = await app.inject({ method: 'POST', url: '/api/v1/backtests',
@@ -185,6 +194,7 @@ describe('Fastify security headers', () => {
     expect(unauthorized.statusCode).toBe(401);
     expect(listUnauthorized.statusCode).toBe(401);
     expect(defaultsUnauthorized.statusCode).toBe(401);
+    expect(nonAdmin.statusCode).toBe(403);
     expect(invalid.statusCode).toBe(400);
     expect(invalidSizing.statusCode).toBe(400);
     expect(invalid.json()).toEqual(expect.objectContaining({ error: 'Invalid backtest request.' }));

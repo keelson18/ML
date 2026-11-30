@@ -44,20 +44,17 @@ function closedDecisionInput(inputContextId: string) {
     const close = 100 + index * 0.25;
     return { time: boundary - (80 - index) * 3_600, open: close - 0.1, high: close + 0.2, low: close - 0.2, close, volume: 100 };
   });
-  const entry = inputCandles.at(-1)!.close;
   return {
     inputContextId, symbol: 'BTCUSD', timeframe: '1h' as const, candles: inputCandles,
     observedAt: Math.floor(Date.now() / 1000), candleClosure: 'verified_closed' as const,
     dataState: 'ready' as const, dataSource: { provider: 'fixture', fetchedAt: Date.now(), datasetId: 'synthetic-test-fixture' },
     risk: {
-      trade: { size: 1, entryPrice: entry, stopLossPrice: entry - 1, takeProfitPrice: entry + 2, portfolioValue: 10_000 },
       state: { currentDailyPnL: 0, currentDrawdown: 0, currentExposure: 0, currentLeverage: 0 },
       limits: { maxDailyLoss: -0.05, maxDrawdown: -0.2, maxPortfolioExposure: 0.5, maxLeverage: 1, minRiskReward: 1.5 },
       ruleVersion: 'test-risk',
     },
     portfolio: {
       value: 10_000, positions: [],
-      proposedTrade: { symbol: 'BTCUSD', marketType: 'crypto', size: 1, entryPrice: entry },
       limits: { maxExposureRatio: 0.5, maxConcentrationRisk: 1, maxCorrelationRisk: 1 }, ruleVersion: 'test-portfolio',
     },
   };
@@ -104,7 +101,7 @@ describe('marketStructureEngine', () => {
     const context = closedDecisionInput(`decision-${label}`);
     const result = masterDecisionEngine.analyze({ ...context, ...quality });
     expect(result.result.decision).toBe('NO_TRADE');
-    expect(result.result.stages.riskApproval.status).toBe('rejected');
+    expect(result.result.stages.riskApproval.status).toBe('approved');
     expect(result.status).toBe('degraded');
   });
 
@@ -154,14 +151,15 @@ describe('marketStructureEngine', () => {
       });
       const result = masterDecisionEngine.analyze(context);
       expect(result.result.decision).toBe('NO_TRADE');
-      expect(result.result.marketBias).toBe('buy');
-      expect(result.result.explanation).toContain(`selected strategy ${selected.name}`);
+      expect(result.result.marketBias).toBe('neutral');
+      expect(result.result.stages.setupDetection.status).toBe('not_evaluated');
+      expect(result.result.explanation.toLowerCase()).toContain(`selected strategy ${selected.name}`.toLowerCase());
     } finally {
       STRATEGY_REGISTRY.forEach((strategy, index) => { strategy.detect = originalDetectors[index]; });
     }
   });
 
-  it('keeps market bias separate from setup, entry confirmation, risk, and final decision', () => {
+  it('uses a verified closed candle to confirm a selected directional bias when no plan is supplied', () => {
     const context = closedDecisionInput('risk-level-consistency');
     const selected = selectBestStrategy(context.candles, context.timeframe);
     const strategy = STRATEGY_REGISTRY.find((item) => item.id === selected.id)!;
@@ -169,18 +167,22 @@ describe('marketStructureEngine', () => {
     try {
       STRATEGY_REGISTRY.forEach((item) => { item.detect = () => []; });
       strategy.detect = () => [{ strategy: strategy.name, side: 'buy', confidence: 0.8, reason: 'Synthetic selected setup trigger.' }];
-      const result = masterDecisionEngine.analyze({ ...context, entryZone: { low: context.risk.trade.entryPrice - 0.25, high: context.risk.trade.entryPrice } });
+      const lastClose = context.candles.at(-1)!.close;
+      const result = masterDecisionEngine.analyze({ ...context, entryZone: { low: lastClose - 0.25, high: lastClose } });
       expect(result.result.marketBias).toBe('buy');
-      expect(result.result.decision).toBe('NO_TRADE');
-      expect(result.result.stages.setupDetection.status).toBe('not_evaluated');
-      expect(result.result.stages.entryConfirmation.status).toBe('not_confirmed');
-      expect(result.result.stages.finalDecision.action).toBe('NO_TRADE');
+      expect(result.result.decision).toBe('BUY');
+      expect(result.result.stages.setupDetection.status).toBe('evaluated');
+      expect(result.result.stages.entryConfirmation.status).toBe('confirmed');
+      expect(result.result.stages.entryConfirmation.reason).toContain('Close-confirmed bias');
+      expect(result.result.stages.finalDecision.action).toBe('BUY');
       expect(result.result.confidenceBreakdown?.factors).toHaveLength(8);
       expect(result.result.confidenceBreakdown?.factors.reduce((sum, factor) => sum + factor.weight, 0)).toBeCloseTo(1);
       expect(result.result.confidenceBreakdown?.riskBlocked).toBe(false);
-      expect(result.result.entry).toBeUndefined();
-      expect(result.result.invalidation).toBeUndefined();
-      expect(result.result.targets).toBeUndefined();
+      expect(result.result.entry).toBe(context.candles.at(-1)!.close);
+      expect(result.result.invalidation).toBeDefined();
+      expect(result.result.targets).toHaveLength(1);
+      expect(result.result.confidence).toBeGreaterThan(0.5);
+      expect(result.result.confidencePct).toBeGreaterThan(50);
     } finally {
       STRATEGY_REGISTRY.forEach((item, index) => { item.detect = originalDetectors[index]; });
     }
@@ -431,6 +433,7 @@ describe('marketStructureEngine', () => {
       decision: {
         decision: 'BUY',
         confidence: 0.8,
+        confidencePct: 80,
         entry: 100,
         strategy: 'test',
         supportingEvidence: [],
@@ -524,6 +527,7 @@ describe('marketStructureEngine', () => {
           finalDecision: { action: 'NO_TRADE', reason: 'Recorded historic trade fixture.' },
         },
         confidence: 0.8,
+        confidencePct: 80,
         strategy: 'test',
         supportingEvidence: [],
         contradictions: [],

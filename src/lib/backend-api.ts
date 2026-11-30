@@ -12,17 +12,17 @@ export async function authenticatedBackendRequest<T>(path: string, init: Request
   try {
     response = await fetch(path, { ...init, headers });
   } catch {
-    throw new Error('Try Again.');
+    throw new Error('The trading backend is unreachable. Run `npm run dev` to start the API and web app, then retry.');
   }
   const { raw, payload } = await readJsonSafe<T & { error?: string; reason?: string }>(response);
   if (!response.ok) {
     if (payload?.error) throw new Error(payload.error);
     if (response.status !== 401 && (!raw || [502, 503, 504].includes(response.status))) {
-      throw new Error('Try Again.');
+      throw new Error('The trading backend is unreachable. Check that it is running, then retry.');
     }
     throw new Error(`Backend request failed (${response.status}).`);
   }
-  if (payload === null) throw new Error('Invalid response.');
+  if (payload === null) throw new Error('The backend returned an empty or invalid response.');
   return payload;
 }
 
@@ -30,17 +30,19 @@ export interface BackendDecision {
   decision: 'BUY' | 'SELL' | 'HOLD' | 'WATCH' | 'NO_TRADE';
   marketBias?: 'Bullish_trend' | 'Bearish_trend' | 'consolidation';
   stages?: {
-    setupDetection: { status: 'not_evaluated'; reason: string };
-    entryConfirmation: { status: 'not_confirmed'; reason: string };
-    riskApproval: { status: 'approved' | 'rejected'; reasons: string[] };
-    finalDecision: { action: 'NO_TRADE'; reason: string };
+    setupDetection: { status: 'evaluated' | 'not_evaluated'; reason: string };
+    entryConfirmation: { status: 'confirmed' | 'not_confirmed'; reason: string };
+    riskApproval: { status: 'approved' | 'rejected' | 'not_applicable'; reasons: string[] };
+    finalDecision: { action: 'BUY' | 'SELL' | 'WATCH' | 'NO_TRADE'; reason: string };
   };
   confidence: number;
+  confidencePct?: number;
   confidenceBreakdown?: {
     factors: Array<{ factor: string; score: number; weight: number; explanation: string }>;
     contradictionPenalty: number;
     riskBlocked: boolean;
     dataQualityBlocked: boolean;
+    contradictionBlocked?: boolean;
   };
   entry?: number;
   invalidation?: number;
@@ -61,13 +63,18 @@ export interface BackendDecision {
 }
 
 export interface AutonomyStatus {
-  state: 'OFFLINE' | 'IDLE' | 'MONITORING' | 'DECIDING' | 'PAUSED' | 'ERROR';
-  lastRunAt?: string;
-  processedDecisions: number;
-  executedOrders: number;
-  skippedRuns: number;
-  consecutiveFailures: number;
-  lastError?: string;
+  state: 'disabled' | 'starting' | 'monitoring' | 'degraded' | 'stopped';
+  cycleInProgress: boolean;
+  registeredMarkets: number;
+  verifiedMarkets: number;
+  monitoredTimeframes: Timeframe[];
+  analysesPersisted: number;
+  signalsPublished: number;
+  outcomesEvaluated: number;
+  signalsCompleted: number;
+  lastCycleAt: string | null;
+  lastAnalysisAt: string | null;
+  lastError: string | null;
 }
 
 export async function fetchAutonomyStatus(): Promise<AutonomyStatus> {
@@ -89,6 +96,64 @@ export async function requestBackendDecision(symbol: string, timeframe: Timefram
     ...(payload.researchContext ? { researchContext: payload.researchContext } : {}),
     ...(payload.journalStatus ? { journalStatus: payload.journalStatus } : {}),
   } : null;
+}
+
+export type TradingSignalStatus = 'detected' | 'confirmed' | 'active' | 'invalidated' | 'expired' | 'outcome_recorded';
+export interface TradingSignalRecord {
+  id: string;
+  symbol: string;
+  asset_class: MarketType;
+  timeframe: Timeframe;
+  direction: 'BUY' | 'SELL';
+  status: TradingSignalStatus;
+  signal_time: string;
+  reference_price: number;
+  entry_level: number | null;
+  invalidation_level: number | null;
+  targets: Array<{ price: number }>;
+  expires_at: string;
+  confidence_score: number;
+  confidence_label: 'confidence score';
+  strategy_version: string;
+  evidence: Array<{ source: string; explanation: string; score?: number }>;
+  contradictions: string[];
+}
+
+export interface SignalLifecycleEvent {
+  from_state: TradingSignalStatus | null;
+  to_state: TradingSignalStatus;
+  reason: string;
+  occurred_at: string;
+}
+
+export interface SignalOutcomeObservation {
+  observed_candle_time: string;
+  observed_price: number;
+  max_favourable_pct: number;
+  max_adverse_pct: number;
+  move_pct: number;
+  invalidation_reached: boolean;
+  target_reached: boolean;
+  completed: boolean;
+  data_provider: string;
+  dataset_id: string;
+}
+
+export async function fetchTradingSignals(query: {
+  status?: TradingSignalStatus;
+  symbol?: string;
+  timeframe?: Timeframe;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<{ signals: TradingSignalRecord[]; count: number; limit: number; offset: number }> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+  const suffix = params.size ? `?${params.toString()}` : '';
+  return authenticatedBackendRequest(`/api/v1/signals${suffix}`);
+}
+
+export async function fetchTradingSignal(id: string): Promise<{ signal: TradingSignalRecord; history: SignalLifecycleEvent[]; outcomes: SignalOutcomeObservation[] }> {
+  return authenticatedBackendRequest(`/api/v1/signals/${encodeURIComponent(id)}`);
 }
 
 export async function requestMLPrediction(pair: string, timeframe: Timeframe): Promise<MLPrediction> {
@@ -438,6 +503,7 @@ export interface TraderAutopilotSettings {
   availableSymbols?: string[];
   maxSymbolsPerUser?: number;
   marketReadiness?: Array<{ symbol: string; state: 'Ready' | 'Not ready'; reason: string | null; checkedAt: number | null }>;
+  diagnostics?: { lastCycleAt: string | null; lastError: string | null; activeLeaseCount: number; leaseContentionCount: number; gateBlockedCounts: Record<string, number>; lastGateBlocks: Record<string, { reason: string; cycleAt: string }> };
 }
 
 export interface BackendHealth {
@@ -487,7 +553,7 @@ export interface BotStatus {
     sessionOpen: boolean;
     sessionReason: string;
   };
-  analysis: { state: 'NOT_RUN' | 'NO_SETUP' | 'PLAN_AVAILABLE'; marketBias: 'Bullish_trend' | 'Bearish_trend' | 'Consolidation' | 'UNKNOWN' };
+  analysis: { state: 'NOT_RUN' | 'NO_SETUP' | 'PLAN_AVAILABLE'; marketBias: 'BUY' | 'SELL' | 'NEUTRAL' | 'UNKNOWN' };
   plan: {
     id: string; symbol: string; side: 'long' | 'short'; status: string; htfBias: string;
     triggerTimeframe: Timeframe | null; triggerLevel: number | null; invalidation: number; targets: number[];
@@ -524,6 +590,10 @@ export async function fetchTraderAutopilot(): Promise<TraderAutopilotSettings> {
 
 export async function updateTraderAutopilot(settings: Pick<TraderAutopilotSettings, 'enabled' | 'symbols'>): Promise<TraderAutopilotSettings> {
   return authenticatedBackendRequest('/api/v1/trader/autopilot', { method: 'PUT', body: JSON.stringify(settings) });
+}
+
+export async function resumeTraderAutopilot(): Promise<{ pausedReason: string | null }> {
+  return authenticatedBackendRequest('/api/v1/trader/autopilot/resume', { method: 'POST', body: JSON.stringify({}) });
 }
 
 export async function runTraderAutopilotNow(): Promise<TraderAutopilotRunResult> {

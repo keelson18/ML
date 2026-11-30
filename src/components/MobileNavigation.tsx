@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Activity, AlertTriangle, BarChart3, Bell, BookOpen, Brain, Briefcase, Check, ClipboardList, History, Newspaper, Settings, Shield, Star, TrendingUp, X, Zap } from 'lucide-react';
+import { Activity, AlertTriangle, BarChart3, Bell, BookOpen, Brain, Check, History, Newspaper, Settings, Shield, Star, TrendingUp, X, Zap } from 'lucide-react';
 import SignOutButton from './SignOutButton';
 import type { SidebarTab } from '../lib/routes';
 
 const PRIMARY: { tab: SidebarTab; label: string; icon: typeof Activity; adminOnly?: boolean }[] = [
   { tab: 'dashboard', label: 'Dashboard', icon: Activity },
-  { tab: 'trader-desk', label: 'Trader', icon: ClipboardList },
-  { tab: 'portfolio', label: 'Portfolio', icon: Briefcase },
-  { tab: 'ai-analysis', label: 'Research', icon: Brain },
+  { tab: 'ai-analysis', label: 'Signal Intelligence', icon: Brain },
 ];
 
 const MORE: { tab: SidebarTab; label: string; icon: typeof Activity; adminOnly?: boolean }[] = [

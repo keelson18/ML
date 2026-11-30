@@ -30,7 +30,7 @@ const runIdSchema = z.string().uuid();
 
 export async function backtestRoutes(app: FastifyInstance) {
   // Return the actual server defaults so the UI never invents market costs or risk values.
-  app.get('/api/v1/backtests/defaults/:symbol', { preHandler: app.requireAuth,
+  app.get('/api/v1/backtests/defaults/:symbol', { preHandler: app.requireAdmin,
     config: { rateLimit: { max: config.marketRateLimitMax, timeWindow: config.rateLimitWindowMs } } }, async (request, reply) => {
     const symbol = (request.params as { symbol: string }).symbol;
     const market = getMarket(symbol);
@@ -44,7 +44,7 @@ export async function backtestRoutes(app: FastifyInstance) {
       minimumTradesForStats: traderConfig.MIN_TRADES_FOR_STATS, timeframe: '15m' };
   });
 
-  app.post('/api/v1/backtests', { preHandler: app.requireAuth,
+  app.post('/api/v1/backtests', { preHandler: app.requireAdmin,
     config: { rateLimit: { max: 5, timeWindow: config.rateLimitWindowMs } } }, async (request, reply) => {
     const parsed = createRunSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid backtest request.', details: parsed.error.issues.map(({ path, message }) => ({ path, message })) });
@@ -69,7 +69,7 @@ export async function backtestRoutes(app: FastifyInstance) {
     }
   });
 
-  app.get('/api/v1/backtests', { preHandler: app.requireAuth,
+  app.get('/api/v1/backtests', { preHandler: app.requireAdmin,
     config: { rateLimit: { max: config.marketRateLimitMax, timeWindow: config.rateLimitWindowMs } } }, async (request, reply) => {
     if (!request.accessToken) return reply.code(401).send({ error: 'Authentication required.' });
     const { data, error } = await getSupabaseClientWithToken(request.accessToken).from('backtest_runs')
@@ -79,7 +79,7 @@ export async function backtestRoutes(app: FastifyInstance) {
     return { runs: data ?? [] };
   });
 
-  app.get<{ Params: { id: string } }>('/api/v1/backtests/:id', { preHandler: app.requireAuth,
+  app.get<{ Params: { id: string } }>('/api/v1/backtests/:id', { preHandler: app.requireAdmin,
     config: { rateLimit: { max: config.marketRateLimitMax, timeWindow: config.rateLimitWindowMs } } }, async (request, reply) => {
     if (!request.accessToken) return reply.code(401).send({ error: 'Authentication required.' });
     if (!runIdSchema.safeParse(request.params.id).success) return reply.code(404).send({ error: 'Backtest run not found.' });
@@ -91,7 +91,7 @@ export async function backtestRoutes(app: FastifyInstance) {
     return data;
   });
 
-  app.post<{ Params: { id: string } }>('/api/v1/backtests/:id/cancel', { preHandler: app.requireAuth,
+  app.post<{ Params: { id: string } }>('/api/v1/backtests/:id/cancel', { preHandler: app.requireAdmin,
     config: { rateLimit: { max: config.marketRateLimitMax, timeWindow: config.rateLimitWindowMs } } }, async (request, reply) => {
     if (!runIdSchema.safeParse(request.params.id).success) return reply.code(404).send({ error: 'Backtest run not found.' });
     const { data, error } = await getSupabaseClient().rpc('cancel_backtest_run', {

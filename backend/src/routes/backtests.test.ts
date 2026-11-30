@@ -32,29 +32,42 @@ async function createApp() {
     request.accessToken = token;
     request.authenticatedUserId = token.replace('-token', '');
   });
+  app.decorate('requireAdmin', async (request: FastifyRequest, reply: FastifyReply) => {
+    await app.requireAuth(request, reply);
+    if (reply.sent) return;
+    if (!request.accessToken?.endsWith('admin-token')) return reply.code(403).send({ error: 'Admin access required' });
+  });
   await app.register(backtestRoutes);
   await app.ready();
   return app;
 }
 
-describe('backtest run owner reads', () => {
+describe('backtest admin access and owner reads', () => {
   afterEach(() => { fixture.runsByToken.clear(); });
 
   // A run visible to one bearer session must not appear in another session's list or detail response.
   it('uses caller-scoped reads and does not expose another user’s run', async () => {
     const ownerRun = { id: '00000000-0000-4000-8000-000000000001', status: 'completed' };
-    fixture.runsByToken.set('owner-token', [ownerRun]);
+    fixture.runsByToken.set('admin-token', [ownerRun]);
+    fixture.runsByToken.set('other-admin-token', []);
     const app = await createApp();
 
-    const ownerList = await app.inject({ url: '/api/v1/backtests', headers: { authorization: 'Bearer owner-token' } });
-    const otherList = await app.inject({ url: '/api/v1/backtests', headers: { authorization: 'Bearer other-token' } });
-    const otherDetail = await app.inject({ url: `/api/v1/backtests/${ownerRun.id}`, headers: { authorization: 'Bearer other-token' } });
+    const ownerList = await app.inject({ url: '/api/v1/backtests', headers: { authorization: 'Bearer admin-token' } });
+    const otherList = await app.inject({ url: '/api/v1/backtests', headers: { authorization: 'Bearer other-admin-token' } });
+    const otherDetail = await app.inject({ url: `/api/v1/backtests/${ownerRun.id}`, headers: { authorization: 'Bearer other-admin-token' } });
 
     expect(ownerList.statusCode).toBe(200);
     expect(ownerList.json().runs).toEqual([ownerRun]);
     expect(otherList.statusCode).toBe(200);
     expect(otherList.json().runs).toEqual([]);
     expect(otherDetail.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('rejects authenticated non-admins from backtest endpoints', async () => {
+    const app = await createApp();
+    const response = await app.inject({ url: '/api/v1/backtests', headers: { authorization: 'Bearer user-token' } });
+    expect(response.statusCode).toBe(403);
     await app.close();
   });
 });

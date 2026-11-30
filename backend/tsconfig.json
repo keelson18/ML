@@ -4,6 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "types": ["node"],
+    "typeRoots": ["../node_modules/@types"],
     "noEmit": true
   },
   "include": ["src", "../src/vite-env.d.ts"]

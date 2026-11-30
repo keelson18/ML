@@ -3,7 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import { MARKET_UNIVERSE } from '../../src/lib/markets';
-import { paperSettlementEligible } from '../../src/lib/marketCapabilities';
+import { providerSupport } from '../../src/lib/marketCapabilities';
 import { twelveDataSymbol } from './domain/LiveSymbolMap';
 import { createDefaultMarketSessionCalendars, type WeeklyClosure } from './trader/default-market-calendars';
 
@@ -22,6 +22,26 @@ export function parseLiveFeedEnabled(value: string | undefined): boolean {
   if (!parsed.success) throw new Error('LIVE_FEED_ENABLED must be either true or false.');
   return parsed.data === 'true';
 }
+
+function parseMarketIntelligenceTimeframes(value: string | undefined): import('../../src/lib/types').Timeframe[] {
+  const allowed = new Set(['5m', '15m', '1h', '4h', '1d', '1w', '1M']);
+  const configured = (value ?? '5m,15m,1h,4h,1d').split(',').map((item) => item.trim()).filter(Boolean);
+  if (configured.length === 0 || configured.some((timeframe) => !allowed.has(timeframe))) {
+    throw new Error('MARKET_INTELLIGENCE_TIMEFRAMES must be a comma-separated list of supported closed-candle timeframes.');
+  }
+  return [...new Set(configured)] as import('../../src/lib/types').Timeframe[];
+}
+
+const marketIntelligenceSettings = z.object({
+  enabled: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
+  concurrency: z.coerce.number().int().min(1).max(16).default(2),
+  pollMs: z.coerce.number().int().min(10_000).max(3_600_000).default(30_000),
+}).safeParse({
+  enabled: process.env.MARKET_INTELLIGENCE_ENABLED,
+  concurrency: process.env.MARKET_INTELLIGENCE_CONCURRENCY,
+  pollMs: process.env.MARKET_INTELLIGENCE_POLL_MS,
+});
+if (!marketIntelligenceSettings.success) throw new Error('Market intelligence scheduler environment settings are invalid.');
 
 const internalSettings = {
   rateLimitWindowMs: 60_000,
@@ -103,6 +123,10 @@ const adminOverviewSettings = z.object({
 if (!adminOverviewSettings.success) throw new Error('Admin health environment settings are invalid.');
 
 export const config = {
+  marketIntelligenceEnabled: marketIntelligenceSettings.data.enabled,
+  marketIntelligenceConcurrency: marketIntelligenceSettings.data.concurrency,
+  marketIntelligencePollMs: marketIntelligenceSettings.data.pollMs,
+  marketIntelligenceTimeframes: parseMarketIntelligenceTimeframes(process.env.MARKET_INTELLIGENCE_TIMEFRAMES),
   autonomousTradingEnabled: parseAutonomousTradingEnabled(process.env.AUTONOMOUS_TRADING),
   appEnvironment: adminOverviewSettings.data.APP_ENV,
   adminOverviewCacheTtlMs: adminOverviewSettings.data.ADMIN_OVERVIEW_CACHE_TTL_MS,
@@ -126,7 +150,7 @@ export const config = {
 
 // Validate default and configured autonomy symbols against the active market registry.
 const activeSymbols = new Set(MARKET_UNIVERSE.filter((market) => market.isActive).map((market) => market.symbol));
-const eligibleAutonomyMarkets = MARKET_UNIVERSE.filter((market) => market.isActive && paperSettlementEligible(market));
+const eligibleAutonomyMarkets = MARKET_UNIVERSE.filter((market) => market.isActive && providerSupport(market).supported);
 export const defaultSymbol = eligibleAutonomyMarkets[0]?.symbol;
 if (!defaultSymbol || !activeSymbols.has(defaultSymbol)) throw new Error('The market registry must contain an active autonomous market.');
 export const autonomySymbols = eligibleAutonomyMarkets.map((market) => market.symbol);

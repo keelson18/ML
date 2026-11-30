@@ -40,31 +40,16 @@ export function checkRiskLimits(
   state: RiskState,
   limits: RiskLimits = DEFAULT_LIMITS,
 ): RiskCheckResult {
+  const accountResult = checkAccountRiskLimits(state, limits);
   const reasons: string[] = [];
-  let allowed = true;
-
-  // Check daily loss limit
-  if (state.currentDailyPnL <= limits.maxDailyLoss) {
-    reasons.push('Daily loss limit reached');
-    allowed = false;
-  }
-
-  // Check drawdown limit
-  if (state.currentDrawdown <= limits.maxDrawdown) {
-    reasons.push('Maximum drawdown reached');
-    allowed = false;
-  }
+  let allowed = accountResult.allowed;
+  reasons.push(...accountResult.reasons);
 
   // Check portfolio exposure
   const tradeExposure = (trade.size * trade.entryPrice) / trade.portfolioValue;
   const newExposure = state.currentExposure + tradeExposure;
   if (newExposure > limits.maxPortfolioExposure) {
     reasons.push(`Portfolio exposure would exceed ${(limits.maxPortfolioExposure * 100).toFixed(0)}% limit`);
-    allowed = false;
-  }
-
-  if (state.currentLeverage > limits.maxLeverage) {
-    reasons.push(`Current leverage ${state.currentLeverage.toFixed(2)} exceeds ${limits.maxLeverage.toFixed(2)} limit`);
     allowed = false;
   }
 
@@ -78,5 +63,14 @@ export function checkRiskLimits(
   }
 
   return { allowed, reasons };
+}
+
+export function checkAccountRiskLimits(state: RiskState, limits: RiskLimits = DEFAULT_LIMITS): RiskCheckResult {
+  const reasons: string[] = [];
+  if (state.currentDailyPnL <= limits.maxDailyLoss) reasons.push('Daily loss limit reached');
+  if (state.currentDrawdown <= limits.maxDrawdown) reasons.push('Maximum drawdown reached');
+  if (state.currentExposure > limits.maxPortfolioExposure) reasons.push(`Current exposure exceeds ${(limits.maxPortfolioExposure * 100).toFixed(0)}% limit`);
+  if (state.currentLeverage > limits.maxLeverage) reasons.push(`Current leverage ${state.currentLeverage.toFixed(2)} exceeds ${limits.maxLeverage.toFixed(2)} limit`);
+  return { allowed: reasons.length === 0, reasons };
 }
 

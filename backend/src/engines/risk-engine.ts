@@ -1,4 +1,4 @@
-import { checkRiskLimits, type RiskLimits, type RiskState } from '../../../src/lib/risk/limits';
+import { checkAccountRiskLimits, checkRiskLimits, type RiskLimits, type RiskState } from '../../../src/lib/risk/limits';
 import type { EngineContext, EngineEvidence, EngineResult, IntelligenceEngine } from './contracts';
 
 export interface RiskTradeProposal {
@@ -10,8 +10,9 @@ export interface RiskTradeProposal {
 }
 
 export interface RiskEngineContext extends EngineContext {
+  analysisOnly?: boolean;
   risk: {
-    trade: RiskTradeProposal;
+    trade?: RiskTradeProposal;
     state: RiskState & { currentWeeklyPnL?: number };
     limits: RiskLimits & { maxWeeklyLoss?: number };
     ruleVersion: string;
@@ -20,6 +21,8 @@ export interface RiskEngineContext extends EngineContext {
 
 export interface RiskDecision {
   approved: boolean;
+  accountApproved: boolean;
+  accountAvailable: boolean;
   riskScore: number;
   violatedRules: string[];
   requiredAdjustments: string[];
@@ -75,21 +78,25 @@ export const riskIntelligenceEngine: IntelligenceEngine<RiskDecision> & {
 
   analyze(context: RiskEngineContext): EngineResult<RiskDecision> {
     const startedAt = performance.now();
-    const invalidTradeReasons = validateTrade(context.risk.trade);
-    const limitResult = invalidTradeReasons.length === 0
-      ? checkRiskLimits(context.risk.trade, context.risk.state, context.risk.limits)
-      : { allowed: false, reasons: invalidTradeReasons };
-    const weeklyStopReached = context.risk.limits.maxWeeklyLoss !== undefined
+    const accountResult = context.analysisOnly
+      ? { allowed: true, reasons: [] as string[] }
+      : checkAccountRiskLimits(context.risk.state, context.risk.limits);
+    const weeklyStopReached = !context.analysisOnly && context.risk.limits.maxWeeklyLoss !== undefined
       && (context.risk.state.currentWeeklyPnL ?? 0) <= context.risk.limits.maxWeeklyLoss;
-    const violatedRules = weeklyStopReached
-      ? [...limitResult.reasons, 'Weekly loss limit reached']
-      : limitResult.reasons;
+    const accountReasons = weeklyStopReached ? [...accountResult.reasons, 'Weekly loss limit reached'] : accountResult.reasons;
+    const invalidTradeReasons = context.risk.trade ? validateTrade(context.risk.trade) : [];
+    const proposalResult = !context.risk.trade ? { allowed: true, reasons: [] as string[] }
+      : invalidTradeReasons.length ? { allowed: false, reasons: invalidTradeReasons }
+        : checkRiskLimits(context.risk.trade, context.risk.state, context.risk.limits);
+    const violatedRules = [...new Set([...accountReasons, ...proposalResult.reasons])];
     const riskScore = Math.min(1, violatedRules.length / 4);
     const requiredAdjustments = violatedRules.length > 0
       ? ['Resolve every violated risk rule before paper execution.']
       : [];
     const decision: RiskDecision = {
-      approved: limitResult.allowed && !weeklyStopReached,
+      approved: accountReasons.length === 0 && proposalResult.allowed,
+      accountApproved: accountReasons.length === 0,
+      accountAvailable: !context.analysisOnly,
       riskScore,
       violatedRules,
       requiredAdjustments,
@@ -103,7 +110,7 @@ export const riskIntelligenceEngine: IntelligenceEngine<RiskDecision> & {
       inputContextId: context.inputContextId,
       status: 'ok',
       result: decision,
-      confidence: limitResult.allowed ? 1 : 0,
+      confidence: accountReasons.length === 0 && proposalResult.allowed ? 1 : 0,
       evidence: buildEvidence(decision),
       warnings: [],
       latencyMs: performance.now() - startedAt,

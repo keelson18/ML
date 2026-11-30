@@ -99,7 +99,7 @@ export default function AuthScreen({ initialMode = 'signin', onHome, onModeChang
           <ol className="auth-story-steps">
             <li><span>01</span><div><strong>Market context</strong><p>Review price action across supported markets.</p></div></li>
             <li><span>02</span><div><strong>Visible reasoning</strong><p>Inspect the evidence behind each analysis.</p></div></li>
-            <li><span>03</span><div><strong>Paper evaluation</strong><p>Track decisions without live execution.</p></div></li>
+            <li><span>03</span><div><strong>Signal outcomes</strong><p>Evaluate findings against subsequent verified market data.</p></div></li>
           </ol>
         </div>
       </aside>

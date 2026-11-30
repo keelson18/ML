@@ -32,6 +32,7 @@ export interface ConfidenceAnalysis {
   contradictionPenalty: number;
   riskBlocked: boolean;
   dataQualityBlocked: boolean;
+  contradictionBlocked: boolean;
   decisionDirection: 'buy' | 'sell' | 'neutral';
 }
 
@@ -42,6 +43,7 @@ export interface ConfidenceEngineContext extends EngineContext {
   riskApproved: boolean;
   portfolioApproved: boolean;
   dataQualityBlocked: boolean;
+  riskApplicable?: boolean;
   decisionDirection: 'buy' | 'sell' | 'neutral';
   historicalSampleQuality?: 'high' | 'medium' | 'low' | 'none';
   modelProbability?: number;
@@ -172,14 +174,16 @@ export const confidenceEngine: IntelligenceEngine<ConfidenceAnalysis> & {
         : `Data freshness is ${context.market.dataQuality.result.freshnessStatus}.`,
     });
 
-    const riskConditions = context.riskApproved && context.portfolioApproved ? 1 : 0;
+    const riskConditions = context.riskApplicable === false ? 0.5 : context.riskApproved && context.portfolioApproved ? 1 : 0;
     factors.push({
       factor: 'risk-conditions',
       score: riskConditions,
       weight: weightFor('risk-conditions'),
-      explanation: context.riskApproved && context.portfolioApproved
-        ? 'Risk and portfolio gates are approved.'
-        : 'Risk or portfolio gate is rejected; hard constraint blocks confidence.',
+      explanation: context.riskApplicable === false
+        ? 'Account and portfolio risk are not applicable to an informational signal; no account or execution is involved.'
+        : context.riskApproved && context.portfolioApproved
+          ? 'Risk and portfolio gates are approved.'
+          : 'Risk or portfolio gate is rejected; hard constraint blocks confidence.',
     });
 
     const totalWeight = factors.reduce((sum, factor) => sum + factor.weight, 0);
@@ -188,7 +192,8 @@ export const confidenceEngine: IntelligenceEngine<ConfidenceAnalysis> & {
 
     // Hard constraint: risk/portfolio rejection or data-quality block forces the floor to zero.
     const riskBlocked = !context.riskApproved || !context.portfolioApproved;
-    const finalConfidence = context.dataQualityBlocked || riskBlocked ? 0 : overall;
+    const contradictionBlocked = context.contradictions.some((item) => item.severity === 'high');
+    const prePenaltyConfidence = overall;
 
     // Contradictions reduce confidence proportionally to severity.
     const contradictionPenalty = Math.min(1, context.contradictions.reduce((sum, c) => {
@@ -196,14 +201,16 @@ export const confidenceEngine: IntelligenceEngine<ConfidenceAnalysis> & {
       if (c.severity === 'medium') return sum + 0.2;
       return sum + 0.1;
     }, 0));
-    const reduced = Math.max(0, finalConfidence * (1 - contradictionPenalty));
+    const reduced = Math.max(0, prePenaltyConfidence * (1 - contradictionPenalty));
+    const finalConfidence = context.dataQualityBlocked || riskBlocked || contradictionBlocked ? 0 : reduced;
 
     const result: ConfidenceAnalysis = {
-      overall: reduced,
+      overall: finalConfidence,
       factors,
       contradictionPenalty,
       riskBlocked,
       dataQualityBlocked: context.dataQualityBlocked,
+      contradictionBlocked,
       decisionDirection: context.decisionDirection,
     };
 
@@ -223,13 +230,13 @@ export const confidenceEngine: IntelligenceEngine<ConfidenceAnalysis> & {
       inputContextId: context.inputContextId,
       status: riskBlocked || context.dataQualityBlocked ? 'degraded' : 'ok',
       result,
-      confidence: reduced,
+      confidence: finalConfidence,
       evidence,
       warnings: riskBlocked
         ? ['Hard risk or portfolio constraints are not satisfied; confidence is forced to zero.']
         : context.dataQualityBlocked
           ? ['Data quality is blocked; confidence is forced to zero.']
-          : [],
+          : contradictionBlocked ? ['A high-severity contradiction blocks the decision; confidence is forced to zero.'] : [],
       latencyMs: performance.now() - startedAt,
     };
   },

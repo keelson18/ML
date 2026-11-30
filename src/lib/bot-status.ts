@@ -40,9 +40,9 @@ export function botToneClass(tone: BotActionPresentation['tone']): string {
 }
 
 export function describeBotBias(bias: BotStatus['analysis']['marketBias'] | 'BUY' | 'SELL' | 'NEUTRAL'): string {
-  return bias === 'Bullish_trend' || bias === 'BUY' ? 'Bullish'
-    : bias === 'Bearish_trend' || bias === 'SELL' ? 'Bearish'
-      : bias === 'Consolidation' || bias === 'NEUTRAL' ? 'Mixed' : 'Unknown';
+  return bias === 'BUY' ? 'Bullish'
+    : bias === 'SELL' ? 'Bearish'
+      : bias === 'NEUTRAL' ? 'Mixed' : 'Unknown';
 }
 
 export function describePlan(plan: BotStatus['plan']): string {

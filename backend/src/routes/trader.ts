@@ -72,10 +72,38 @@ export async function traderRoutes(app: FastifyInstance) {
     const marketReadiness = readinessSymbols.map((symbol) => blockedSymbols.has(symbol)
       ? { symbol, state: 'Not ready' as const, reason: 'Blocked by an administrator.', checkedAt: null }
       : getMarketReadiness(symbol));
+    const scheduler = paperAutopilotScheduler.diagnostics();
+    const lastGateBlocks = Object.fromEntries(Object.entries(scheduler.lastGateBlocks)
+      .filter(([, item]) => item.accountId === request.authenticatedUserId)
+      .map(([gate, item]) => [gate, { reason: item.reason, cycleAt: item.cycleAt }]));
     return { enabled: Boolean(data?.enabled), symbols: data?.symbols ?? defaultAutopilotSymbols.filter((symbol) => availableSymbols.includes(symbol)),
       pausedReason: data?.paused_reason ?? null, lastRunAt: data?.last_run_at ?? null,
       availableSymbols, marketReadiness,
+      diagnostics: { lastCycleAt: scheduler.lastCycleAt, lastError: scheduler.lastError, activeLeaseCount: scheduler.activeLeaseCount,
+        leaseContentionCount: scheduler.leaseContentionCount, gateBlockedCounts: scheduler.gateBlockedCounts, lastGateBlocks },
       maxSymbolsPerUser: Number((limits as { maxSymbolsPerUser?: number } | null)?.maxSymbolsPerUser ?? 0) };
+  });
+
+  app.post('/api/v1/trader/autopilot/resume', {
+    preHandler: app.requireAuth,
+    config: { rateLimit: { max: 3, timeWindow: config.rateLimitWindowMs } },
+  }, async (request, reply) => {
+    if (!z.object({}).strict().safeParse(request.body ?? {}).success) return reply.code(400).send({ error: 'Resume does not accept request parameters.' });
+    if (!request.accessToken || !request.authenticatedUserId) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!config.autonomousTradingEnabled) return reply.code(409).send({ error: 'AUTONOMOUS_TRADING is disabled; paper autopilot remains blocked.' });
+    const client = getSupabaseClientWithToken(request.accessToken);
+    const { data: settings, error } = await client.from('paper_autopilot').select('enabled,symbols').eq('account_id', request.authenticatedUserId).maybeSingle();
+    if (error || !settings) return reply.code(503).send({ error: 'Autopilot settings are unavailable.' });
+    if (!settings.enabled) return reply.code(409).send({ error: 'Enable paper autopilot before resuming it.' });
+    const selected = settings.symbols as string[];
+    const blocked = await getBlockedMarketSymbols(selected);
+    const candidates = selected.filter((symbol) => !blocked.has(symbol));
+    await ensureMarketReadiness(candidates);
+    const unavailable = selected.filter((symbol) => blocked.has(symbol) || !isAutopilotSymbol(symbol));
+    if (unavailable.length) return reply.code(409).send({ error: `Resume is blocked until markets are probe-verified and eligible: ${unavailable.join(', ')}.` });
+    const { error: resumeError } = await client.rpc('resume_paper_autopilot', { p_account_id: request.authenticatedUserId });
+    if (resumeError) return reply.code(503).send({ error: 'Autopilot pause could not be cleared; verify the paper trading migration.' });
+    return { pausedReason: null };
   });
 
   app.put('/api/v1/trader/autopilot', {

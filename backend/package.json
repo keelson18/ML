@@ -8,5 +8,8 @@
     "build": "npm --prefix .. run backend:typecheck",
     "start": "npm --prefix .. run backend",
     "typecheck": "npm --prefix .. run backend:typecheck"
+  },
+  "dependencies": {
+    "@backtest/framework": "^1.1.18"
   }
 }

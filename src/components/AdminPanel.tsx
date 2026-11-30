@@ -8,7 +8,6 @@ import ModelManagement from './Admin/ModelManagement';
 import CMSManager from './CMS/CMSManager';
 import Logs from './Admin/Logs';
 import SystemHealth from './Admin/SystemHealth';
-import type { AdminOverview } from '../lib/backend-api';
 import { getSupportedProductMarkets } from '../lib/markets';
 
 type AdminTab = 'health' | 'metrics' | 'users' | 'models' | 'cms' | 'logs' | 'markets' | 'events' | 'settings';
@@ -27,8 +26,6 @@ const TABS: { key: AdminTab; label: string; icon: typeof Activity }[] = [
 
 export default function AdminPanel() {
   const [activeTab, setActiveTab] = useState<AdminTab>('health');
-  const [environment, setEnvironment] = useState<AdminOverview['environment'] | null>(null);
-  const receiveEnvironment = useCallback((value: AdminOverview['environment']) => setEnvironment(value), []);
 
   return (
     <AdminRoute>
@@ -45,8 +42,7 @@ export default function AdminPanel() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center rounded-full border border-border bg-bg px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted">{environment?.toUpperCase() ?? 'ENVIRONMENT UNAVAILABLE'}</span>
-            <span className="inline-flex items-center gap-2 rounded-full border border-border bg-bg px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted">Paper trading only</span>
+            <span className="inline-flex items-center gap-2 rounded-full border border-border bg-bg px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted">Informational signals only</span>
           </div>
         </header>
 
@@ -87,7 +83,7 @@ export default function AdminPanel() {
         </div>
 
         <div id="admin-tab-panel" role="tabpanel" aria-labelledby={`admin-tab-${activeTab}`} tabIndex={0} className="p-4 md:p-6 min-h-[420px]">
-          {activeTab === 'health' && <SystemHealth onEnvironment={receiveEnvironment} />}
+          {activeTab === 'health' && <SystemHealth />}
           {activeTab === 'metrics' && <SystemMetrics />}
           {activeTab === 'users' && <UserManagement />}
           {activeTab === 'models' && <ModelManagement />}
@@ -201,7 +197,7 @@ function EventBlackoutPanel() {
   };
 
   return <section className="space-y-4">
-    <div><h3 className="text-sm font-semibold">Manual event blackouts</h3><p className="mt-1 text-xs text-muted">Windows block new entries at or above the configured impact threshold. Existing positions continue to be managed.</p></div>
+    <div><h3 className="text-sm font-semibold">Market event windows</h3><p className="mt-1 text-xs text-muted">Record event windows as research context alongside market observations. This setting does not control trade entry or position management.</p></div>
     <form onSubmit={(event) => void save(event)} className="grid gap-3 rounded-xl border border-border bg-bg/50 p-4 sm:grid-cols-2">
       <label className="text-xs font-medium">Event title<input value={title} maxLength={160} onChange={(event) => setTitle(event.target.value)} required className="mt-1 block w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm" /></label>
       <label className="text-xs font-medium">Impact<select value={impact} onChange={(event) => setImpact(event.target.value as EventBlackout['impact'])} className="mt-1 block w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
@@ -226,9 +222,10 @@ function AutonomySettings() {
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
   return <section className="bg-bg/50 border border-border/50 rounded-xl p-4 space-y-4">
-    <div className="flex items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Per-user paper autopilot</h3><p className="mt-1 text-xs text-muted">Enrollment and Run now are managed by each user from Trader Desk. There is no global or house-account execution control.</p></div><button type="button" onClick={() => void refresh()} aria-label="Refresh engine status" className="rounded p-2 hover:bg-surface"><RefreshCw className={`h-4 w-4 text-muted ${loading ? 'animate-spin' : ''}`} /></button></div>
+    <div className="flex items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Autonomous market intelligence</h3><p className="mt-1 text-xs text-muted">The worker analyzes new verified closed candles and persists informational signals. It does not execute or simulate trades.</p></div><button type="button" onClick={() => void refresh()} aria-label="Refresh market intelligence status" className="rounded p-2 hover:bg-surface"><RefreshCw className={`h-4 w-4 text-muted ${loading ? 'animate-spin' : ''}`} /></button></div>
     {error && <p role="alert" className="text-xs text-danger">Backend status is unavailable.</p>}
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[{ label: 'Legacy pipeline', value: loading ? 'Loading…' : status?.state ?? 'Unavailable' }, { label: 'Decisions', value: String(status?.processedDecisions ?? '--') }, { label: 'Paper Orders', value: String(status?.executedOrders ?? '--') }, { label: 'Skipped Runs', value: String(status?.skippedRuns ?? '--') }].map((item) => <div key={item.label} className="rounded-lg border border-border bg-surface p-3"><div className="text-xs text-muted">{item.label}</div><div className="mt-1 text-sm font-semibold">{item.value}</div></div>)}</div>
-    {status?.lastError && <p className="text-xs text-warning">Latest pipeline error: {status.lastError}</p>}
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[{ label: 'Worker state', value: loading ? 'Loading…' : status?.state ?? 'Unavailable' }, { label: 'Verified markets', value: status ? `${status.verifiedMarkets} / ${status.registeredMarkets}` : '--' }, { label: 'Analyses persisted', value: String(status?.analysesPersisted ?? '--') }, { label: 'Signals published', value: String(status?.signalsPublished ?? '--') }].map((item) => <div key={item.label} className="rounded-lg border border-border bg-surface p-3"><div className="text-xs text-muted">{item.label}</div><div className="mt-1 text-sm font-semibold">{item.value}</div></div>)}</div>
+    <p className="text-xs text-muted">Timeframes: {status?.monitoredTimeframes.join(', ') || '—'} · Last cycle: {status?.lastCycleAt ? new Date(status.lastCycleAt).toLocaleString() : 'not yet run'} · Last analysis: {status?.lastAnalysisAt ? new Date(status.lastAnalysisAt).toLocaleString() : 'not yet available'}</p>
+    {status?.lastError && <p className="text-xs text-warning">Latest monitoring issue: {status.lastError}</p>}
   </section>;
 }

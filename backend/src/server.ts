@@ -4,17 +4,14 @@ import rateLimit from '@fastify/rate-limit';
 import helmet from '@fastify/helmet';
 import { config } from './config.js';
 import { getSupabaseClient } from './db';
-import { AutonomousPipeline } from './autonomy/pipeline';
-import { paperAutopilotScheduler } from './autonomy/paper-autopilot';
+import { marketIntelligenceScheduler } from './autonomy/market-intelligence';
 import { decisionRoutes } from './routes/decisions';
 import { marketRoutes } from './routes/market';
-import { paperRoutes } from './routes/paper';
-import { positionRoutes } from './routes/positions';
 import { registerAuthGuards } from './middleware/fastify-auth';
 import { marketAvailabilityRoutes } from './routes/market-availability';
-import { traderRoutes } from './routes/trader';
+import { signalRoutes } from './routes/signals';
+import { retiredTradingRoutes } from './routes/retired-trading';
 import { adminUserRoutes } from './routes/admin-users';
-import { adminOverviewRoutes } from './routes/admin-overview';
 import { eventRoutes } from './routes/events';
 import { newsRoutes } from './routes/news';
 import { personalDataRoutes } from './routes/personal-data';
@@ -23,9 +20,7 @@ import { coachContextRoutes } from './routes/coach-context';
 import { mlRoutes } from './routes/ml';
 import { registerLiveStream } from './live/register-stream';
 import { readJsonSafe } from '../../shared/http';
-import { createHash } from 'node:crypto';
 import { isSupabaseServerKey } from './utils/supabase-server-key';
-import { traderConfig } from './trader/config';
 import { backtestRoutes } from './routes/backtests';
 import { BacktestRunner } from './trader/backtest-runner';
 
@@ -35,10 +30,6 @@ function allowedOrigins(): string[] {
   if (!configured && process.env.NODE_ENV === 'production') throw new Error('CORS_ORIGIN must be set in production.');
   return (configured ?? 'http://localhost:5173').split(',').map((origin) => origin.trim()).filter(Boolean);
 }
-
-type PaperHealth = { status: 'verified' | 'broken' | 'unavailable'; checkedAccounts: number; brokenAccounts: number; hashChainVerified: boolean; accounting: { checked: number; failures: number; accounts: Array<{ accountRef: string; ok: boolean; difference: number }> } };
-let paperLedgerHealthCache: { checkedAt: number; value: PaperHealth } | undefined;
-let paperLedgerHealthCheck: Promise<PaperHealth> | undefined;
 
 export type SchemaHealth = {
   ok: boolean;
@@ -56,7 +47,7 @@ export async function readSchemaHealth(): Promise<SchemaHealth> {
   ];
   if (missingConfig.length > 0) return { ok: false, missing: missingConfig, failure: 'configuration' };
   try {
-    const { data, error } = await getSupabaseClient().rpc('verify_paper_schema');
+    const { data, error } = await getSupabaseClient().rpc('verify_intelligence_schema');
     if (error) {
       const failure = error.code === '42501' ? 'access'
         : error.code === 'PGRST202' || error.code === '42883' ? 'schema'
@@ -64,90 +55,22 @@ export async function readSchemaHealth(): Promise<SchemaHealth> {
       return {
         ok: false,
         missing: [error.code === '42501'
-          ? 'database role cannot execute verify_paper_schema (check server key and RPC grants)'
+          ? 'database role cannot execute verify_intelligence_schema (check server key and RPC grants)'
           : error.code === 'PGRST202' || error.code === '42883'
-            ? 'verify_paper_schema'
-            : 'database access to verify_paper_schema'],
+            ? 'verify_intelligence_schema'
+            : 'database access to verify_intelligence_schema'],
         failure,
       };
     }
-    if (!data || typeof data !== 'object') return { ok: false, missing: ['verify_paper_schema response'], failure: 'schema' };
+    if (!data || typeof data !== 'object') return { ok: false, missing: ['verify_intelligence_schema response'], failure: 'schema' };
     const result = data as { ok?: boolean; missing?: string[] };
     return { ok: Boolean(result.ok), missing: result.missing ?? [], ...(result.ok ? {} : { failure: 'schema' as const }) };
-  } catch { return { ok: false, missing: ['database connection or verify_paper_schema'], failure: 'connection' }; }
+  } catch { return { ok: false, missing: ['database connection or verify_intelligence_schema'], failure: 'connection' }; }
 }
 
 function schemaFailureMessage(schema: SchemaHealth): string {
   if (schema.failure === 'schema') return `Database migrations not applied: ${schema.missing.join(', ')}`;
   return `Database readiness blocked (${schema.failure ?? 'unknown'}): ${schema.missing.join(', ')}`;
-}
-
-async function readPaperLedgerHealth() {
-  if (paperLedgerHealthCache && Date.now() - paperLedgerHealthCache.checkedAt < config.adminOverviewCacheTtlMs) return paperLedgerHealthCache.value;
-  if (paperLedgerHealthCheck) return paperLedgerHealthCheck;
-  paperLedgerHealthCheck = (async () => {
-    let value: PaperHealth = {
-      status: 'unavailable', checkedAccounts: 0, brokenAccounts: 0, hashChainVerified: false, accounting: { checked: 0, failures: 0, accounts: [] },
-    };
-    try {
-      const client = getSupabaseClient();
-      const { error: checkpointError } = await client.from('paper_ledger_verification_checkpoints').select('account_id').limit(0);
-      if (checkpointError) throw new Error('Incremental ledger verification is not installed.');
-      const [{ data: ledgerData, error: ledgerError }, { data: accountingData, error: accountingError }] = await Promise.all([
-        client.rpc('paper_ledger_health'),
-        client.rpc('paper_accounting_health', { p_starting_equity: traderConfig.TRADER_STARTING_EQUITY, p_tolerance: traderConfig.ACCOUNTING_RECONCILIATION_TOLERANCE }),
-      ]);
-      if (!ledgerError && ledgerData && typeof ledgerData === 'object' && !accountingError && accountingData && typeof accountingData === 'object') {
-        const hash = ledgerData as { status?: string; checkedAccounts?: number; brokenAccounts?: number };
-        const accounting = accountingData as { status?: string; checkedAccounts?: number; brokenAccounts?: number };
-        const checkedAccounts = Number(hash.checkedAccounts ?? 0);
-        const accountingChecked = Number(accounting.checkedAccounts ?? 0);
-        const accountingFailures = Number(accounting.brokenAccounts ?? 0);
-        const hashChainVerified = hash.status === 'verified' && checkedAccounts > 0;
-        value = { status: hash.status === 'broken' || accounting.status === 'broken' ? 'broken' : hashChainVerified && accountingChecked > 0 ? 'verified' : 'unavailable',
-          checkedAccounts, brokenAccounts: Number(hash.brokenAccounts ?? 0), hashChainVerified,
-          accounting: { checked: accountingChecked, failures: accountingFailures, accounts: [] } };
-      }
-    } catch { value = { status: 'unavailable', checkedAccounts: 0, brokenAccounts: 0, hashChainVerified: false, accounting: { checked: 0, failures: 0, accounts: [] } }; }
-    paperLedgerHealthCache = { checkedAt: Date.now(), value };
-    return value;
-  })();
-  try { return await paperLedgerHealthCheck; }
-  finally { paperLedgerHealthCheck = undefined; }
-}
-
-async function readAccountPaperLedgerHealth(accountId: string): Promise<PaperHealth> {
-  const unavailable: PaperHealth = {
-    status: 'unavailable', checkedAccounts: 0, brokenAccounts: 0, hashChainVerified: false,
-    accounting: { checked: 0, failures: 0, accounts: [] },
-  };
-  try {
-    const client = getSupabaseClient();
-    const [{ data: ledgerData, error: ledgerError }, { data: account, error: accountError }] = await Promise.all([
-      client.rpc('verify_decision_ledger', { p_account_id: accountId }),
-      client.from('paper_sim_accounts').select('state').eq('account_id', accountId).maybeSingle(),
-    ]);
-    if (ledgerError || accountError || !account?.state) return unavailable;
-    const ledger = Array.isArray(ledgerData) ? ledgerData[0] : ledgerData;
-    if (!ledger || typeof ledger !== 'object') return unavailable;
-    const state = account.state as import('./engines/paper-execution').PaperAccountState;
-    const reconciliation = (await import('./trader/decision-ledger')).reconcilePaperAccount(state);
-    const hashChainVerified = Boolean((ledger as { ok?: boolean }).ok);
-    const ok = hashChainVerified && reconciliation.ok;
-    return {
-      status: ok ? 'verified' : 'broken',
-      checkedAccounts: 1,
-      brokenAccounts: ok ? 0 : 1,
-      hashChainVerified,
-      accounting: {
-        checked: 1,
-        failures: reconciliation.ok ? 0 : 1,
-        accounts: [{ accountRef: createHash('sha256').update(accountId).digest('hex').slice(0, 12), ok: reconciliation.ok, difference: reconciliation.difference }],
-      },
-    };
-  } catch {
-    return unavailable;
-  }
 }
 
 export function buildServer() {
@@ -168,26 +91,24 @@ export function buildServer() {
   });
   registerAuthGuards(app);
   app.addHook('preHandler', async (request, reply) => {
-    if (process.env.NODE_ENV !== 'test' && (request.url.startsWith('/api/v1/trader') || request.url.startsWith('/api/v1/paper') || request.url.startsWith('/api/v1/backtests'))) {
+    if (process.env.NODE_ENV !== 'test' && request.url.startsWith('/api/v1/backtests')) {
       const schema = await readSchemaHealth();
       if (!schema.ok) return reply.code(503).send({ error: schemaFailureMessage(schema) });
     }
   });
-  const pipeline = new AutonomousPipeline({ enableExecution: false });
+  const scheduler = marketIntelligenceScheduler;
   const backtestRunner = new BacktestRunner((message, detail) => app.log.warn({ detail }, message));
 
   void app.register(cors, { origin: allowedOrigins() });
-  void app.register(decisionRoutes, pipeline);
+  void app.register(decisionRoutes, scheduler);
   void app.register(marketRoutes);
-  void app.register(paperRoutes);
-  void app.register(positionRoutes);
+  void app.register(retiredTradingRoutes);
   void app.register(marketAvailabilityRoutes);
-  void app.register(traderRoutes);
+  void app.register(signalRoutes);
   void app.register(backtestRoutes);
   void app.register(coachContextRoutes);
   void app.register(mlRoutes);
   void app.register(adminUserRoutes);
-  void app.register(adminOverviewRoutes);
   void app.register(eventRoutes);
   void app.register(newsRoutes);
   void app.register(personalDataRoutes);
@@ -196,20 +117,18 @@ export function buildServer() {
   else app.post('/api/v1/stream/ticket', { preHandler: app.requireAuth }, async (_request, reply) =>
     reply.code(503).send({ error: 'Live streaming is disabled.' }));
   const healthResponse = async () => ({
-    status: 'ok', service: 'quantum-api', autonomy: pipeline.getSnapshot(), schema: await readSchemaHealth(), paperLedger: await readPaperLedgerHealth(),
+    status: 'ok', service: 'quantum-api', autonomy: scheduler.getSnapshot(), schema: await readSchemaHealth(),
   });
   app.get('/health', async () => ({ status: 'ok', service: 'quantum-api' }));
-  app.get('/api/v1/me/health', { preHandler: app.requireAuth }, async (request) => ({
-    status: 'ok', service: 'quantum-api', autonomy: pipeline.getSnapshot(), schema: await readSchemaHealth(),
-    paperLedger: await readAccountPaperLedgerHealth(request.authenticatedUserId!),
+  app.get('/api/v1/me/health', { preHandler: app.requireAuth }, async (_request) => ({
+    status: 'ok', service: 'quantum-api', autonomy: scheduler.getSnapshot(), schema: await readSchemaHealth(),
   }));
   app.get('/api/v1/system/health', { preHandler: app.requireAdmin }, healthResponse);
-  return { app, pipeline, backtestRunner };
+  return { app, scheduler, backtestRunner };
 }
 
 export async function startServer() {
-  const { app, pipeline, backtestRunner } = buildServer();
-  const scheduler = paperAutopilotScheduler;
+  const { app, scheduler, backtestRunner } = buildServer();
   const port = Number(process.env.AUTONOMY_PORT ?? process.env.PORT ?? 8787);
   try {
     await app.listen({ port, host: '::' });
@@ -221,7 +140,7 @@ export async function startServer() {
         const { payload: health } = await readJsonSafe<{ service?: string }>(response);
         if (response.ok && health?.service === 'quantum-api') {
           console.log(`[server] Quantum API is already running on port ${port}.`);
-          return { app, pipeline, scheduler };
+          return { app, scheduler };
         }
       } catch {
         // The port is occupied by another service; preserve the original error below.
@@ -230,16 +149,15 @@ export async function startServer() {
     throw error;
   }
   const schema = await readSchemaHealth();
-  if (!schema.ok) app.log.error({ missing: schema.missing, failure: schema.failure }, 'Database readiness failed; trading routes and scheduler are fail-closed');
+  if (!schema.ok) app.log.error({ missing: schema.missing, failure: schema.failure }, 'Database readiness failed; intelligence and backtest workers are not started');
   if (process.env.NODE_ENV !== 'test' && schema.ok) {
     scheduler.start();
     backtestRunner.start();
-    if (!config.autonomousTradingEnabled) app.log.info('Paper worker is active for existing-position management; new entries are disabled.');
   }
   const shutdown = async () => { scheduler.stop(); backtestRunner.stop(); await app.close(); };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
-  return { app, pipeline, scheduler, backtestRunner };
+  return { app, scheduler, backtestRunner };
 }
 
 if (process.env.NODE_ENV !== 'test') {

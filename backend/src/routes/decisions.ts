@@ -1,6 +1,5 @@
 import { analyze } from '../services/decisionService';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { AutonomousPipeline } from '../autonomy/pipeline';
 import { fetchMarketData, MarketDataProviderError } from '../services/marketDataService';
 import { getMarketAvailability } from '../services/marketAvailability';
 import { getMarket } from '../../../src/lib/markets';
@@ -13,7 +12,8 @@ import { hasFreshClosedCandleData } from '../trader/market-data-quality';
 import { traderConfig } from '../trader/config';
 import { getSupabaseClientWithToken } from '../db';
 import { appendAiLearningJournalEvent } from '../services/aiLearningJournal';
-import { readJsonSafe } from '../../../shared/http';
+import { fetchMLPrediction } from '../services/mlPredictionService';
+import { computeMlFeatures } from '../../../shared/ml-features';
 
 const VALID_TIMEFRAMES = new Set<string>(TIMEFRAMES.map((t) => t.value));
 const SYMBOL_PATTERN = /^[A-Z0-9._-]{1,20}$/;
@@ -72,21 +72,15 @@ interface DecisionRequest {
   candles?: unknown;
 }
 
-async function fetchDecisionPrediction(pair: string, timeframe: Timeframe, accessToken: string): Promise<MLPrediction | undefined> {
-  if (!config.supabaseUrl || !config.supabaseAnonKey) return undefined;
-  const response = await fetch(`${config.supabaseUrl.replace(/\/$/, '')}/functions/v1/ml-predict/predict`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${accessToken}`,
-      apikey: config.supabaseAnonKey,
-    },
-    body: JSON.stringify({ pair, timeframe }),
-    signal: AbortSignal.timeout(10_000),
-  });
-  const { payload } = await readJsonSafe<MLPrediction & { error?: string }>(response);
-  if (!response.ok || payload === null) throw new Error(payload?.error ?? `ML prediction failed (${response.status}).`);
-  return payload;
+function decisionFeatureSnapshot(candles: Awaited<ReturnType<typeof fetchMarketData>>['candles']): Record<string, number> | undefined {
+  try {
+    const vector = computeMlFeatures(candles, { includeUnlabeledTail: true }).features.at(-1);
+    if (!vector || vector.length !== 14) return undefined;
+    const names = ['return1', 'return3', 'return5', 'return10', 'return20', 'rsi14', 'macd', 'macdSignal', 'sma20Distance', 'sma50Distance', 'sma200Distance', 'bollingerWidth', 'volumeChange', 'atr14Pct'];
+    return Object.fromEntries(names.map((name, index) => [name, vector[index]! ]));
+  } catch {
+    return undefined;
+  }
 }
 
 function validateDecisionRequest(body: DecisionRequest | undefined): { symbol: string; timeframe: Timeframe } | string {
@@ -104,7 +98,7 @@ function validateDecisionRequest(body: DecisionRequest | undefined): { symbol: s
   return { symbol: body.symbol, timeframe: body.timeframe as Timeframe };
 }
 
-export async function decisionRoutes(app: FastifyInstance, pipeline: AutonomousPipeline) {
+export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnapshot: () => unknown }) {
   const analysisRequestLimiter = new WindowLimiter(config.analyzeRateLimitMax, config.rateLimitWindowMs);
   const decisionCache = new BoundedMap<unknown>(MAX_CACHED_DECISIONS);
 
@@ -150,7 +144,7 @@ export async function decisionRoutes(app: FastifyInstance, pipeline: AutonomousP
     try {
       let mlPrediction: MLPrediction | undefined;
       try {
-        mlPrediction = await fetchDecisionPrediction(symbol, timeframe, request.accessToken);
+        mlPrediction = await fetchMLPrediction(symbol, timeframe, request.accessToken);
       } catch (error) {
         request.log.warn({ userId, symbol, timeframe, err: error instanceof Error ? error.message : 'unknown' }, 'ML evidence unavailable; decision continues in degraded mode');
       }
@@ -168,10 +162,10 @@ export async function decisionRoutes(app: FastifyInstance, pipeline: AutonomousP
         },
         ml: {
           prediction: mlPrediction,
-          featureSnapshot: { candleCount: candles.length },
+          featureSnapshot: decisionFeatureSnapshot(candles),
           datasetId: marketData.dataset.id,
         },
-      }, userId);
+      });
       const researchContext = await getApprovedResearchContext(request.accessToken, symbol, timeframe);
       if (researchContext.status === 'unavailable') {
         request.log.warn({ userId, symbol, timeframe }, 'approved research context unavailable; analysis continued without it');
@@ -217,5 +211,5 @@ export async function decisionRoutes(app: FastifyInstance, pipeline: AutonomousP
   app.post<{ Body: DecisionRequest }>('/api/v1/decisions/analyze', analyzeOptions, handler);
   app.post<{ Body: DecisionRequest }>('/api/v1/analyze', analyzeOptions, handler);
 
-  app.get('/api/v1/autonomy/status', { preHandler: app.requireAuth }, async () => pipeline.getSnapshot());
+  app.get('/api/v1/autonomy/status', { preHandler: app.requireAuth }, async () => scheduler.getSnapshot());
 }

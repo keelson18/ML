@@ -47,4 +47,25 @@ describe('confidence engine calibration handling', () => {
     expect(result.result.overall).toBe(0);
     expect(result.result.riskBlocked).toBe(true);
   });
+
+  it('keeps confidence at zero when market data quality is genuinely blocked', () => {
+    const market = analyzeMarketIntelligence({ inputContextId: 'blocked-data', symbol: 'BTCUSD', timeframe: '1h', candles });
+    const result = confidenceEngine.analyze({
+      inputContextId: 'blocked-data', symbol: 'BTCUSD', timeframe: '1h', candles, market,
+      evidence: [{ id: 'strong', kind: 'calculated', source: 'strategy', direction: 'bullish', score: 1, explanation: 'Strong test signal.' }],
+      contradictions: [], riskApproved: true, portfolioApproved: true, dataQualityBlocked: true, decisionDirection: 'buy',
+    });
+    expect(result.result.overall).toBe(0);
+    expect(result.result.dataQualityBlocked).toBe(true);
+  });
+
+  it('applies the contradiction penalty once to the pre-floor aggregate', () => {
+    const market = analyzeMarketIntelligence({ inputContextId: 'single-penalty', symbol: 'BTCUSD', timeframe: '1h', candles });
+    const plain = confidenceEngine.analyze({ inputContextId: 'single-penalty', symbol: 'BTCUSD', timeframe: '1h', candles, market,
+      evidence: [], contradictions: [], riskApproved: true, portfolioApproved: true, dataQualityBlocked: false, decisionDirection: 'neutral' });
+    const penalized = confidenceEngine.analyze({ inputContextId: 'single-penalty', symbol: 'BTCUSD', timeframe: '1h', candles, market,
+      evidence: [], contradictions: [{ severity: 'medium', detail: 'One medium conflict.' }], riskApproved: true, portfolioApproved: true, dataQualityBlocked: false, decisionDirection: 'neutral' });
+    expect(penalized.result.overall).toBeCloseTo(plain.result.overall * 0.8);
+    expect(penalized.result.contradictionBlocked).toBe(false);
+  });
 });

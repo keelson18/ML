@@ -231,12 +231,6 @@ export async function advanceStoredTradePlans(input: {
         }
         nextPlan = { ...plan, status: 'PENDING_ORDER', lastReason: step.fill ? 'Shadow order would have filled; live paper opening is disabled.' : 'Trigger confirmed; shadow order queued without opening a paper position.', updatedAt: new Date(input.candle.time * 1000).toISOString() };
         for (const event of step.events) if (event.toStatus !== 'PENDING_ORDER' && event.toStatus !== 'OPEN') events.push(event);
-        if (step.pendingOrder) {
-          const shadowOrder = { ...step.pendingOrder, status: 'pending' as const };
-          const existing = pendingOrders.findIndex((order) => order.id === shadowOrder.id);
-          if (existing >= 0) pendingOrders[existing] = shadowOrder;
-          else pendingOrders.push(shadowOrder);
-        }
         if (step.plan.status === 'PENDING_ORDER' && plan.status !== 'PENDING_ORDER') events.push({
           id: randomUUID(), planId: plan.id, accountId: input.accountId, fromStatus: plan.status, toStatus: 'PENDING_ORDER',
           actor: 'executor', reason: 'Shadow trigger confirmed; pending order remains simulated only.', candle: input.candle,

@@ -340,6 +340,7 @@ describe('backend paper position lifecycle', () => {
       expect(filled.filled).toBe(1);
       expect(filled.plans[0]?.status).toBe('OPEN');
       expect(filled.orders[0]?.status).toBe('filled');
+      expect(filled.orders[0]?.status).toBe('filled');
       expect((await getAccount(accountId)).positions[0]).toMatchObject({ status: 'open', planId: plan.id, stopLoss: 95 });
       const retry = await advanceStoredTradePlans({ accountId, symbol: plan.symbol, timeframe: '15m', candle: next, candles: [first, next], shadowMode: false });
       expect(retry.filled).toBe(0);
@@ -418,7 +419,9 @@ describe('backend paper position lifecycle', () => {
       const candle = { time: triggerTime, open: 99, high: 101, low: 98, close: 101, volume: 100 };
       const result = await advanceStoredTradePlans({ accountId, symbol: plan.symbol, timeframe: '15m', candle, candles: [candle], shadowMode: true });
       expect(result.shadowSignals).toHaveLength(1);
+      expect(result.orders).toHaveLength(0);
       expect((await getAccount(accountId)).positions).toHaveLength(0);
+      expect((await getAccount(accountId)).pendingPaperOrders).toHaveLength(0);
       expect((await getAccount(accountId)).shadowSignals).toHaveLength(1);
     } finally { traderConfig.PROMOTED_SETUP_TYPES = oldPromotions; }
   });

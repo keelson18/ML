@@ -2,6 +2,7 @@ import { Brain, TrendingUp, TrendingDown, Minus, Activity, BarChart3, Zap, Refre
 import { useMemo, useState } from 'react';
 import type { Signal, MLPrediction, Recommendation } from '../../lib/types';
 import type { BackendDecision } from '../../lib/backend-api';
+import { confidenceColor, confidenceFill, confidencePercent } from '../../lib/confidence-presentation';
 
 interface Props {
   symbol: string;
@@ -22,6 +23,7 @@ export default function AIAnalysis({ symbol, timeframe, serverDecision, signals,
   const [signalFilter, setSignalFilter] = useState<'all' | 'buy' | 'sell' | 'neutral'>('all');
   const [selectedSignal, setSelectedSignal] = useState<string | null>(null);
   const filteredSignals = useMemo(() => signalFilter === 'all' ? signals : signals.filter((signal) => signal.side === signalFilter), [signalFilter, signals]);
+  const overallConfidencePct = serverDecision ? confidencePercent(serverDecision.confidence, serverDecision.confidencePct) : null;
   return (
     <div className="page-frame space-y-6">
       {marketError && <div role="alert" className="text-xs text-warning bg-warning/10 border border-warning/20 rounded-lg p-3">Market data unavailable: {marketError}. Pattern analysis may be stale.</div>}
@@ -35,11 +37,11 @@ export default function AIAnalysis({ symbol, timeframe, serverDecision, signals,
           <div className="flex items-center justify-between mb-3"><h3 className="text-xs font-medium text-muted">Overall Confidence</h3><button type="button" onClick={onRefreshML} disabled={mlLoading} aria-label="Refresh ML prediction" className="min-h-11 min-w-11 rounded-lg border border-border hover:bg-bg text-muted disabled:opacity-50" title="Refresh ML prediction"><RefreshCw className={`mx-auto h-4 w-4 ${mlLoading ? 'animate-spin' : ''}`} /></button></div>
           <div className="space-y-3">
             <div className="flex items-baseline justify-between gap-3">
-              <span className="text-2xl font-bold tabular-nums">{serverDecision ? `${(serverDecision.confidence * 100).toFixed(0)}%` : '--'}</span>
+              <span className={`text-2xl font-bold tabular-nums ${overallConfidencePct === null ? 'text-muted' : confidenceColor(overallConfidencePct)}`}>{overallConfidencePct === null ? '--' : `${overallConfidencePct.toFixed(1)}%`}</span>
               <span className="text-xs font-medium text-muted">{serverDecision?.decision ?? (marketLoading ? 'Loading' : 'Unavailable')}</span>
             </div>
-            <div className="h-2 overflow-hidden rounded-full bg-border" role="progressbar" aria-label="Canonical overall confidence" aria-valuemin={0} aria-valuemax={100} aria-valuenow={serverDecision ? serverDecision.confidence * 100 : undefined}>
-              {serverDecision ? <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${Math.min(100, Math.max(0, serverDecision.confidence * 100))}%` }} /> : <div className="h-full w-1/3 animate-pulse rounded-full bg-primary/60" />}
+            <div className="h-2 overflow-hidden rounded-full bg-border" role="progressbar" aria-label="Canonical overall confidence" aria-valuemin={0} aria-valuemax={100} aria-valuenow={overallConfidencePct ?? undefined}>
+              {overallConfidencePct !== null ? <div className={`h-full rounded-full transition-[width] ${confidenceFill(overallConfidencePct)}`} style={{ width: `${overallConfidencePct}%` }} /> : <div className="h-full w-1/3 animate-pulse rounded-full bg-primary/60" />}
             </div>
             <div className="text-xs text-muted">
               {!serverDecision ? (marketLoading ? 'Calculating canonical decision confidence…' : 'Canonical decision confidence is unavailable.') : `Decision for ${symbol} · ${timeframe} · ${new Date(serverDecision.timestamp).toLocaleString()}`}
@@ -100,10 +102,10 @@ export default function AIAnalysis({ symbol, timeframe, serverDecision, signals,
                 <button type="button" aria-expanded={expanded} onClick={() => setSelectedSignal(expanded ? null : key)} className="flex min-h-11 w-full items-center gap-2 rounded-lg p-2 text-left text-xs hover:bg-bg">
                   <span className={`w-1.5 h-1.5 rounded-full ${signal.side === 'buy' ? 'bg-success' : signal.side === 'sell' ? 'bg-danger' : 'bg-muted'}`} />
                   <span className="text-muted flex-1 truncate">{signal.strategy}</span>
-                  <span className="tabular-nums">{(signal.confidence * 100).toFixed(0)}%</span>
+                  <span className={`tabular-nums ${confidenceColor(confidencePercent(signal.confidence))}`}>{confidencePercent(signal.confidence).toFixed(1)}%</span>
                   <span className="text-xs uppercase text-muted">{expanded ? 'Hide' : 'Details'}</span>
                 </button>
-                {expanded && <div className="border-t border-border/60 px-3 py-2 text-xs text-muted"><p>{signal.reason}</p><p className="mt-1">{signal.side.toUpperCase()} · confidence {(signal.confidence * 100).toFixed(1)}%{signal.strategyVersion ? ` · version ${signal.strategyVersion}` : ''}</p></div>}
+                {expanded && <div className="border-t border-border/60 px-3 py-2 text-xs text-muted"><p>{signal.reason}</p><p className="mt-1">{signal.side.toUpperCase()} · confidence {confidencePercent(signal.confidence).toFixed(1)}%{signal.strategyVersion ? ` · version ${signal.strategyVersion}` : ''}</p></div>}
               </div>;
             })}
           </div>

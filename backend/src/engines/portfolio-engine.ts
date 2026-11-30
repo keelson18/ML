@@ -9,10 +9,11 @@ export interface PortfolioTradeProposal {
 }
 
 export interface PortfolioEngineContext extends EngineContext {
+  analysisOnly?: boolean;
   portfolio: {
     value: number;
     positions: PortfolioPosition[];
-    proposedTrade: PortfolioTradeProposal;
+    proposedTrade?: PortfolioTradeProposal;
     limits: {
       maxExposureRatio: number;
       maxConcentrationRisk: number;
@@ -24,6 +25,8 @@ export interface PortfolioEngineContext extends EngineContext {
 
 export interface PortfolioDecision {
   approved: boolean;
+  accountApproved: boolean;
+  accountAvailable: boolean;
   current: PortfolioRisk;
   projected: PortfolioRisk;
   violatedRules: string[];
@@ -63,29 +66,38 @@ export const portfolioIntelligenceEngine: IntelligenceEngine<PortfolioDecision> 
     const startedAt = performance.now();
     const { portfolio } = context;
     const current = analyzePortfolioRisk(portfolio.positions);
-    const proposedPosition: PortfolioPosition = {
+    const proposedPosition: PortfolioPosition | undefined = portfolio.proposedTrade ? {
       ...portfolio.proposedTrade,
       currentPrice: portfolio.proposedTrade.entryPrice,
       pnl: 0,
       pnlPct: 0,
       weight: 0,
-    };
-    const projected = analyzePortfolioRisk([...portfolio.positions, proposedPosition]);
+    } : undefined;
+    const projected = analyzePortfolioRisk(proposedPosition ? [...portfolio.positions, proposedPosition] : portfolio.positions);
     const violatedRules: string[] = [];
+    const accountViolations: string[] = [];
+    const currentExposureRatio = portfolio.value > 0 ? current.totalExposure / portfolio.value : Infinity;
     const projectedExposureRatio = portfolio.value > 0 ? projected.totalExposure / portfolio.value : Infinity;
 
+    if (!context.analysisOnly && currentExposureRatio > portfolio.limits.maxExposureRatio) accountViolations.push(`Current exposure exceeds ${(portfolio.limits.maxExposureRatio * 100).toFixed(0)}% of portfolio value.`);
+    if (!context.analysisOnly && current.concentrationRisk > portfolio.limits.maxConcentrationRisk) accountViolations.push('Current concentration risk exceeds the configured limit.');
+    if (!context.analysisOnly && current.correlationRisk > portfolio.limits.maxCorrelationRisk) accountViolations.push('Current correlation risk exceeds the configured limit.');
+    violatedRules.push(...accountViolations);
     if (projectedExposureRatio > portfolio.limits.maxExposureRatio) {
-      violatedRules.push(`Projected exposure would exceed ${(portfolio.limits.maxExposureRatio * 100).toFixed(0)}% of portfolio value.`);
+      const rule = `Projected exposure would exceed ${(portfolio.limits.maxExposureRatio * 100).toFixed(0)}% of portfolio value.`;
+      if (proposedPosition) violatedRules.push(rule);
     }
-    if (projected.concentrationRisk > portfolio.limits.maxConcentrationRisk) {
+    if (proposedPosition && projected.concentrationRisk > portfolio.limits.maxConcentrationRisk) {
       violatedRules.push('Projected concentration risk exceeds the configured limit.');
     }
-    if (projected.correlationRisk > portfolio.limits.maxCorrelationRisk) {
+    if (proposedPosition && projected.correlationRisk > portfolio.limits.maxCorrelationRisk) {
       violatedRules.push('Projected correlation risk exceeds the configured limit.');
     }
 
     const decision: PortfolioDecision = {
       approved: violatedRules.length === 0,
+      accountApproved: accountViolations.length === 0,
+      accountAvailable: !context.analysisOnly,
       current,
       projected,
       violatedRules,

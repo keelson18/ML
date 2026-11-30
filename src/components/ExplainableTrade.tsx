@@ -1,6 +1,7 @@
 import { Info, TrendingUp, Shield, Target, AlertTriangle, BarChart3, type LucideIcon } from 'lucide-react';
 import type { Recommendation, Signal } from '../lib/types';
 import type { ChartPaperTrade } from '../lib/backend-api';
+import { confidenceColor, confidencePercent } from '../lib/confidence-presentation';
 
 interface Props {
   recommendation?: Recommendation;
@@ -13,6 +14,8 @@ interface Props {
 }
 
 export default function ExplainableTrade({ recommendation, signals = [], onClose, trade, planId, confidence, engineVersions }: Props) {
+  const tradeConfidence = confidence ?? (trade?.confidenceAtEntry === undefined ? undefined : `${confidencePercent(trade.confidenceAtEntry).toFixed(1)}%`);
+  const confidenceDisplay = tradeConfidence === undefined ? 'Not recorded' : formatConfidence(tradeConfidence);
   if (trade) return <div className="bg-surface border border-border rounded-xl p-4 shadow-card" aria-label="Explainable paper trade">
     <div className="flex items-center justify-between mb-3"><h3 className="text-sm font-semibold text-text">Explainable trade · {trade.symbol}</h3>
       {onClose && <button onClick={onClose} className="min-h-11 min-w-11 rounded-lg text-sm text-muted hover:text-text">Close</button>}</div>
@@ -24,7 +27,7 @@ export default function ExplainableTrade({ recommendation, signals = [], onClose
       <dt>Requested / fill entry</dt><dd className="tabular-nums text-text">{trade.requestedEntryPrice ?? 'Not recorded'} / {trade.entryPrice}</dd>
       <dt>Fees · slippage</dt><dd className="tabular-nums text-text">{trade.fees} · {trade.slippage}</dd>
       <dt>Exit reason</dt><dd className="text-text">{trade.exitReason ?? (trade.id.startsWith('open:') ? 'OPEN' : 'CLOSED')}</dd>
-      <dt>Plan / entry confidence</dt><dd className="text-text">{planId ?? 'Not linked'} · {confidence ?? (trade.confidenceAtEntry === undefined ? 'Not recorded' : `${(trade.confidenceAtEntry * 100).toFixed(1)}%`)}</dd>
+      <dt>Plan / entry confidence</dt><dd className="text-text">{planId ?? 'Not linked'} · {confidenceDisplay}</dd>
       <dt>Engine versions</dt><dd className="break-words text-text">{Object.entries(engineVersions ?? trade.engineVersions ?? { execution: trade.executionVersion }).map(([name, version]) => `${name} ${version}`).join(', ')}</dd>
     </dl>
   </div>;
@@ -74,11 +77,11 @@ export default function ExplainableTrade({ recommendation, signals = [], onClose
               <div className="w-24 truncate text-muted">{c.source}</div>
               <div className="flex-1 h-1.5 bg-border rounded-full overflow-hidden">
                 <div
-                  className={`h-full rounded-full transition-all duration-500 ${c.side === 'buy' ? 'bg-success' : c.side === 'sell' ? 'bg-danger' : 'bg-muted'}`}
+                  className={`h-full rounded-full transition-all duration-500 ${confidenceColor(confidencePercent(c.confidence)).replace('text-', 'bg-')}`}
                   style={{ width: `${c.confidence * 100}%` }}
                 />
               </div>
-              <span className="tabular-nums w-10 text-right text-muted font-medium">{(c.confidence * 100).toFixed(0)}%</span>
+              <span className={`tabular-nums w-12 text-right font-medium ${confidenceColor(confidencePercent(c.confidence))}`}>{confidencePercent(c.confidence).toFixed(1)}%</span>
             </div>
           ))}
         </div>
@@ -130,6 +133,14 @@ export default function ExplainableTrade({ recommendation, signals = [], onClose
       </Section>
     </div>
   );
+}
+
+function formatConfidence(value: string): string {
+  const raw = value.trim();
+  const numeric = Number.parseFloat(raw.replace(/%$/, ''));
+  if (!Number.isFinite(numeric)) return raw;
+  const percent = confidencePercent(raw.endsWith('%') ? numeric / 100 : numeric <= 1 ? numeric : numeric / 100);
+  return `${percent.toFixed(1)}%`;
 }
 
 function Section({ icon: Icon, title, color, children }: { icon: LucideIcon; title: string; color: string; children: React.ReactNode }) {

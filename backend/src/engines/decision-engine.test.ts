@@ -1,0 +1,153 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Candle } from '../../../src/lib/types';
+import { masterDecisionEngine, confidencePercentage, type DecisionEngineContext } from './decision-engine';
+import { selectBestStrategy, STRATEGY_REGISTRY } from '../../../src/lib/strategies/index';
+
+const candles: Candle[] = Array.from({ length: 240 }, (_, index) => {
+  const close = 100 + index * 0.4;
+  const start = Math.floor(Date.now() / 3_600_000) * 3_600 - (240 - index) * 3_600;
+  return { time: start, open: close - 0.1, high: close + 0.3, low: close - 0.3, close, volume: 1000 + index };
+});
+const originals = STRATEGY_REGISTRY.map((strategy) => strategy.detect);
+
+function context(overrides: Partial<DecisionEngineContext> = {}): DecisionEngineContext {
+  return {
+    inputContextId: 'decision-engine-test', symbol: 'BTCUSD', timeframe: '1h', candles,
+    observedAt: Date.now() / 1000, candleClosure: 'verified_closed', dataState: 'ready',
+    dataSource: { provider: 'fixture', fetchedAt: Date.now(), datasetId: 'fixture-dataset' },
+    risk: { state: { currentDailyPnL: 0, currentWeeklyPnL: 0, currentDrawdown: 0, currentExposure: 0, currentLeverage: 0 },
+      limits: { maxDailyLoss: -0.05, maxWeeklyLoss: -0.1, maxDrawdown: -0.2, maxPortfolioExposure: 0.5, maxLeverage: 1, minRiskReward: 1.5 }, ruleVersion: 'test-risk' },
+    portfolio: { value: 10_000, positions: [], limits: { maxExposureRatio: 0.5, maxConcentrationRisk: 1, maxCorrelationRisk: 1 }, ruleVersion: 'test-portfolio' },
+    ...overrides,
+  };
+}
+
+function forceSignal(side: 'buy' | 'sell', confidence = 0.99, extra?: { strategyId?: string; side?: 'buy' | 'sell'; confidence?: number }, sample = candles) {
+  const selected = selectBestStrategy(sample, '1h');
+  STRATEGY_REGISTRY.forEach((strategy) => {
+    strategy.detect = strategy.id === selected.id
+      ? () => [{ strategy: strategy.name, strategyId: strategy.id, side, confidence, reason: 'Strong controlled test signal.' }]
+      : extra && strategy.id !== selected.id
+        ? () => [{ strategy: strategy.name, strategyId: strategy.id, side: extra.side ?? 'sell', confidence: extra.confidence ?? 0.99, reason: 'Controlled contradiction.' }]
+        : () => [];
+  });
+}
+
+afterEach(() => STRATEGY_REGISTRY.forEach((strategy, index) => { strategy.detect = originals[index]!; }));
+
+describe('master decision staged behavior', () => {
+  it('does not manufacture a rejected trade when a plan is absent', () => {
+    forceSignal('buy');
+    const result = masterDecisionEngine.analyze(context());
+    expect(result.result.confidence).toBeGreaterThan(0.5);
+    expect(result.result.confidencePct).toBeGreaterThan(50);
+    expect(result.result.stages.riskApproval.status).toBe('approved');
+    expect(result.result.decision).toBe('BUY');
+    expect(result.result.entry).toBe(candles.at(-1)!.close);
+    expect(result.result.invalidation).toBeLessThan(result.result.entry!);
+    expect(result.result.targets?.[0]?.price).toBeGreaterThan(result.result.entry!);
+  });
+
+  it('keeps percentage conversion bounded and rounds half-up to one decimal', () => {
+    expect(confidencePercentage(0.456)).toBe(45.6);
+    expect(confidencePercentage(0.4565)).toBe(45.7);
+    expect(confidencePercentage(-1)).toBe(0);
+    expect(confidencePercentage(2)).toBe(100);
+  });
+
+  it('returns SELL with mirrored fallback levels for bearish selected-strategy evidence', () => {
+    const bearishCandles = candles.map((candle, index) => {
+      const close = 200 - index * 0.4;
+      return { ...candle, open: close + 0.1, high: close + 0.3, low: close - 0.3, close };
+    });
+    forceSignal('sell', 0.99, undefined, bearishCandles);
+    const result = masterDecisionEngine.analyze(context({ candles: bearishCandles }));
+    expect(result.result.decision).toBe('SELL');
+    expect(result.result.invalidation).toBeGreaterThan(result.result.entry!);
+    expect(result.result.targets?.[0]?.price).toBeLessThan(result.result.entry!);
+  });
+
+  it('uses WATCH for a medium ML contradiction and suppresses levels', () => {
+    forceSignal('buy');
+    const result = masterDecisionEngine.analyze(context({ ml: {
+      prediction: { pair: 'BTCUSD', timeframe: '1h', prediction: 'down', probability: 0.7, expected_move_pct: null,
+        model_version: 'test-model', confidence: 'medium', edge_status: 'beats-momentum-baseline', dataset_id: 'fixture-dataset',
+        data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() },
+      featureSnapshot: { rsi14: 0.6 }, datasetId: 'fixture-dataset',
+    } }));
+    expect(result.result.decision).toBe('WATCH');
+    expect(result.result.contradictions.some((item) => item.includes('ML prediction'))).toBe(true);
+    expect(result.result.entry).toBeUndefined();
+    expect(result.result.targets).toBeUndefined();
+  });
+
+  it('keeps NO_TRADE and zero confidence for genuine account risk and high-severity blocks', () => {
+    forceSignal('buy', 0.99, { side: 'sell', confidence: 0.99 });
+    const contradicted = masterDecisionEngine.analyze(context());
+    expect(contradicted.result.decision).toBe('NO_TRADE');
+    expect(contradicted.result.confidence).toBe(0);
+    expect(contradicted.result.entry).toBeUndefined();
+
+    forceSignal('buy');
+    const riskBlocked = masterDecisionEngine.analyze(context({ risk: { ...context().risk,
+      state: { ...context().risk.state, currentDailyPnL: -0.06 } } }));
+    expect(riskBlocked.result.decision).toBe('NO_TRADE');
+    expect(riskBlocked.result.confidence).toBe(0);
+    expect(riskBlocked.result.confidenceBreakdown?.riskBlocked).toBe(true);
+  });
+
+  it('keeps a supplied plan on the action only when its levels are directionally valid', () => {
+    forceSignal('buy');
+    const plan = { zone: { low: candles.at(-1)!.close - 1, high: candles.at(-1)!.close }, invalidation: candles.at(-1)!.close - 2, targets: [{ price: candles.at(-1)!.close + 6 }] };
+    const result = masterDecisionEngine.analyze(context({ tradePlan: plan }));
+    expect(result.result.decision).toBe('BUY');
+    expect(result.result.entry).toBe(plan.zone.high);
+    expect(result.result.invalidation).toBe(plan.invalidation);
+    expect(result.result.targets).toEqual(plan.targets);
+  });
+
+  it('covers direction, plan, account-risk, and contradiction combinations without levels on non-actions', () => {
+    const combinations = ['buy', 'sell', 'neutral'] as const;
+    const plans = [false, true];
+    const accountStates = ['healthy', 'blocked'] as const;
+    const contradictionStates = ['none', 'medium', 'high'] as const;
+
+    for (const bias of combinations) {
+      const sample = bias === 'sell' ? candles.map((candle, index) => {
+        const close = 200 - index * 0.4;
+        return { ...candle, open: close + 0.1, high: close + 0.3, low: close - 0.3, close };
+      }) : candles;
+      for (const hasPlan of plans) for (const accountState of accountStates) for (const contradiction of contradictionStates) {
+        if (bias === 'neutral') STRATEGY_REGISTRY.forEach((strategy) => { strategy.detect = () => []; });
+        else forceSignal(bias, 0.99, contradiction === 'high' ? { side: bias === 'buy' ? 'sell' : 'buy', confidence: 0.99 } : undefined, sample);
+        const entry = sample.at(-1)!.close;
+        const plan = hasPlan && bias !== 'neutral'
+          ? { zone: { low: entry - 1, high: entry }, invalidation: bias === 'buy' ? entry - 2 : entry + 2,
+              targets: [{ price: bias === 'buy' ? entry + 6 : entry - 6 }] }
+          : undefined;
+        const contradictionMl = contradiction === 'medium' && bias !== 'neutral' ? {
+          prediction: { pair: 'BTCUSD', timeframe: '1h' as const, prediction: bias === 'buy' ? 'down' as const : 'up' as const,
+            probability: 0.7, expected_move_pct: null, model_version: 'test-model', confidence: 'medium' as const,
+            edge_status: 'beats-momentum-baseline' as const, dataset_id: 'fixture-dataset', data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() },
+          featureSnapshot: { rsi14: 0.6 }, datasetId: 'fixture-dataset',
+        } : undefined;
+        const result = masterDecisionEngine.analyze(context({ candles: sample, ...(plan ? { tradePlan: plan } : {}),
+          ...(contradictionMl ? { ml: contradictionMl } : {}),
+          risk: { ...context().risk, state: { ...context().risk.state, ...(accountState === 'blocked' ? { currentDailyPnL: -0.06 } : {}) } },
+        }));
+        const expectedDirection = bias === 'buy' ? 'BUY' : bias === 'sell' ? 'SELL' : undefined;
+        if (!expectedDirection || accountState === 'blocked' || contradiction === 'high') {
+          expect(result.result.decision).toBe('NO_TRADE');
+        } else if (contradiction === 'medium') {
+          expect(result.result.decision).toBe('WATCH');
+        } else {
+          expect(result.result.decision).toBe(expectedDirection);
+        }
+        const publishesLevels = result.result.decision === 'BUY' || result.result.decision === 'SELL';
+        expect(Boolean(result.result.entry)).toBe(publishesLevels);
+        expect(Boolean(result.result.invalidation)).toBe(publishesLevels);
+        expect(Boolean(result.result.targets)).toBe(publishesLevels);
+      }
+    }
+  });
+});

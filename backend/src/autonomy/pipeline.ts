@@ -170,7 +170,7 @@ export class AutonomousPipeline {
           datasetId: fetchedSeries.dataset.id,
           marketType: fetchedSeries.instrument.marketType,
         } : undefined,
-      }, this.config.accountId);
+      });
       const decision = result.decision.result;
       this.snapshot = { ...this.snapshot, state: 'MONITORING', lastRunAt: new Date().toISOString(), lastClosedCandle: { symbol, time: closedCandle.time }, processedDecisions: this.snapshot.processedDecisions + 1, consecutiveFailures: 0 };
       this.failures = 0;
