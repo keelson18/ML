@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { getMarket, isSupportedProductMarket } from '../../../src/lib/markets';
 import { config } from '../config';
-import { fetchMarketData, isTimeframe, MarketDataProviderError } from '../services/marketDataService';
+import { getBinanceUsDiagnostics, fetchBinanceUsTicker, fetchMarketData, getBinanceUsMarkets, getBinanceUsMarket, isTimeframe, MarketDataProviderError } from '../services/marketDataService';
+import { PROVIDER_CAPABILITIES } from '../../../src/lib/marketCapabilities';
+import { getLiveFeedDiagnostics } from '../live/register-stream';
 import { recordProviderTimeframeAvailability, recordProviderTimeframeError, recordProviderUnavailable } from '../services/marketAvailability';
 import { isMarketAccessBlocked } from '../services/marketRestrictions';
 import { formatServerTiming } from '../utils/server-timing';
@@ -11,6 +13,21 @@ import { getSymbolLiveTickAt } from '../live/register-stream';
 import { deriveMarketDataStatus } from '../services/market-data-status';
 
 export async function marketRoutes(app: FastifyInstance) {
+  app.get('/api/v1/admin/market/providers', { preHandler: app.requireAdmin }, async () => {
+    const binance = await getBinanceUsDiagnostics();
+    return { providers: PROVIDER_CAPABILITIES, binanceUs: { ...binance,
+      liveStreamEnabled: config.liveFeed.enabled,
+      liveStream: getLiveFeedDiagnostics()?.find((feed) => feed.feed === 'binanceus') ?? { status: 'disabled', lastTickAt: null },
+    } };
+  });
+  app.get('/api/v1/market/binance-us/symbols', { preHandler: app.requireAuth }, async (_request, reply) => {
+    try { return { markets: await getBinanceUsMarkets() }; }
+    catch { return reply.code(502).send({ error: 'Binance.US symbol discovery is unavailable.' }); }
+  });
+  app.get<{ Params: { symbol: string } }>('/api/v1/market/binance-us/ticker/:symbol', { preHandler: app.requireAuth }, async (request, reply) => {
+    try { return await fetchBinanceUsTicker(request.params.symbol); }
+    catch { return reply.code(502).send({ error: 'Binance.US ticker data is unavailable for this exact symbol.' }); }
+  });
   app.get<{ Params: { symbol: string }; Querystring: { timeframe?: string; limit?: string } }>('/api/v1/market/candles/:symbol', {
     preHandler: app.requireAuth,
     config: { rateLimit: { max: config.marketRateLimitMax, timeWindow: config.rateLimitWindowMs } },
@@ -20,7 +37,11 @@ export async function marketRoutes(app: FastifyInstance) {
     const timeframe = request.query.timeframe ?? '15m';
     const limit = request.query.limit === undefined ? 500 : Number(request.query.limit);
 
-    const market = getMarket(symbol);
+    let market = getMarket(symbol);
+    if (!market) {
+      try { market = await getBinanceUsMarket(symbol); }
+      catch { return reply.code(502).send({ error: 'Binance.US symbol discovery is unavailable.' }); }
+    }
     if (!market) return reply.code(400).send({ error: 'Unknown market symbol.' });
     if (!isSupportedProductMarket(market)) {
       return reply.code(400).send({ error: 'This market is outside the supported product scope.' });

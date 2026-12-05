@@ -5,7 +5,7 @@ export type Timeframe = '1m' | '3m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d' 
 export type UserRole = 'user' | 'admin';
 
 export type MarketType = 'crypto' | 'forex' | 'commodity' | 'index' | 'stock';
-export type MarketDataProvider = 'massive' | 'twelvedata';
+export type MarketDataProvider = 'massive' | 'twelvedata' | 'binanceus';
 
 export interface Candle {
   time: number; // unix seconds
@@ -15,6 +15,10 @@ export interface Candle {
   low: number;
   close: number;
   volume: number;
+  quoteVolume?: number;
+  tradeCount?: number;
+  takerBuyBaseVolume?: number;
+  takerBuyQuoteVolume?: number;
 }
 
 export interface Signal {

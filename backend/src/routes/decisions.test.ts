@@ -78,7 +78,7 @@ async function createApp() {
   return app;
 }
 
-function analyzeRequest(app: Awaited<ReturnType<typeof createApp>>, token: string, payload: unknown = { symbol: 'BTCUSD', timeframe: '1h' }) {
+function analyzeRequest(app: Awaited<ReturnType<typeof createApp>>, token: string, payload: unknown = { symbol: 'BTCUSD', timeframe: '1h', candles: series().candles, seriesRevision: 1 }) {
   return app.inject({
     method: 'POST',
     url: '/api/v1/decisions/analyze',
@@ -101,30 +101,33 @@ describe('server-side decision analysis', () => {
     mocks.appendAiLearningJournalEvent.mockResolvedValue('journal-event-id');
   });
 
-  it('rejects candles sent from the browser', async () => {
+  it('rejects malformed chart candles and does not fetch a second provider snapshot', async () => {
     const app = await createApp();
-    const response = await analyzeRequest(app, 'user-reject', { symbol: 'BTCUSD', timeframe: '1h', candles: [] });
+    const response = await analyzeRequest(app, 'user-reject', { symbol: 'BTCUSD', timeframe: '1h', candles: [{ time: 1, open: 1, high: 1, low: 1, close: 1, volume: 0 }], seriesRevision: 1 });
     expect(response.statusCode).toBe(400);
-    expect(response.json()).toEqual({ error: 'Candles are not accepted; send symbol and timeframe only.' });
+    expect(String(response.json().error)).toContain('between 60 and 1000');
     expect(mocks.fetchMarketData).not.toHaveBeenCalled();
     await app.close();
   });
 
   it('rejects unknown symbols before fetching', async () => {
     const app = await createApp();
-    const response = await analyzeRequest(app, 'user-unknown', { symbol: 'NOTREAL', timeframe: '1h' });
+    const response = await analyzeRequest(app, 'user-unknown', { symbol: 'NOTREAL', timeframe: '1h', candles: series().candles, seriesRevision: 1 });
     expect(response.statusCode).toBe(400);
     expect(mocks.fetchMarketData).not.toHaveBeenCalled();
     await app.close();
   });
 
-  it('attaches ML evidence and real computed OHLCV features server-side', async () => {
+  it('analyzes the exact authenticated chart snapshot and computes its features server-side', async () => {
     const app = await createApp();
     const response = await analyzeRequest(app, 'user-ml-features');
     expect(response.statusCode).toBe(200);
-    expect(mocks.fetchMLPrediction).toHaveBeenCalledWith('BTCUSD', '1h', 'user-ml-features');
+    expect(mocks.fetchMLPrediction).not.toHaveBeenCalled();
+    expect(mocks.fetchMarketData).not.toHaveBeenCalled();
     const input = mocks.analyze.mock.calls[0]?.[0];
-    expect(input.ml.datasetId).toBe('test-provider:test-series');
+    expect(input.candles.at(-1).time).toBe(lastClosedTime);
+    expect(input.dataSource.datasetId).toBe('chart:BTCUSD:1h:1');
+    expect(response.json().seriesRevision).toBe(1);
     expect(Object.keys(input.ml.featureSnapshot)).toHaveLength(14);
     expect(input.ml.featureSnapshot).toHaveProperty('rsi14');
     await app.close();
@@ -132,7 +135,7 @@ describe('server-side decision analysis', () => {
 
   it('rejects markets whose registry provider has no adapter', async () => {
     const app = await createApp();
-    const response = await analyzeRequest(app, 'user-unconfigured', { symbol: 'JP225', timeframe: '1h' });
+    const response = await analyzeRequest(app, 'user-unconfigured', { symbol: 'JP225', timeframe: '1h', candles: series().candles, seriesRevision: 1 });
     expect(response.statusCode).toBe(400);
     expect(String(response.json().error)).toContain('not supported by a configured provider adapter');
     expect(mocks.fetchMarketData).not.toHaveBeenCalled();
@@ -170,25 +173,57 @@ describe('server-side decision analysis', () => {
     await app.close();
   });
 
-  it('blocks a fresh provider response whose latest closed candle is too old', async () => {
-    // Keep the synthetic forming candle old too, so it cannot be mistaken for
-    // a newly closed bar after the fixture is shifted backwards.
-    lastClosedTime -= 30 * 3_600;
+  it('rejects non-monotonic or invalid OHLC values', async () => {
     const app = await createApp();
-    const response = await analyzeRequest(app, 'user-old-candles');
-    expect(response.statusCode).toBe(503);
-    expect(response.json()).toEqual({ error: 'Fresh market data is unavailable; analysis is blocked.' });
+    const candles = series().candles;
+    candles[10] = { ...candles[10]!, high: candles[10]!.low - 1 };
+    const response = await analyzeRequest(app, 'user-malformed', { symbol: 'BTCUSD', timeframe: '1h', candles, seriesRevision: 1 });
+    expect(response.statusCode).toBe(400);
     expect(mocks.analyze).not.toHaveBeenCalled();
     await app.close();
   });
 
-  it('blocks the stale-cache fallback flag even when its candle timestamps look recent', async () => {
-    mocks.fetchMarketData.mockImplementation(async () => ({ ...series(), stale: true }));
+  it('rejects oversized chart candle snapshots', async () => {
     const app = await createApp();
-    const response = await analyzeRequest(app, 'user-stale-fallback');
-    expect(response.statusCode).toBe(503);
-    expect(response.json()).toEqual({ error: 'Fresh market data is unavailable; analysis is blocked.' });
+    const response = await analyzeRequest(app, 'user-too-many', { symbol: 'BTCUSD', timeframe: '1h', candles: Array.from({ length: 1001 }, (_, i) => ({ time: i + 1, open: 1, high: 1, low: 1, close: 1, volume: 0 })), seriesRevision: 1 });
+    expect(response.statusCode).toBe(400);
     expect(mocks.analyze).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('waits when the chart snapshot contains only forming candles', async () => {
+    const app = await createApp();
+    const candles = Array.from({ length: 60 }, (_, i) => ({ time: Math.floor(Date.now() / 3_600_000) * 3600 + i * 3600, open: 100, high: 101, low: 99, close: 100, volume: 1 }));
+    const response = await analyzeRequest(app, 'user-forming-only', { symbol: 'BTCUSD', timeframe: '1h', candles, seriesRevision: 1 });
+    expect(response.statusCode).toBe(503);
+    expect(mocks.analyze).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('uses the newly closed chart candle immediately after the shared timeframe boundary', async () => {
+    const boundary = Math.floor(Date.now() / 3_600_000) * 3_600;
+    lastClosedTime = boundary - 3_600;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(boundary * 1000 + 1_000);
+    const app = await createApp();
+    try {
+      const response = await analyzeRequest(app, 'user-close-boundary');
+      expect(response.statusCode).toBe(200);
+      expect(mocks.analyze.mock.calls[0]?.[0].candles.at(-1).time).toBe(boundary - 3_600);
+    } finally {
+      clock.mockRestore();
+      await app.close();
+    }
+  });
+
+  it('deduplicates analysis by completed candle even when the chart revision advances', async () => {
+    const app = await createApp();
+    const first = await analyzeRequest(app, 'user-idempotent');
+    const second = await analyzeRequest(app, 'user-idempotent', { symbol: 'BTCUSD', timeframe: '1h', candles: series().candles, seriesRevision: 2 });
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+    expect(second.json().cached).toBe(true);
+    expect(second.json().seriesRevision).toBe(1);
+    expect(mocks.analyze).toHaveBeenCalledTimes(1);
     await app.close();
   });
 

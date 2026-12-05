@@ -143,6 +143,10 @@ export const config = {
   mlServiceApiKey: process.env.ML_SERVICE_API_KEY ?? '',
   massiveApiKey: process.env.MASSIVE_API_KEY ?? '',
   twelveDataApiKey: process.env.TWELVEDATA_API_KEY ?? '',
+  binanceUs: {
+    restUrl: process.env.BINANCE_US_REST_URL ?? 'https://api.binance.us',
+    streamUrl: process.env.BINANCE_US_STREAM_URL ?? 'wss://stream.binance.us:9443',
+  },
   ...internalSettings,
   marketSessionCalendar: parsedSessionCalendar,
   liveFeed: parseLiveFeedConfig(),

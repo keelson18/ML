@@ -1,4 +1,4 @@
-import { getStrategy, runAllStrategiesWithDiagnostics, selectBestStrategy, type Strategy } from '../../../src/lib/strategies/index';
+import { getStrategyAvailability, LIVE_STRATEGY_IDS, runAllStrategiesWithDiagnostics, selectBestStrategy, STRATEGY_REGISTRY, type Strategy } from '../../../src/lib/strategies/index';
 import type { Signal } from '../../../src/lib/types';
 import type { EngineContext, EngineEvidence, EngineResult, IntelligenceEngine } from './contracts';
 
@@ -37,6 +37,7 @@ export const strategyIntelligenceEngine: IntelligenceEngine<StrategyAnalysis> = 
     const startedAt = performance.now();
     const selectedStrategy = selectBestStrategy(context.candles, context.timeframe);
     const { signals, failures } = runAllStrategiesWithDiagnostics(context.candles, context.timeframe);
+    const availability = new Map(getStrategyAvailability(context.candles, context.timeframe).map((item) => [item.strategy.id, item]));
     const warnings: string[] = [];
     for (const failure of failures) warnings.push(`${failure.strategy} (${failure.strategyId}) failed: ${failure.message}`);
 
@@ -70,9 +71,14 @@ export const strategyIntelligenceEngine: IntelligenceEngine<StrategyAnalysis> = 
           timeframes: reportedStrategy.timeframes,
           minCandles: reportedStrategy.minCandles,
         },
-        evaluatedStrategies: [...new Set(signals.map((signal) => signal.strategyId).filter((id): id is string => Boolean(id)))].map((id) => {
-          const strategy = getStrategy(id);
-          return { id, version: strategy?.version ?? 'unknown', name: strategy?.name ?? id, contributed: id === reportedStrategy.id && hasSelectedContribution, reason: id === reportedStrategy.id && hasSelectedContribution ? 'Produced directional evidence for the selected strategy.' : 'Evaluated but did not supply decision-driving attribution.' };
+        evaluatedStrategies: STRATEGY_REGISTRY.map((strategy) => {
+          const failure = failures.find((item) => item.strategyId === strategy.id);
+          const contributed = signals.some((signal) => signal.strategyId === strategy.id && signal.side !== 'neutral');
+          const reason = !LIVE_STRATEGY_IDS.has(strategy.id) ? 'Registered for research/UI use but not enabled for live decisions.'
+            : availability.get(strategy.id)?.reason ? availability.get(strategy.id)!.reason!
+              : failure ? `Detector failed: ${failure.message}`
+                : contributed ? 'Produced directional evidence.' : 'Eligible and evaluated; no directional evidence emitted.';
+          return { id: strategy.id, version: strategy.version, name: strategy.name, contributed, reason };
         }),
         signals,
         executionFailures: failures,

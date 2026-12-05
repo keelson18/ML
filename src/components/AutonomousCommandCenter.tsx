@@ -1,28 +1,23 @@
-import { useMemo } from 'react';
 import { Activity, ShieldCheck, Target, TrendingDown, TrendingUp } from 'lucide-react';
 import TradingTerminal from './TradingTerminal';
 import type { BackendDecision } from '../lib/backend-api';
-import type { Candle, Market, Recommendation, Signal, Timeframe } from '../lib/types';
+import type { Candle, Market, Timeframe } from '../lib/types';
 import { formatMarketPrice } from '../lib/markets';
 import { confidenceColor, confidencePercent, confidenceTier } from '../lib/confidence-presentation';
 
 interface Props {
-  symbol: string; timeframe: Timeframe; candles: Candle[]; signalTime: number | null;
-  candlesStale: boolean; recommendation: Recommendation | null; serverDecision: BackendDecision | null;
-  serverDecisionError: string | null; signals: Signal[]; markets: Pick<Market, 'symbol' | 'label' | 'baseAsset'>[];
+  symbol: string; timeframe: Timeframe; candles: Candle[];
+  candlesStale: boolean; serverDecision: BackendDecision | null;
+  serverDecisionError: string | null; markets: Pick<Market, 'symbol' | 'label' | 'baseAsset'>[];
   onSymbolChange: (symbol: string) => void; theme: 'light' | 'dark'; livePrice: number | null; loading: boolean;
 }
 
-export default function AutonomousCommandCenter({ symbol, timeframe, candles, signalTime, candlesStale, recommendation, serverDecision, serverDecisionError, signals, markets, onSymbolChange, theme, livePrice, loading }: Props) {
+export default function AutonomousCommandCenter({ symbol, timeframe, candles, candlesStale, serverDecision, serverDecisionError, markets, onSymbolChange, theme, livePrice, loading }: Props) {
   const direction = serverDecision?.marketBias === 'Bullish_trend' || serverDecision?.decision === 'BUY' ? 'bullish'
-    : serverDecision?.marketBias === 'Bearish_trend' || serverDecision?.decision === 'SELL' ? 'bearish'
-      : !serverDecision && recommendation?.side === 'buy' ? 'bullish'
-        : !serverDecision && recommendation?.side === 'sell' ? 'bearish' : 'consolidation';
+    : serverDecision?.marketBias === 'Bearish_trend' || serverDecision?.decision === 'SELL' ? 'bearish' : 'consolidation';
   const directionLabel = direction === 'bullish' ? 'BULLISH BIAS' : direction === 'bearish' ? 'BEARISH BIAS' : 'NO DIRECTIONAL BIAS';
-  const confidence = serverDecision ? confidencePercent(serverDecision.confidence, serverDecision.confidencePct)
-    : recommendation ? confidencePercent(Math.abs(recommendation.score)) : null;
-  const evidence = useMemo(() => signals.slice(0, 6), [signals]);
-  const decision = serverDecision?.decision ?? 'NOT AVAILABLE';
+  const confidence = serverDecision ? confidencePercent(serverDecision.confidence, serverDecision.confidencePct) : null;
+  const decision = serverDecision?.decision ?? (serverDecisionError || !loading && candles.length === 0 ? 'DATA UNAVAILABLE' : 'ANALYSING');
   const decisionTone = decision === 'BUY' ? 'buy' : decision === 'SELL' ? 'sell' : 'consolidation';
   const decisionReason = serverDecision?.stages?.finalDecision.reason
     ?? serverDecision?.reasoning
@@ -35,20 +30,34 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, si
         <PanelTitle label={`MARKETS / ${timeframe.toUpperCase()} BIAS`} icon={<Activity className="h-3.5 w-3.5" />} />
         <div className="command-watchlist">{markets.slice(0, 6).map((market) => <button key={market.symbol} type="button" className={market.symbol === symbol ? 'is-active' : ''} onClick={() => onSymbolChange(market.symbol)}><span>{market.baseAsset}</span><small>{market.symbol === symbol ? 'SELECTED' : market.label}</small></button>)}</div>
         <div className={`bias-badge ${direction}`}>{direction === 'bullish' ? <TrendingUp className="h-4 w-4" /> : direction === 'bearish' ? <TrendingDown className="h-4 w-4" /> : <Target className="h-4 w-4" />} {directionLabel}</div>
-        <ContextRow label="Strategy" value={serverDecision?.strategy ?? recommendation?.contributors[0]?.source ?? 'Not selected'} />
+        <ContextRow label="Strategy" value={serverDecision?.strategy ?? 'Not selected'} />
         <ContextRow label="Market data" value={candlesStale ? 'Stale' : loading ? 'Loading' : candles.length ? 'Historical candles available' : 'Unavailable'} />
         <ContextRow label="Current price" value={formatMarketPrice(symbol, livePrice)} />
       </aside>
-      <div className="command-chart"><div className="chart-caption"><span>PRICE ACTION</span><span className="flex items-center gap-2">{candlesStale && <span role="status" className="rounded border border-warning/30 px-1.5 py-0.5 text-warning">STALE</span>}{formatMarketPrice(symbol, livePrice)}</span></div><div className="command-chart-canvas">{candles.length > 0 ? <TradingTerminal candles={candles} theme={theme} signals={signals} signalTime={signalTime} /> : <div className="command-empty">{loading ? 'Loading market data' : 'No market data available'}</div>}</div></div>
+      <div className="command-chart"><div className="chart-caption"><span>PRICE ACTION</span><span className="flex items-center gap-2">{candlesStale && <span role="status" className="rounded border border-warning/30 px-1.5 py-0.5 text-warning">STALE</span>}{formatMarketPrice(symbol, livePrice)}</span></div><div className="command-chart-canvas">{candles.length > 0 ? <TradingTerminal candles={candles} theme={theme} /> : <div className="command-empty">{loading ? 'Loading market data' : 'No market data available'}</div>}</div></div>
       <aside className="command-panel evidence-panel">
         <PanelTitle label="DECISION EVIDENCE" icon={<ShieldCheck className="h-3.5 w-3.5" />} />
-        <div className="evidence-meter"><div><span>CONFIDENCE SCORE</span><strong className={confidence === null ? 'text-muted' : confidenceColor(confidence)}>{confidence === null ? 'UNAVAILABLE' : `${confidence.toFixed(1)}% · ${confidenceTier(confidence).toUpperCase()}`}</strong></div><small>{serverDecision ? 'Backend decision-engine score; not a calibrated probability.' : 'Local strategy context only until backend analysis completes.'}</small></div>
-        {(serverDecision?.supportingEvidence ?? evidence.map((signal) => ({ source: signal.strategy, score: signal.confidence, explanation: signal.reason }))).map((item, index) => <Meter key={`${item.source}-${index}`} label={item.source} value={Math.max(0, Math.min(100, Math.round((item.score ?? 0) * 100)))} detail={item.explanation} />)}
-        {!evidence.length && !serverDecision?.supportingEvidence?.length && <div className="command-empty compact">Evidence will appear after analysis.</div>}
+        <div className="evidence-meter"><div><span>CONFIDENCE SCORE</span><strong className={confidence === null ? 'text-muted' : confidenceColor(confidence)}>{confidence === null ? 'UNAVAILABLE' : `${confidence.toFixed(1)}% · ${confidenceTier(confidence).toUpperCase()}`}</strong></div><small>{serverDecision ? 'Backend decision-engine score; not a calibrated probability.' : 'Waiting for authoritative backend analysis.'}</small></div>
+        {(serverDecision?.supportingEvidence ?? []).map((item, index) => <Meter key={`${item.source}-${index}`} label={item.source} value={Math.max(0, Math.min(100, Math.round((item.score ?? 0) * 100)))} detail={item.explanation} />)}
+        {!serverDecision?.supportingEvidence?.length && <div className="command-empty compact">Backend decision evidence will appear after analysis.</div>}
         {serverDecision?.contradictions?.length ? <div className="mt-3 border-t border-border/60 pt-3"><p className="text-xs font-semibold text-warning">Conflicting evidence</p><ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-muted">{serverDecision.contradictions.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul></div> : null}
+        {serverDecision?.decisionTrace && <details className="mt-3 border-t border-border/60 pt-3 text-xs">
+          <summary className="cursor-pointer font-semibold">Decision trace</summary>
+          <div className="mt-3 space-y-3 text-muted">
+            <p>Context: {serverDecision.decisionTrace.marketContext.trend} trend, {serverDecision.decisionTrace.marketContext.volatility} volatility, {serverDecision.decisionTrace.marketContext.momentum} momentum; {serverDecision.decisionTrace.marketContext.regime} regime.</p>
+            <p>Selected strategy: {serverDecision.decisionTrace.selectedStrategy.name} ({serverDecision.decisionTrace.selectedStrategy.version}).</p>
+            <p>Higher-timeframe context: {serverDecision.decisionTrace.higherTimeframe.reason}</p>
+            <div><p className="font-medium">Strategy eligibility and result</p><ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">{serverDecision.decisionTrace.evaluatedStrategies.map((item) => <li key={item.id}><strong>{item.name} v{item.version}:</strong> {item.reason}</li>)}</ul></div>
+            {(serverDecision.decisionTrace.directionalSupport.buy.length > 0 || serverDecision.decisionTrace.directionalSupport.sell.length > 0) && <div><p className="font-medium">Directional strategy support</p><ul className="mt-1 space-y-1">{serverDecision.decisionTrace.directionalSupport.buy.map((item, index) => <li key={`buy-${index}`}>BUY: {item}</li>)}{serverDecision.decisionTrace.directionalSupport.sell.map((item, index) => <li key={`sell-${index}`}>SELL: {item}</li>)}</ul></div>}
+            {serverDecision.decisionTrace.detectedPatterns.length > 0 && <div><p className="font-medium">Detected patterns</p><ul className="mt-1 list-disc space-y-1 pl-4">{serverDecision.decisionTrace.detectedPatterns.map((item, index) => <li key={`${item.name}-${index}`}>{item.name} ({item.direction}): {item.reason}</li>)}</ul></div>}
+            {serverDecision.decisionTrace.strategyFailures.length > 0 && <div><p className="font-medium text-warning">Strategy detector failures</p><ul className="mt-1 list-disc space-y-1 pl-4">{serverDecision.decisionTrace.strategyFailures.map((item) => <li key={item.id}>{item.name}: {item.reason}</li>)}</ul></div>}
+            <div><p className="font-medium">Decision gates</p><ul className="mt-1 space-y-1">{serverDecision.decisionTrace.gates.map((gate) => <li key={gate.name}><strong className={gate.passed ? 'text-success' : 'text-warning'}>{gate.passed ? 'Passed' : 'Blocked'} · {gate.name}:</strong> {gate.reason}</li>)}</ul></div>
+          </div>
+        </details>}
       </aside>
     </div>
     <div className="command-decision-bar"><div className={`command-decision decision-${decisionTone}`}><span>DECISION</span><strong>{decision}</strong></div><div className="decision-explanation">{decisionReason}</div><div className="decision-risk"><span>Setup</span><strong>{serverDecision?.stages?.setupDetection.status.replaceAll('_', ' ') ?? 'Not evaluated'}</strong></div><div className="decision-risk"><span>Entry confirmation</span><strong>{serverDecision?.stages?.entryConfirmation.status.replaceAll('_', ' ') ?? 'Unverified'}</strong></div><div className="decision-risk"><span>Risk scope</span><strong>Informational only</strong></div></div>
+    {serverDecision && (decision === 'BUY' || decision === 'SELL') && serverDecision.entry !== undefined && serverDecision.invalidation !== undefined && <p className="decision-explanation text-xs">Structural plan · Entry {formatMarketPrice(symbol, serverDecision.entry)} · Invalidation {formatMarketPrice(symbol, serverDecision.invalidation)} · Targets {serverDecision.targets?.map((target) => formatMarketPrice(symbol, target.price)).join(', ') || 'Unavailable'}</p>}
     {serverDecisionError && <p role="status" className="decision-explanation text-xs text-warning">Backend decision analysis is unavailable: {serverDecisionError.replace(/[.!?]+$/, '')}.</p>}
     {serverDecision?.journalStatus === 'failed' && <p role="status" className="decision-explanation text-xs text-warning">Analysis completed, but its research journal event could not be saved.</p>}
   </section>;

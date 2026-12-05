@@ -7,6 +7,7 @@ import type { DataProvider } from './types';
 const POLL_INTERVALS: Record<MarketDataProvider, number> = {
   massive: 30_000,
   twelvedata: 30_000,
+  binanceus: 30_000,
 };
 
 // Emit the forming bar again only when its timestamp or OHLCV values changed.
@@ -54,9 +55,9 @@ export function createDataProvider(provider: MarketDataProvider | null): DataPro
       let lastEmittedLatest: Candle | undefined;
       let streamLive = false;
       const interval = provider ? POLL_INTERVALS[provider] : 30_000;
-      const unsubscribeStream = supportsStreamTimeframe(timeframe)
-        ? subscribeStreamCandles(symbol, timeframe, (candle) => {
-          if (!stopped) onCandle(candle, false);
+      const unsubscribeStream = supportsStreamTimeframe(timeframe, provider ?? undefined)
+        ? subscribeStreamCandles(symbol, timeframe, provider ?? undefined, (candle, closed) => {
+          if (!stopped) onCandle(candle, closed);
         }, (mode) => {
           streamLive = mode === 'stream';
           if (!stopped) onStatus?.(streamLive ? 'open' : 'polling', streamLive ? 'live stream' : undefined);

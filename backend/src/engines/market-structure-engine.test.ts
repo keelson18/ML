@@ -159,7 +159,7 @@ describe('marketStructureEngine', () => {
     }
   });
 
-  it('uses a verified closed candle to confirm a selected directional bias when no plan is supplied', () => {
+  it('does not treat a closed candle and entry zone as structural plan confirmation', () => {
     const context = closedDecisionInput('risk-level-consistency');
     const selected = selectBestStrategy(context.candles, context.timeframe);
     const strategy = STRATEGY_REGISTRY.find((item) => item.id === selected.id)!;
@@ -170,17 +170,17 @@ describe('marketStructureEngine', () => {
       const lastClose = context.candles.at(-1)!.close;
       const result = masterDecisionEngine.analyze({ ...context, entryZone: { low: lastClose - 0.25, high: lastClose } });
       expect(result.result.marketBias).toBe('buy');
-      expect(result.result.decision).toBe('BUY');
+      expect(result.result.decision).toBe('NO_TRADE');
       expect(result.result.stages.setupDetection.status).toBe('evaluated');
-      expect(result.result.stages.entryConfirmation.status).toBe('confirmed');
-      expect(result.result.stages.entryConfirmation.reason).toContain('Close-confirmed bias');
-      expect(result.result.stages.finalDecision.action).toBe('BUY');
+      expect(result.result.stages.entryConfirmation.status).toBe('not_confirmed');
+      expect(result.result.stages.entryConfirmation.reason).toContain('structural entry');
+      expect(result.result.stages.finalDecision.action).toBe('NO_TRADE');
       expect(result.result.confidenceBreakdown?.factors).toHaveLength(8);
       expect(result.result.confidenceBreakdown?.factors.reduce((sum, factor) => sum + factor.weight, 0)).toBeCloseTo(1);
       expect(result.result.confidenceBreakdown?.riskBlocked).toBe(false);
-      expect(result.result.entry).toBe(context.candles.at(-1)!.close);
-      expect(result.result.invalidation).toBeDefined();
-      expect(result.result.targets).toHaveLength(1);
+      expect(result.result.entry).toBeUndefined();
+      expect(result.result.invalidation).toBeUndefined();
+      expect(result.result.targets).toBeUndefined();
       expect(result.result.confidence).toBeGreaterThan(0.5);
       expect(result.result.confidencePct).toBeGreaterThan(50);
     } finally {
@@ -536,6 +536,12 @@ describe('marketStructureEngine', () => {
         reasoning: 'Recorded test decision',
         explanation: 'Recorded test decision',
         engineVersions: { 'master-decision': '1.0.0' },
+        decisionTrace: {
+          marketContext: { trend: 'unknown', volatility: 'unknown', momentum: 'unknown', session: 'unknown', regime: 'uncertain' },
+          detectedPatterns: [], selectedStrategy: { id: 'test', name: 'test', version: '1.0.0' }, evaluatedStrategies: [], strategyFailures: [],
+          directionalSupport: { buy: [], sell: [] }, countedEvidence: [], higherTimeframe: { available: false, reason: 'Fixture has no higher-timeframe context.' },
+          conflicts: [], gates: [], finalAction: { action: 'NO_TRADE', reason: 'Recorded historic trade fixture.' },
+        },
         timestamp: '2026-08-09T00:00:00.000Z',
       },
       riskApproved: true,

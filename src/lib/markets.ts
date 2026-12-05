@@ -1,10 +1,19 @@
 import type { Market, MarketType } from './types';
 import { isProviderSupportedMarket, marketTypeLabel, paperSettlementEligible, providerSupport, settlementCurrency } from './marketCapabilities';
 
+const discoveredMarkets = new Map<string, Market>();
+export function setDiscoveredMarkets(markets: Market[]): void {
+  discoveredMarkets.clear();
+  for (const market of markets) {
+    if (market.marketType === 'crypto' && market.provider === 'binanceus' && market.quoteAsset === 'USD'
+      && market.isActive && /^[A-Z0-9]{2,20}$/.test(market.symbol)) discoveredMarkets.set(market.symbol, market);
+  }
+}
+
 // Full market universe — single source of truth for all instruments
 export const MARKET_UNIVERSE: Market[] = [
   // ---- Crypto (USD-settled; providers are instrument-specific) ----
-  { symbol: 'BTCUSD', canonicalSymbol: 'BTCUSD', sourceSymbol: 'BTC/USD', id: 'crypto-btc-usd', baseAsset: 'BTC', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Twelve Data', label: 'BTC/USD', provider: 'twelvedata', category: 'Major', isActive: true },
+  { symbol: 'BTCUSD', canonicalSymbol: 'BTCUSD', sourceSymbol: 'BTCUSD', id: 'crypto-btc-usd', baseAsset: 'BTC', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'BTC/USD', provider: 'binanceus', category: 'Major', isActive: true },
   { symbol: 'ETHUSD', canonicalSymbol: 'ETHUSD', sourceSymbol: 'X:ETHUSD', id: 'crypto-eth-usd', baseAsset: 'ETH', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'ETH/USD', provider: 'massive', category: 'Major', isActive: true },
   { symbol: 'SOLUSD', canonicalSymbol: 'SOLUSD', sourceSymbol: 'X:SOLUSD', id: 'crypto-sol-usd', baseAsset: 'SOL', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'SOL/USD', provider: 'massive', category: 'Major', isActive: true },
   { symbol: 'XRPUSD', canonicalSymbol: 'XRPUSD', sourceSymbol: 'X:XRPUSD', id: 'crypto-xrp-usd', baseAsset: 'XRP', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'XRP/USD', provider: 'massive', category: 'Major', isActive: true },
@@ -164,12 +173,15 @@ export function getTrackedMarkets(): Market[] {
 
 // Lookup helpers
 export function getMarketsByType(type: MarketType): Market[] {
-  return MARKET_UNIVERSE.filter((market) => market.marketType === type && market.isActive
+  const bySymbol = new Map(MARKET_UNIVERSE.map((market) => [market.symbol, market]));
+  for (const market of discoveredMarkets.values()) bySymbol.set(market.symbol, market);
+  const markets = [...bySymbol.values()];
+  return markets.filter((market) => market.marketType === type && market.isActive
     && getMarketAvailability(market.symbol).status !== 'unavailable');
 }
 
 export function getMarket(symbol: string): Market | undefined {
-  return MARKET_UNIVERSE.find((m) => m.symbol === symbol);
+  return MARKET_UNIVERSE.find((m) => m.symbol === symbol) ?? discoveredMarkets.get(symbol);
 }
 
 export function formatMarketPrice(symbol: string, price: number | null | undefined, maximumFractionDigits = 2): string {

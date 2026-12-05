@@ -1,10 +1,9 @@
 import { analyze } from '../services/decisionService';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { fetchMarketData, MarketDataProviderError } from '../services/marketDataService';
 import { getMarketAvailability } from '../services/marketAvailability';
 import { getMarket } from '../../../src/lib/markets';
 import { providerSupport } from '../../../src/lib/marketCapabilities';
-import { TIMEFRAMES, type MLPrediction, type Timeframe } from '../../../src/lib/types';
+import { TIMEFRAMES, type Candle, type Timeframe } from '../../../src/lib/types';
 import { config } from '../config.js';
 import { BoundedMap, WindowLimiter } from '../utils/limits';
 import { selectClosedCandles } from '../trader/candle-math';
@@ -12,7 +11,6 @@ import { hasFreshClosedCandleData } from '../trader/market-data-quality';
 import { traderConfig } from '../trader/config';
 import { getSupabaseClientWithToken } from '../db';
 import { appendAiLearningJournalEvent } from '../services/aiLearningJournal';
-import { fetchMLPrediction } from '../services/mlPredictionService';
 import { computeMlFeatures } from '../../../shared/ml-features';
 
 const VALID_TIMEFRAMES = new Set<string>(TIMEFRAMES.map((t) => t.value));
@@ -70,9 +68,10 @@ interface DecisionRequest {
   symbol?: unknown;
   timeframe?: unknown;
   candles?: unknown;
+  seriesRevision?: unknown;
 }
 
-function decisionFeatureSnapshot(candles: Awaited<ReturnType<typeof fetchMarketData>>['candles']): Record<string, number> | undefined {
+function decisionFeatureSnapshot(candles: Candle[]): Record<string, number> | undefined {
   try {
     const vector = computeMlFeatures(candles, { includeUnlabeledTail: true }).features.at(-1);
     if (!vector || vector.length !== 14) return undefined;
@@ -83,11 +82,27 @@ function decisionFeatureSnapshot(candles: Awaited<ReturnType<typeof fetchMarketD
   }
 }
 
-function validateDecisionRequest(body: DecisionRequest | undefined): { symbol: string; timeframe: Timeframe } | string {
+function validateDecisionRequest(body: DecisionRequest | undefined): { symbol: string; timeframe: Timeframe; candles: Candle[]; seriesRevision: number } | string {
   if (!body || typeof body !== 'object') return 'Request body is required.';
-  if (body.candles !== undefined) return 'Candles are not accepted; send symbol and timeframe only.';
   if (typeof body.symbol !== 'string' || !SYMBOL_PATTERN.test(body.symbol)) return 'Invalid symbol.';
   if (typeof body.timeframe !== 'string' || !VALID_TIMEFRAMES.has(body.timeframe)) return 'Invalid timeframe.';
+  if (!Array.isArray(body.candles) || body.candles.length < MIN_ANALYSIS_CANDLES || body.candles.length > ANALYSIS_CANDLES) return `Provide between ${MIN_ANALYSIS_CANDLES} and ${ANALYSIS_CANDLES} chart candles.`;
+  if (!Number.isSafeInteger(body.seriesRevision) || Number(body.seriesRevision) < 1) return 'Invalid chart series revision.';
+  let previousTime = -Infinity;
+  for (const item of body.candles) {
+    if (!item || typeof item !== 'object') return 'Invalid chart candle.';
+    const candle = item as Partial<Candle>;
+    if (!Number.isSafeInteger(candle.time) || (candle.time as number) <= 0
+      || (candle.closeTime !== undefined && (!Number.isSafeInteger(candle.closeTime) || (candle.closeTime as number) <= (candle.time as number)))
+      || ![candle.open, candle.high, candle.low, candle.close, candle.volume].every(Number.isFinite)
+      || (candle.closeTime !== undefined && !Number.isFinite(candle.closeTime))
+      || (candle.time as number) <= previousTime
+      || (candle.open as number) <= 0 || (candle.high as number) <= 0 || (candle.low as number) <= 0 || (candle.close as number) <= 0
+      || (candle.volume as number) < 0
+      || (candle.high as number) < Math.max(candle.open as number, candle.close as number, candle.low as number)
+      || (candle.low as number) > Math.min(candle.open as number, candle.close as number, candle.high as number)) return 'Chart candles must be finite, ordered OHLCV records.';
+    previousTime = candle.time as number;
+  }
   const market = getMarket(body.symbol);
   if (!market) return 'Unknown market symbol.';
   const support = providerSupport(market);
@@ -95,7 +110,7 @@ function validateDecisionRequest(body: DecisionRequest | undefined): { symbol: s
   const availability = getMarketAvailability().find((candidate) => candidate.symbol === body.symbol);
   if (!availability) return 'Market is not configured for verification.';
   if (availability.status === 'unavailable') return 'Market is unavailable from the configured provider.';
-  return { symbol: body.symbol, timeframe: body.timeframe as Timeframe };
+  return { symbol: body.symbol, timeframe: body.timeframe as Timeframe, candles: body.candles as Candle[], seriesRevision: body.seriesRevision as number };
 }
 
 export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnapshot: () => unknown }) {
@@ -113,21 +128,11 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
     }
     const { symbol, timeframe } = parsed;
 
-    let marketData: Awaited<ReturnType<typeof fetchMarketData>>;
-    let candles;
-    try {
-      marketData = await fetchMarketData(symbol, timeframe, ANALYSIS_CANDLES);
-      candles = selectClosedCandles(marketData.candles, timeframe, Date.now(), traderConfig.CLOSE_GRACE_MS);
-    } catch (error) {
-      if (error instanceof MarketDataProviderError && error.status === 429) {
-        if (error.retryAfter) reply.header('Retry-After', error.retryAfter);
-        return reply.code(429).send({ error: 'Market data provider rate limit exceeded.' });
-      }
-      request.log.error({ userId, symbol, timeframe, err: error instanceof Error ? error.message : 'unknown' }, 'decision candle fetch failed');
-      return reply.code(502).send({ error: 'Market data unavailable.' });
-    }
+    const { candles: chartCandles, seriesRevision } = parsed;
+    const now = Date.now();
+    const candles = selectClosedCandles(chartCandles, timeframe, now);
     const latestClosed = candles.at(-1);
-    if (marketData.stale || !latestClosed || !hasFreshClosedCandleData(marketData.candles, timeframe, Date.now(), config.marketDataMaxStaleTtlMultiplier, getMarket(symbol))) {
+    if (!latestClosed || !hasFreshClosedCandleData(chartCandles, timeframe, now + traderConfig.CLOSE_GRACE_MS, config.marketDataMaxStaleTtlMultiplier, getMarket(symbol))) {
       return reply.code(503).send({ error: 'Fresh market data is unavailable; analysis is blocked.' });
     }
     if (candles.length < MIN_ANALYSIS_CANDLES) return reply.code(400).send({ error: 'Not enough closed candles for analysis.' });
@@ -142,12 +147,6 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
       return reply.code(429).send({ error: 'Analysis is busy. Try again shortly.' });
     }
     try {
-      let mlPrediction: MLPrediction | undefined;
-      try {
-        mlPrediction = await fetchMLPrediction(symbol, timeframe, request.accessToken);
-      } catch (error) {
-        request.log.warn({ userId, symbol, timeframe, err: error instanceof Error ? error.message : 'unknown' }, 'ML evidence unavailable; decision continues in degraded mode');
-      }
       const result = await analyze({
         symbol,
         timeframe,
@@ -155,15 +154,14 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
         candleClosure: 'verified_closed',
         dataState: 'ready',
         dataSource: {
-          provider: marketData.dataset.provider,
-          fetchedAt: marketData.fetchedAt,
-          datasetId: marketData.dataset.id,
-          marketType: marketData.instrument.marketType,
+          provider: 'authenticated-chart-series',
+          fetchedAt: Date.now(),
+          datasetId: `chart:${symbol}:${timeframe}:${seriesRevision}`,
+          marketType: getMarket(symbol)!.marketType,
         },
         ml: {
-          prediction: mlPrediction,
           featureSnapshot: decisionFeatureSnapshot(candles),
-          datasetId: marketData.dataset.id,
+          datasetId: `chart:${symbol}:${timeframe}:${seriesRevision}`,
         },
       });
       const researchContext = await getApprovedResearchContext(request.accessToken, symbol, timeframe);
@@ -186,9 +184,9 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
           correlationId: request.id,
           relatedRecords: { includedKnowledgeIds: researchContext.items.map((item) => item.id) },
           evidence: {
-            provider: marketData.dataset.provider,
-            datasetId: marketData.dataset.id,
-            fetchedAt: marketData.fetchedAt,
+            provider: 'authenticated-chart-series',
+            datasetId: `chart:${symbol}:${timeframe}:${seriesRevision}`,
+            seriesRevision,
             closedCandles: candles.length,
             researchStatus: researchContext.status,
             researchIsNonAuthoritative: true,
@@ -199,7 +197,7 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
         journalStatus = 'failed';
         request.log.error({ userId, symbol, timeframe, correlationId: request.id }, 'trade analysis journal persistence failed');
       }
-      const response = { ...result, researchContext, journalStatus, cached: false };
+      const response = { ...result, researchContext, journalStatus, cached: false, seriesRevision, candleTime: lastClosedTime };
       decisionCache.set(cacheKey, response);
       return response;
     } catch (error) {
@@ -207,7 +205,7 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
       return reply.code(500).send({ error: 'Analysis failed.' });
     }
   };
-  const analyzeOptions = { onRequest: app.requireAuth };
+  const analyzeOptions = { onRequest: app.requireAuth, bodyLimit: 256 * 1024 };
   app.post<{ Body: DecisionRequest }>('/api/v1/decisions/analyze', analyzeOptions, handler);
   app.post<{ Body: DecisionRequest }>('/api/v1/analyze', analyzeOptions, handler);
 

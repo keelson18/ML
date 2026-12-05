@@ -5,11 +5,10 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { type Candle, type Timeframe, type Signal, type Recommendation, type MarketType, type CMSContent } from '../lib/types';
+import { type Candle, type Timeframe, type Signal, type MarketType, type CMSContent } from '../lib/types';
 import { selectClosedCandles } from '../lib/candle-clock';
 import { getDataProvider } from '../lib/providers';
 import { runAllStrategies } from '../lib/strategies/index';
-import { combineSignals } from '../lib/recommendation';
 import { isPerfOverlayEnabled, measureAsync } from '../lib/perf';
 import PerfOverlay from './PerfOverlay';
 import AdminRoute from './AdminRoute';
@@ -17,7 +16,7 @@ import CMSViewer from './CMS/CMSViewer';
 import Sidebar from './Sidebar';
 import MobileNavigation from './MobileNavigation';
 import { pathForSidebarTab, sidebarTabFromPath, type SidebarTab } from '../lib/routes';
-import { formatMarketPrice, getDefaultMarketSymbol, getMarket, getMarketsByType, setMarketAvailability } from '../lib/markets';
+import { formatMarketPrice, getDefaultMarketSymbol, getMarket, getMarketsByType, setDiscoveredMarkets, setMarketAvailability } from '../lib/markets';
 import { fetchPublishedContent } from '../lib/cms';
 
 
@@ -39,7 +38,7 @@ const AutonomousCommandCenter = lazy(() => import('./AutonomousCommandCenter'));
 
 
 import KineticCoach from './KineticCoach';
-import { fetchCanonicalMarketData, fetchMarketAvailability, requestBackendDecision, type BackendDecision } from '../lib/backend-api';
+import { fetchBinanceUsMarkets, fetchCanonicalMarketData, fetchMarketAvailability, requestBackendDecision, type BackendDecision } from '../lib/backend-api';
 import { resolveAvatarUrl } from '../lib/avatar';
 import { fetchNotifications, markNotificationRead, type InAppNotification } from '../api/notifications';
 import { MULTI_TIMEFRAME_ANALYSIS_PANELS } from '../lib/terminal';
@@ -58,7 +57,7 @@ export default function Dashboard() {
   const [timeframe, setTimeframe] = useState<Timeframe>('1h');
   const [candles, setCandles] = useState<Candle[]>([]);
   const [decisionCandles, setDecisionCandles] = useState<Candle[]>([]);
-  const [serverDecision, setServerDecision] = useState<BackendDecision | null>(null);
+  const [serverDecisionContext, setServerDecisionContext] = useState<{ symbol: string; timeframe: Timeframe; candleTime: number; decision: BackendDecision } | null>(null);
   const [serverDecisionError, setServerDecisionError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [dataError, setDataError] = useState<string | null>(null);
@@ -69,6 +68,8 @@ export default function Dashboard() {
   const [reloadKey, setReloadKey] = useState(0);
   const [livePrice, setLivePrice] = useState<number | null>(null);
   const candlesRef = useRef<Candle[]>([]);
+  const seriesRevisionRef = useRef(0);
+  const [seriesRevision, setSeriesRevision] = useState(0);
   // Each cached series carries the backend timestamp used for its candle-closure checks.
   const candleCacheRef = useRef(new Map<string, { candles: Candle[]; fetchedAt: number }>());
   const notificationRef = useRef<HTMLDivElement>(null);
@@ -143,14 +144,23 @@ export default function Dashboard() {
     return getMarketsByType(marketType);
   }, [marketType, availabilityRevision]);
   const dataProvider = useMemo(() => getDataProvider(symbol), [symbol]);
+  const serverDecision = serverDecisionContext?.symbol === symbol && serverDecisionContext.timeframe === timeframe && serverDecisionContext.candleTime === decisionCandles.at(-1)?.time
+    ? serverDecisionContext.decision : null;
+
+  const advanceSeriesRevision = () => {
+    seriesRevisionRef.current += 1;
+    setSeriesRevision(seriesRevisionRef.current);
+  };
 
   useEffect(() => { candlesRef.current = candles; }, [candles]);
 
   useEffect(() => {
     if (!user) return;
     let active = true;
-    void fetchMarketAvailability().then((records) => {
+    void Promise.allSettled([fetchMarketAvailability(), fetchBinanceUsMarkets()]).then(([availabilityResult, discoveryResult]) => {
       if (!active) return;
+      const records = availabilityResult.status === 'fulfilled' ? availabilityResult.value : [];
+      if (discoveryResult.status === 'fulfilled') setDiscoveredMarkets(discoveryResult.value);
       setMarketAvailability(records);
       setAvailabilityRevision((revision) => revision + 1);
       setSymbol((current) => records.find((record) => record.symbol === current)?.status === 'unavailable'
@@ -166,6 +176,7 @@ export default function Dashboard() {
     const cacheKey = `${symbol}:${timeframe}`;
     const cached = candleCacheRef.current.get(cacheKey);
     const cachedCandles = cached?.candles ?? [];
+    advanceSeriesRevision();
     setLoading(true);
     candlesRef.current = cachedCandles;
     setCandles(cachedCandles);
@@ -188,6 +199,7 @@ export default function Dashboard() {
         candleCacheRef.current.set(cacheKey, { candles: merged, fetchedAt: data.fetchedAt });
         setCandles(merged);
         setDecisionCandles(selectClosedCandles(merged, timeframe, data.fetchedAt));
+        advanceSeriesRevision();
         setLivePrice(merged.length ? merged[merged.length - 1].close : null);
       } catch (error) {
         if (!disposed) {
@@ -212,6 +224,7 @@ export default function Dashboard() {
         const time = closedTime;
         const nowMs = serverNow;
         closedTime = null;
+        advanceSeriesRevision();
         setDecisionCandles((previous) => {
           if (previous.at(-1) && previous[previous.length - 1].time > time) return previous;
           return selectClosedCandles(arr.filter((item) => item.time <= time), timeframe, nowMs);
@@ -235,7 +248,13 @@ export default function Dashboard() {
       // Prefer the backend's market state and timestamp; stream mode alone does not prove a fresh tick.
       if (serverStatus) setMarketDataStatus(serverStatus);
       else if (status === 'reconnecting' || status === 'closed') setMarketDataStatus((current) => current === 'MARKET CLOSED' ? current : 'OFFLINE');
-      if (serverLastUpdateAt !== undefined) setLastUpdateAt(serverLastUpdateAt);
+      if (serverLastUpdateAt !== undefined) {
+        setLastUpdateAt(serverLastUpdateAt);
+        if (serverLastUpdateAt !== null) {
+          const cached = candleCacheRef.current.get(cacheKey);
+          if (cached && serverLastUpdateAt > cached.fetchedAt) candleCacheRef.current.set(cacheKey, { ...cached, fetchedAt: serverLastUpdateAt });
+        }
+      }
     });
 
     return () => {
@@ -247,24 +266,21 @@ export default function Dashboard() {
 
   useEffect(() => {
     let cancelled = false;
-    setServerDecision(null);
+    setServerDecisionContext(null);
     setServerDecisionError(null);
-    if (decisionCandles.length < 60) return () => { cancelled = true; };
-    requestBackendDecision(symbol, timeframe)
-      .then((decision) => { if (!cancelled) { setServerDecision(decision); setServerDecisionError(decision ? null : 'Decision service returned no result.'); } })
-      .catch((error) => { if (!cancelled) { setServerDecision(null); setServerDecisionError(error instanceof Error ? error.message : 'Decision analysis failed.'); } });
+    if (loading || decisionCandles.length < 60) return () => { cancelled = true; };
+    const revision = seriesRevision;
+    requestBackendDecision(symbol, timeframe, decisionCandles.slice(-1000), revision)
+      .then((decision) => { if (!cancelled && revision === seriesRevisionRef.current) { setServerDecisionContext(decision ? { symbol, timeframe, candleTime: decision.candleTime ?? decisionCandles.at(-1)!.time, decision } : null); setServerDecisionError(decision ? null : 'Decision service returned no result.'); } })
+      .catch((error) => { if (!cancelled) { setServerDecisionContext(null); setServerDecisionError(error instanceof Error ? error.message : 'Decision analysis failed.'); } });
     return () => { cancelled = true; };
-  }, [decisionCandles, symbol, timeframe]);
+  }, [decisionCandles, symbol, timeframe, loading, seriesRevision]);
 
-  const { signals, recommendation } = useMemo(() => {
-    if (decisionCandles.length < 60) return { signals: [] as Signal[], recommendation: null as Recommendation | null };
+  const signals = useMemo(() => {
+    if (decisionCandles.length < 60) return [] as Signal[];
     const sigs = runAllStrategies(decisionCandles, timeframe);
-    const rec = combineSignals(sigs, null, decisionCandles, symbol, timeframe);
-    return { signals: sigs, recommendation: rec };
-  }, [decisionCandles, symbol, timeframe]);
-
-  // Signal overlays use the same last closed bar that fed strategy evaluation.
-  const signalCandleTime = decisionCandles.at(-1)?.time ?? null;
+    return sigs;
+  }, [decisionCandles, timeframe]);
 
   const priceChange = useMemo(() => {
     if (candles.length < 2) return null;
@@ -315,7 +331,7 @@ export default function Dashboard() {
             <span className="text-lg font-semibold tabular-nums ml-auto text-text flex items-center gap-2">{formatMarketPrice(symbol, livePrice)}<span className="dashboard-price-state" role="status" title={`Last update: ${lastUpdateLabel}`}>{priceState}</span></span>
           </div>
           <div className="terminal-chart-frame bg-surface border border-border rounded-xl overflow-hidden relative">
-          <MultiTimeframeTerminal symbol={symbol} theme={theme} signals={signals} signalTimeframe={timeframe} signalTime={signalCandleTime} />
+          <MultiTimeframeTerminal symbol={symbol} theme={theme} />
           </div>
         </div>
       );
@@ -359,7 +375,7 @@ export default function Dashboard() {
             <button type="button" onClick={() => setReloadKey((key) => key + 1)} className="rounded border border-warning/40 px-2 py-1 font-medium hover:bg-warning/10">Retry</button>
           </div>
         )}
-        <AutonomousCommandCenter symbol={symbol} timeframe={timeframe} candles={candles} signalTime={signalCandleTime} candlesStale={Boolean(dataError && candles.length)} recommendation={recommendation} serverDecision={serverDecision} serverDecisionError={serverDecisionError} signals={signals} markets={availableMarkets} onSymbolChange={setSymbol} theme={theme} livePrice={livePrice} loading={loading} />
+        <AutonomousCommandCenter symbol={symbol} timeframe={timeframe} candles={candles} candlesStale={Boolean((dataError || dataStale || marketDataStatus === 'OFFLINE') && candles.length)} serverDecision={serverDecision} serverDecisionError={serverDecisionError} markets={availableMarkets} onSymbolChange={setSymbol} theme={theme} livePrice={livePrice} loading={loading} />
       </div>
     );
   };

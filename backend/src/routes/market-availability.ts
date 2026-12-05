@@ -14,6 +14,7 @@ export function hasConfiguredProbeProvider(symbols: readonly string[]): boolean 
     const market = getMarket(symbol);
     if (market?.provider === 'massive') return Boolean(config.massiveApiKey);
     if (market?.provider === 'twelvedata') return Boolean(config.twelveDataApiKey);
+    if (market?.provider === 'binanceus') return true;
     return false;
   });
 }

@@ -11,11 +11,12 @@ import type { LiveFeed, Tick } from './types';
 
 export const STREAM_PATH = '/api/v1/stream';
 
-const AGGREGATABLE_TIMEFRAMES = TIMEFRAMES.map((timeframe) => timeframe.value).filter(isAggregatableTimeframe);
+const STREAM_TIMEFRAMES = TIMEFRAMES.map((timeframe) => timeframe.value);
+const AGGREGATABLE_TIMEFRAMES = STREAM_TIMEFRAMES.filter(isAggregatableTimeframe);
 const STATUS_TEXT: Record<number, string> = { 401: 'Unauthorized', 403: 'Forbidden', 429: 'Too Many Requests', 503: 'Service Unavailable' };
 
 const symbolSchema = z.string().min(1).max(20);
-const streamTimeframeSchema = z.string().refine((value) => AGGREGATABLE_TIMEFRAMES.some((timeframe) => timeframe === value));
+const streamTimeframeSchema = z.string().refine((value) => STREAM_TIMEFRAMES.some((timeframe) => timeframe === value));
 const clientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('subscribe'), symbols: z.array(symbolSchema).min(1).max(50), timeframes: z.array(streamTimeframeSchema).max(AGGREGATABLE_TIMEFRAMES.length).default([]) }),
   z.object({ type: z.literal('unsubscribe'), symbols: z.array(symbolSchema).min(1).max(50) }),
@@ -57,6 +58,7 @@ export class StreamGateway {
     this.wss = new WebSocketServer({ noServer: true, maxPayload: options.maxMessageBytes });
     for (const feed of options.feeds) {
       feed.onTick((tick) => this.handleTick(tick));
+      feed.onKline?.((update) => this.handleKline(update));
       feed.onStatus(() => this.broadcastStatus());
     }
   }
@@ -189,15 +191,23 @@ export class StreamGateway {
     }
     for (const symbol of accepted) {
       let subscription = client.subscriptions.get(symbol);
+      const hadSubscription = Boolean(subscription);
       if (!subscription) {
-        if (!this.retain(symbol)) {
+        if (!this.retain(symbol, timeframes)) {
           this.sendError(client, 'feed_limit', [symbol]);
           continue;
         }
         subscription = { timeframes: new Set() };
         client.subscriptions.set(symbol, subscription);
       }
-      for (const timeframe of timeframes) subscription.timeframes.add(timeframe);
+      let addedTimeframe = false;
+      for (const timeframe of timeframes) {
+        if (!subscription.timeframes.has(timeframe)) addedTimeframe = true;
+        subscription.timeframes.add(timeframe);
+      }
+      if (addedTimeframe && (hadSubscription || this.refCounts.get(symbol)! > 1) && this.feedFor(symbol)?.id === 'binanceus') {
+        this.feedFor(symbol)?.subscribe([symbol], [...subscription.timeframes]);
+      }
     }
     this.sendJson(client, { type: 'status', symbols: accepted.map((symbol) => this.statusFor(symbol)) });
   }
@@ -216,7 +226,7 @@ export class StreamGateway {
     }
     const last = this.lastTicks.get(symbol);
     const now = Date.now();
-    const forming = [...subscription.timeframes].flatMap((timeframe) => {
+    const forming = [...subscription.timeframes].filter(isAggregatableTimeframe).flatMap((timeframe) => {
       const candle = this.aggregator.formingCandle(symbol, timeframe);
       return candle && isCurrentBucket(candle, timeframe, now) ? [candle] : [];
     });
@@ -248,6 +258,18 @@ export class StreamGateway {
     }
   }
 
+  private handleKline(update: { symbol: string; timeframe: Timeframe; candle: import('../../../src/lib/types').Candle; closed: boolean; timestamp: number }): void {
+    const sequence = (this.sequences.get(update.symbol) ?? 0) + 1;
+    this.sequences.set(update.symbol, sequence);
+    this.lastTicks.set(update.symbol, { sequence, price: update.candle.close, timestamp: update.timestamp });
+    for (const client of this.clients) {
+      const subscription = client.subscriptions.get(update.symbol);
+      if (!subscription?.timeframes.has(update.timeframe)) continue;
+      this.sendJson(client, { type: update.closed ? 'closed_candle' : 'forming_candle', symbol: update.symbol,
+        timeframe: update.timeframe, sequence, serverTime: update.timestamp, candle: update.candle }, !update.closed);
+    }
+  }
+
   private broadcastStatus(): void {
     for (const client of this.clients) {
       if (client.subscriptions.size === 0) continue;
@@ -264,18 +286,18 @@ export class StreamGateway {
   }
 
   private isStreamable(symbol: string): boolean {
-    return getMarket(symbol)?.isActive === true && this.feedFor(symbol) !== undefined;
+    return (getMarket(symbol)?.isActive === true || this.feedFor(symbol)?.supports(symbol) === true) && this.feedFor(symbol) !== undefined;
   }
 
   private feedFor(symbol: string): LiveFeed | undefined {
     return this.options.feeds.find((feed) => feed.supports(symbol));
   }
 
-  private retain(symbol: string): boolean {
+  private retain(symbol: string, timeframes: Timeframe[]): boolean {
     const count = (this.refCounts.get(symbol) ?? 0) + 1;
     if (count === 1) {
       try {
-        this.feedFor(symbol)?.subscribe([symbol]);
+        this.feedFor(symbol)?.subscribe([symbol], timeframes);
       } catch {
         return false;
       }

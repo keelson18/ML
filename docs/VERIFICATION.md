@@ -7,7 +7,9 @@
 - Analysis runs and BUY/SELL informational signals are persisted with provider and dataset provenance, decision evidence, engine version, and append-only lifecycle events. Signals never create simulated or live orders.
 - Outcome observations use later verified closed candles and persist observed price, directional move, favorable/adverse excursion, target/invalidation contact, and provider/dataset provenance. An invalidation contact ends the signal; otherwise its 24-candle horizon ends as `outcome_recorded`.
 - Analysis confidence remains `0..1` internally and is presented as a percentage in UI consumers. This value is a confidence score, not a calibrated probability unless a separate calibration artifact says so.
-- The on-demand authenticated decision route can attach backend ML prediction evidence; autonomous scheduler decisions currently do not fetch ML predictions. Existing lineage, freshness, and edge-status checks are not relaxed.
+- The authenticated on-demand decision route analyzes the same bounded chart candle snapshot used by the dashboard. It computes ML feature values from that snapshot but does not fetch a second prediction or market-data snapshot. Autonomous scheduler analysis remains a separate server-owned workflow.
+- On-demand candle inputs are untrusted client data: the route validates OHLCV shape/order, count, symbol/timeframe support, completed-candle closure, and freshness. Requests carry a closed-series revision and responses carry the completed-candle identity; neither is a cryptographic provider attestation.
+- The master engine returns `BUY`, `SELL`, or `NO_TRADE`, with a structured decision trace. Directional evidence without a structurally supplied entry/invalidation/target plan produces `NO_TRADE`; ATR-derived synthetic levels are not published.
 
 ## Deployment checklist
 

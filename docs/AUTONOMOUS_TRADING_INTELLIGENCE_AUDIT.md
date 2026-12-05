@@ -5,6 +5,10 @@
 - Local checkout: `c17f933e81a84abbb19ab233a7d134e5d25283a6` (`removed mfa`).
 - The GitHub page identifies the public `main` branch but did not expose its latest commit in the available page snapshot. A remote `git ls-remote` check was interrupted, so the remote tip is **not verified**. No pull or reset was performed because the working tree already contains earlier user work.
 
+## Current checkout recheck (2026-12-05)
+
+The current implementation task was inspected on clean local `main` at `6e6169a`, matching locally recorded `origin/main`; network fetch could not write `.git/FETCH_HEAD`. The older architecture findings below describe earlier commits. In the current code, the chart candle snapshot is now posted to the authenticated decision route and analyzed without a second provider fetch, command-center recommendations are backend-only, and engine decisions include a structured trace. See `MARKET_AND_STRATEGY_INTELLIGENCE_IMPLEMENTATION_REPORT.md` for the current limitations and checks.
+
 ## Existing architecture
 
 - React, TypeScript, Vite and Tailwind provide the client. `Dashboard.tsx` owns market selection and fetch state; `Sidebar.tsx` and `src/lib/routes.ts` provide tab navigation. `PriceChart.tsx` and `MultiTimeframeTerminal.tsx` use Lightweight Charts.

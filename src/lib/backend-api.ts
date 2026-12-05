@@ -27,13 +27,13 @@ export async function authenticatedBackendRequest<T>(path: string, init: Request
 }
 
 export interface BackendDecision {
-  decision: 'BUY' | 'SELL' | 'HOLD' | 'WATCH' | 'NO_TRADE';
+  decision: 'BUY' | 'SELL' | 'NO_TRADE';
   marketBias?: 'Bullish_trend' | 'Bearish_trend' | 'consolidation';
   stages?: {
     setupDetection: { status: 'evaluated' | 'not_evaluated'; reason: string };
     entryConfirmation: { status: 'confirmed' | 'not_confirmed'; reason: string };
     riskApproval: { status: 'approved' | 'rejected' | 'not_applicable'; reasons: string[] };
-    finalDecision: { action: 'BUY' | 'SELL' | 'WATCH' | 'NO_TRADE'; reason: string };
+    finalDecision: { action: 'BUY' | 'SELL' | 'NO_TRADE'; reason: string };
   };
   confidence: number;
   confidencePct?: number;
@@ -44,6 +44,18 @@ export interface BackendDecision {
     dataQualityBlocked: boolean;
     contradictionBlocked?: boolean;
   };
+  decisionTrace?: {
+    marketContext: { trend: string; volatility: string; momentum: string; session: string; regime: string };
+    detectedPatterns: Array<{ name: string; direction: string; reason: string }>;
+    selectedStrategy: { id: string; name: string; version: string };
+    evaluatedStrategies: Array<{ id: string; name: string; version: string; contributed: boolean; reason: string }>;
+    strategyFailures: Array<{ id: string; name: string; reason: string }>;
+    directionalSupport: { buy: string[]; sell: string[] };
+    higherTimeframe: { available: false; reason: string };
+    conflicts: string[];
+    gates: Array<{ name: string; passed: boolean; reason: string }>;
+    finalAction: { action: BackendDecision['decision']; reason: string };
+  };
   entry?: number;
   invalidation?: number;
   targets?: { price: number }[];
@@ -53,6 +65,8 @@ export interface BackendDecision {
   reasoning: string;
   explanation: string;
   timestamp: string;
+  seriesRevision?: number;
+  candleTime?: number;
   researchContext?: {
     status: 'used' | 'not_applicable' | 'unavailable';
     authoritative: false;
@@ -81,18 +95,22 @@ export async function fetchAutonomyStatus(): Promise<AutonomyStatus> {
   return authenticatedBackendRequest<AutonomyStatus>('/api/v1/autonomy/status');
 }
 
-export async function requestBackendDecision(symbol: string, timeframe: Timeframe): Promise<BackendDecision | null> {
+export async function requestBackendDecision(symbol: string, timeframe: Timeframe, candles: Candle[], seriesRevision: number): Promise<BackendDecision | null> {
   const payload = await authenticatedBackendRequest<{
     decision?: { result?: BackendDecision };
+    seriesRevision?: number;
+    candleTime?: number;
     researchContext?: BackendDecision['researchContext'];
     journalStatus?: BackendDecision['journalStatus'];
   }>('/api/v1/decisions/analyze', {
     method: 'POST',
-    body: JSON.stringify({ symbol, timeframe }),
+    body: JSON.stringify({ symbol, timeframe, candles, seriesRevision }),
   });
   const decision = payload.decision?.result;
   return decision ? {
     ...decision,
+    seriesRevision: payload.seriesRevision,
+    candleTime: payload.candleTime,
     ...(payload.researchContext ? { researchContext: payload.researchContext } : {}),
     ...(payload.journalStatus ? { journalStatus: payload.journalStatus } : {}),
   } : null;
@@ -365,6 +383,11 @@ export interface MarketAvailabilityRecord {
 export async function fetchMarketAvailability(admin = false): Promise<MarketAvailabilityRecord[]> {
   const path = admin ? '/api/v1/admin/markets/availability' : '/api/v1/market/availability';
   const payload = await authenticatedBackendRequest<{ markets: MarketAvailabilityRecord[] }>(path);
+  return payload.markets;
+}
+
+export async function fetchBinanceUsMarkets(): Promise<import('./types').Market[]> {
+  const payload = await authenticatedBackendRequest<{ markets: import('./types').Market[] }>('/api/v1/market/binance-us/symbols');
   return payload.markets;
 }
 

@@ -39,7 +39,7 @@ describe('market availability probe configuration', () => {
     config.twelveDataApiKey = originalTwelveDataKey;
   });
 
-  it('allows probing a crypto market with a Twelve Data key', () => {
+  it('allows probing Binance.US public crypto data without credentials', () => {
     config.massiveApiKey = '';
     config.twelveDataApiKey = 'test-twelve-data-key';
     expect(hasConfiguredProbeProvider(['BTCUSD'])).toBe(true);
@@ -62,7 +62,7 @@ describe('market availability probe configuration', () => {
   it('requires a configured provider key', () => {
     config.massiveApiKey = '';
     config.twelveDataApiKey = '';
-    expect(hasConfiguredProbeProvider(['BTCUSD'])).toBe(false);
+    expect(hasConfiguredProbeProvider(['BTCUSD'])).toBe(true);
   });
 
   it('rejects probe bodies that are not a single known market', async () => {

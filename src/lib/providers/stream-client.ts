@@ -1,4 +1,5 @@
 import type { Candle, Timeframe } from '../types';
+import type { MarketDataProvider } from '../types';
 import { authenticatedBackendRequest } from '../backend-api';
 
 const STREAM_TIMEFRAME_SECONDS: Partial<Record<Timeframe, number>> = {
@@ -11,12 +12,13 @@ export type StreamMode = 'stream' | 'polling';
 
 interface StreamListener {
   timeframe: Timeframe;
-  onCandle: (candle: Candle) => void;
+  provider?: MarketDataProvider;
+  onCandle: (candle: Candle, closed: boolean) => void;
   onMode: (mode: StreamMode) => void;
 }
 
-export function supportsStreamTimeframe(timeframe: Timeframe): boolean {
-  return STREAM_TIMEFRAME_SECONDS[timeframe] !== undefined;
+export function supportsStreamTimeframe(timeframe: Timeframe, provider?: MarketDataProvider): boolean {
+  return provider === 'binanceus' || STREAM_TIMEFRAME_SECONDS[timeframe] !== undefined;
 }
 
 class StreamClient {
@@ -124,12 +126,12 @@ class StreamClient {
       }
       return;
     }
-    if (message.type === 'forming_candle') {
-      this.dispatchFormingCandle(message);
+    if (message.type === 'forming_candle' || message.type === 'closed_candle') {
+      this.dispatchFormingCandle(message, message.type === 'closed_candle');
     }
   }
 
-  private dispatchFormingCandle(message: Record<string, unknown>): void {
+  private dispatchFormingCandle(message: Record<string, unknown>, closed: boolean): void {
     const { symbol, timeframe, candle } = message;
     if (typeof symbol !== 'string' || typeof timeframe !== 'string' || !isRecord(candle)) return;
     const { time, open, high, low, close } = candle;
@@ -140,11 +142,28 @@ class StreamClient {
     const serverTime = typeof message.serverTime === 'number' && Number.isFinite(message.serverTime)
       ? message.serverTime
       : null;
-    if (seconds === undefined || (serverTime !== null && (time as number) + seconds <= serverTime / 1000)) return;
+    if (closed) {
+      const { closeTime, volume, quoteVolume, tradeCount, takerBuyBaseVolume, takerBuyQuoteVolume } = candle;
+      if (![closeTime, volume].every((value) => typeof value === 'number' && Number.isFinite(value))) return;
+      const completed: Candle = { time: time as number, closeTime: closeTime as number, open: open as number, high: high as number, low: low as number,
+        close: close as number, volume: volume as number,
+        ...(typeof quoteVolume === 'number' ? { quoteVolume } : {}), ...(typeof tradeCount === 'number' ? { tradeCount } : {}),
+        ...(typeof takerBuyBaseVolume === 'number' ? { takerBuyBaseVolume } : {}), ...(typeof takerBuyQuoteVolume === 'number' ? { takerBuyQuoteVolume } : {}) };
+      for (const listener of this.listeners.get(symbol) ?? []) if (listener.timeframe === timeframe) listener.onCandle(completed, true);
+      return;
+    }
+    const providerCloseTime = typeof candle.closeTime === 'number' && Number.isFinite(candle.closeTime) ? candle.closeTime : undefined;
+    if (providerCloseTime === undefined && (seconds === undefined || (serverTime !== null && (time as number) + seconds <= serverTime / 1000))) return;
     // Streamed ticks carry no volume, so the forming bar is zero-volume and must not be drawn as volume.
-    const formed: Candle = { time: time as number, open: open as number, high: high as number, low: low as number, close: close as number, volume: 0 };
+    const formed: Candle = { time: time as number, ...(providerCloseTime === undefined ? {} : { closeTime: providerCloseTime }),
+      open: open as number, high: high as number, low: low as number, close: close as number,
+      volume: typeof candle.volume === 'number' && Number.isFinite(candle.volume) ? candle.volume : 0,
+      ...(typeof candle.quoteVolume === 'number' ? { quoteVolume: candle.quoteVolume } : {}),
+      ...(typeof candle.tradeCount === 'number' ? { tradeCount: candle.tradeCount } : {}),
+      ...(typeof candle.takerBuyBaseVolume === 'number' ? { takerBuyBaseVolume: candle.takerBuyBaseVolume } : {}),
+      ...(typeof candle.takerBuyQuoteVolume === 'number' ? { takerBuyQuoteVolume: candle.takerBuyQuoteVolume } : {}) };
     for (const listener of this.listeners.get(symbol) ?? []) {
-      if (listener.timeframe === timeframe) listener.onCandle(formed);
+      if (listener.timeframe === timeframe) listener.onCandle(formed, false);
     }
   }
 
@@ -154,7 +173,7 @@ class StreamClient {
 
   private sendSubscribe(symbol: string): void {
     const timeframes = [...new Set([...(this.listeners.get(symbol) ?? [])].map((listener) => listener.timeframe))]
-      .filter(supportsStreamTimeframe);
+      .filter((timeframe) => supportsStreamTimeframe(timeframe, [...(this.listeners.get(symbol) ?? [])].find((listener) => listener.timeframe === timeframe)?.provider));
     this.send({ type: 'subscribe', symbols: [symbol], timeframes });
   }
 
@@ -172,8 +191,9 @@ const streamClient = new StreamClient();
 export function subscribeStreamCandles(
   symbol: string,
   timeframe: Timeframe,
-  onCandle: (candle: Candle) => void,
+  provider: MarketDataProvider | undefined,
+  onCandle: (candle: Candle, closed: boolean) => void,
   onMode: (mode: StreamMode) => void,
 ): () => void {
-  return streamClient.subscribe(symbol, { timeframe, onCandle, onMode });
+  return streamClient.subscribe(symbol, { timeframe, provider, onCandle, onMode });
 }

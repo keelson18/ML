@@ -33,19 +33,32 @@ function forceSignal(side: 'buy' | 'sell', confidence = 0.99, extra?: { strategy
   });
 }
 
+function structuralCandles(side: 'buy' | 'sell'): Candle[] {
+  const sample = Array.from({ length: 100 }, (_, index) => {
+    const close = index === 60 ? (side === 'buy' ? 90 : 110) : index === 75 ? (side === 'buy' ? 120 : 80) : 100;
+    const time = Math.floor(Date.now() / 3_600_000) * 3600 - (100 - index) * 3600;
+    return { time, open: close, high: close + 1, low: close - 1, close, volume: 100 };
+  });
+  return sample;
+}
+
 afterEach(() => STRATEGY_REGISTRY.forEach((strategy, index) => { strategy.detect = originals[index]!; }));
 
 describe('master decision staged behavior', () => {
-  it('does not manufacture a rejected trade when a plan is absent', () => {
+  it('returns NO_TRADE with directional evidence when no structural plan is available', () => {
     forceSignal('buy');
     const result = masterDecisionEngine.analyze(context());
     expect(result.result.confidence).toBeGreaterThan(0.5);
     expect(result.result.confidencePct).toBeGreaterThan(50);
     expect(result.result.stages.riskApproval.status).toBe('approved');
-    expect(result.result.decision).toBe('BUY');
-    expect(result.result.entry).toBe(candles.at(-1)!.close);
-    expect(result.result.invalidation).toBeLessThan(result.result.entry!);
-    expect(result.result.targets?.[0]?.price).toBeGreaterThan(result.result.entry!);
+    expect(result.result.decision).toBe('NO_TRADE');
+    expect(result.result.entry).toBeUndefined();
+    expect(result.result.invalidation).toBeUndefined();
+    expect(result.result.targets).toBeUndefined();
+    expect(result.result.stages.finalDecision.reason).toContain('structural plan');
+    expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(false);
+    expect(result.result.decisionTrace.directionalSupport.buy.length).toBeGreaterThan(0);
+    expect(result.result.decisionTrace.finalAction.action).toBe('NO_TRADE');
   });
 
   it('keeps percentage conversion bounded and rounds half-up to one decimal', () => {
@@ -55,19 +68,29 @@ describe('master decision staged behavior', () => {
     expect(confidencePercentage(2)).toBe(100);
   });
 
-  it('returns SELL with mirrored fallback levels for bearish selected-strategy evidence', () => {
+  it('returns NO_TRADE for bearish evidence when structural levels are absent', () => {
     const bearishCandles = candles.map((candle, index) => {
       const close = 200 - index * 0.4;
       return { ...candle, open: close + 0.1, high: close + 0.3, low: close - 0.3, close };
     });
     forceSignal('sell', 0.99, undefined, bearishCandles);
     const result = masterDecisionEngine.analyze(context({ candles: bearishCandles }));
-    expect(result.result.decision).toBe('SELL');
-    expect(result.result.invalidation).toBeGreaterThan(result.result.entry!);
-    expect(result.result.targets?.[0]?.price).toBeLessThan(result.result.entry!);
+    expect(result.result.decision).toBe('NO_TRADE');
+    expect(result.result.invalidation).toBeUndefined();
   });
 
-  it('uses WATCH for a medium ML contradiction and suppresses levels', () => {
+  it.each(['buy', 'sell'] as const)('derives a %s plan from confirmed swing levels only when risk/reward is defensible', (side) => {
+    const sample = structuralCandles(side);
+    forceSignal(side, 0.99, undefined, sample);
+    const result = masterDecisionEngine.analyze(context({ candles: sample }));
+    expect(result.result.decision).toBe(side === 'buy' ? 'BUY' : 'SELL');
+    expect(result.result.entry).toBe(100);
+    expect(result.result.invalidation).toBe(side === 'buy' ? 89 : 111);
+    expect(result.result.targets).toEqual([{ price: side === 'buy' ? 121 : 79 }]);
+    expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(true);
+  });
+
+  it('maps a medium ML contradiction to NO_TRADE and suppresses levels', () => {
     forceSignal('buy');
     const result = masterDecisionEngine.analyze(context({ ml: {
       prediction: { pair: 'BTCUSD', timeframe: '1h', prediction: 'down', probability: 0.7, expected_move_pct: null,
@@ -75,7 +98,7 @@ describe('master decision staged behavior', () => {
         data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() },
       featureSnapshot: { rsi14: 0.6 }, datasetId: 'fixture-dataset',
     } }));
-    expect(result.result.decision).toBe('WATCH');
+    expect(result.result.decision).toBe('NO_TRADE');
     expect(result.result.contradictions.some((item) => item.includes('ML prediction'))).toBe(true);
     expect(result.result.entry).toBeUndefined();
     expect(result.result.targets).toBeUndefined();
@@ -104,6 +127,7 @@ describe('master decision staged behavior', () => {
     expect(result.result.entry).toBe(plan.zone.high);
     expect(result.result.invalidation).toBe(plan.invalidation);
     expect(result.result.targets).toEqual(plan.targets);
+    expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(true);
   });
 
   it('covers direction, plan, account-risk, and contradiction combinations without levels on non-actions', () => {
@@ -138,8 +162,8 @@ describe('master decision staged behavior', () => {
         const expectedDirection = bias === 'buy' ? 'BUY' : bias === 'sell' ? 'SELL' : undefined;
         if (!expectedDirection || accountState === 'blocked' || contradiction === 'high') {
           expect(result.result.decision).toBe('NO_TRADE');
-        } else if (contradiction === 'medium') {
-          expect(result.result.decision).toBe('WATCH');
+        } else if (contradiction === 'medium' || !hasPlan) {
+          expect(result.result.decision).toBe('NO_TRADE');
         } else {
           expect(result.result.decision).toBe(expectedDirection);
         }

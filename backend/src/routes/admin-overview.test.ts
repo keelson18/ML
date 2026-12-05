@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildServer } from '../server';
 import { config } from '../config';
 import { resetAdminOverviewCacheForTests } from './admin-overview';
+import { adminOverviewRoutes } from './admin-overview';
 
 const { getSupabaseClient, getSupabaseClientWithToken } = vi.hoisted(() => ({
   getSupabaseClient: vi.fn(),
@@ -26,6 +27,13 @@ const originalNodeEnv = process.env.NODE_ENV;
 const originalMassiveKey = config.massiveApiKey;
 const originalTwelveDataKey = config.twelveDataApiKey;
 
+async function buildOverviewTestApp() {
+  const { app } = buildServer();
+  // The legacy URL remains retired in buildServer; mount the handler locally to test its access rules.
+  await app.register(adminOverviewRoutes);
+  return app;
+}
+
 afterEach(() => {
   if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
   else process.env.NODE_ENV = originalNodeEnv;
@@ -45,7 +53,7 @@ describe('GET /api/v1/admin/overview', () => {
       },
       from: vi.fn((table: string) => queryBuilder(table, token === 'user-token' ? 'user' : 'admin')),
     }));
-    const { app } = buildServer();
+    const app = await buildOverviewTestApp();
     const anonymous = await app.inject('/api/v1/admin/overview');
     const regular = await app.inject({ url: '/api/v1/admin/overview', headers: { authorization: 'Bearer user-token' } });
     expect(anonymous.statusCode).toBe(401);
@@ -67,7 +75,7 @@ describe('GET /api/v1/admin/overview', () => {
       },
       from: vi.fn((table: string) => queryBuilder(table)),
     });
-    const { app } = buildServer();
+    const app = await buildOverviewTestApp();
     const response = await app.inject({ url: '/api/v1/admin/overview', headers: { authorization: 'Bearer admin-token' } });
     const body = response.json();
     expect(response.statusCode).toBe(200);
@@ -92,7 +100,7 @@ describe('GET /api/v1/admin/overview', () => {
       },
       from: vi.fn((table: string) => queryBuilder(table, 'user')),
     }));
-    const { app } = buildServer();
+    const app = await buildOverviewTestApp();
     const anonymous = await app.inject({ method: 'POST', url: '/api/v1/admin/overview/ledger/reverify', payload: { reason: 'Investigate ledger integrity' } });
     const regular = await app.inject({ method: 'POST', url: '/api/v1/admin/overview/ledger/reverify', headers: { authorization: 'Bearer user-token' }, payload: { reason: 'Investigate ledger integrity' } });
     expect(anonymous.statusCode).toBe(401);
@@ -110,7 +118,7 @@ describe('GET /api/v1/admin/overview', () => {
       },
       from: vi.fn((table: string) => queryBuilder(table)),
     });
-    const { app } = buildServer();
+    const app = await buildOverviewTestApp();
     const response = await app.inject({ method: 'POST', url: '/api/v1/admin/overview/ledger/reverify', headers: { authorization: 'Bearer admin-token' }, payload: { reason: 'Investigate ledger integrity' } });
     expect(response.statusCode).toBe(200);
     expect(rpc).toHaveBeenCalledWith('admin_reverify_paper_ledger', { p_actor_id: 'admin-user', p_reason: 'Investigate ledger integrity' });
@@ -129,7 +137,7 @@ describe('GET /api/v1/admin/overview', () => {
       from: vi.fn((table: string) => queryBuilder(table)),
       rpc: audit,
     });
-    const { app } = buildServer();
+    const app = await buildOverviewTestApp();
     const response = await app.inject({ method: 'POST', url: '/api/v1/admin/overview/ledger/reverify', headers: { authorization: 'Bearer admin-token' }, payload: { reason: 'Investigate ledger integrity' } });
     expect(response.statusCode).toBe(200);
     expect(rpc).toHaveBeenCalledWith('admin_reverify_paper_ledger', { p_actor_id: 'admin-user', p_reason: 'Investigate ledger integrity' });

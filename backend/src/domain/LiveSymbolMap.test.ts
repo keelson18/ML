@@ -18,7 +18,7 @@ describe('live symbol mapping', () => {
   });
 
   it('maps only symbols assigned to Twelve Data, including eligible crypto pairs', () => {
-    expect(twelveDataSymbol('BTCUSD')).toBe('BTC/USD');
+    expect(twelveDataSymbol('BTCUSD')).toBeUndefined();
     expect(twelveDataSymbol('BTCUSDT')).toBeUndefined();
   });
 });

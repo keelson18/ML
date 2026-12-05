@@ -10,7 +10,7 @@ import { mlIntelligenceEngine, type MLPredictionAnalysis } from './ml-engine';
 import { portfolioIntelligenceEngine, type PortfolioEngineContext } from './portfolio-engine';
 import { riskIntelligenceEngine, type RiskEngineContext } from './risk-engine';
 
-export type TradeDecisionType = 'BUY' | 'SELL' | 'HOLD' | 'WATCH' | 'NO_TRADE';
+export type TradeDecisionType = 'BUY' | 'SELL' | 'NO_TRADE';
 
 export interface DecisionEngineContext extends EngineContext {
   /** Informational market analysis must not load or imply a simulated account. */
@@ -49,7 +49,7 @@ export interface TradeDecision {
     setupDetection: { status: 'evaluated' | 'not_evaluated'; reason: string };
     entryConfirmation: { status: 'confirmed' | 'not_confirmed'; reason: string };
     riskApproval: { status: 'approved' | 'rejected' | 'not_applicable'; reasons: string[] };
-    finalDecision: { action: 'BUY' | 'SELL' | 'WATCH' | 'NO_TRADE'; reason: string };
+    finalDecision: { action: 'BUY' | 'SELL' | 'NO_TRADE'; reason: string };
   };
   confidence: number;
   confidencePct: number;
@@ -70,6 +70,19 @@ export interface TradeDecision {
   reasoning: string;
   explanation: string;
   engineVersions: Record<string, string>;
+  decisionTrace: {
+    marketContext: { trend: string; volatility: string; momentum: string; session: string; regime: string };
+    detectedPatterns: Array<{ name: string; direction: string; reason: string }>;
+    selectedStrategy: { id: string; name: string; version: string };
+    evaluatedStrategies: Array<{ id: string; name: string; version: string; contributed: boolean; reason: string }>;
+    strategyFailures: Array<{ id: string; name: string; reason: string }>;
+    directionalSupport: { buy: string[]; sell: string[] };
+    countedEvidence: Array<{ id: string; source: string; direction?: string; correlationGroup?: string; score?: number }>;
+    higherTimeframe: { available: false; reason: string };
+    conflicts: string[];
+    gates: Array<{ name: string; passed: boolean; reason: string }>;
+    finalAction: { action: TradeDecisionType; reason: string };
+  };
   timestamp: string;
 }
 
@@ -79,16 +92,6 @@ export const CONFIDENCE_ACTION_THRESHOLD = 0.55;
 
 export function confidencePercentage(confidence: number): number {
   return Math.floor(Math.min(1, Math.max(0, confidence)) * 1000 + 0.5) / 10;
-}
-
-function atr14(candles: DecisionEngineContext['candles']): number | undefined {
-  if (candles.length < 15) return undefined;
-  const ranges = candles.slice(-14).map((candle, index, sample) => {
-    const previousClose = index === 0 ? candles[candles.length - 15]!.close : sample[index - 1]!.close;
-    return Math.max(candle.high - candle.low, Math.abs(candle.high - previousClose), Math.abs(candle.low - previousClose));
-  });
-  const value = ranges.reduce((sum, range) => sum + range, 0) / ranges.length;
-  return Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 function signalScore(signals: Signal[]): { buy: number; sell: number } {
@@ -114,6 +117,23 @@ function directionalEvidence(signals: Signal[]): EngineEvidence[] {
       score: signal.confidence,
       explanation: signal.reason,
     }));
+}
+
+function structuralPlan(context: DecisionEngineContext, market: ReturnType<typeof analyzeMarketIntelligence>, direction: 'buy' | 'sell') {
+  const entry = context.candles.at(-1)?.close;
+  if (!entry || context.candleClosure !== 'verified_closed') return undefined;
+  const structure = market.structure.result;
+  const invalidation = direction === 'buy'
+    ? structure.lows.filter((point) => point.value < entry).sort((a, b) => b.value - a.value)[0]?.value
+    : structure.highs.filter((point) => point.value > entry).sort((a, b) => a.value - b.value)[0]?.value;
+  const target = direction === 'buy'
+    ? structure.highs.filter((point) => point.value > entry).sort((a, b) => a.value - b.value)[0]?.value
+    : structure.lows.filter((point) => point.value < entry).sort((a, b) => b.value - a.value)[0]?.value;
+  if (!invalidation || !target) return undefined;
+  const risk = Math.abs(entry - invalidation);
+  const reward = Math.abs(target - entry);
+  if (!(risk > 0) || reward / risk < context.risk.limits.minRiskReward) return undefined;
+  return { zone: { low: entry, high: entry }, invalidation, targets: [{ price: target }] };
 }
 
 export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
@@ -216,7 +236,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
     const strategyName = selectedStrategy.name;
     const riskApprovalReasons = [...new Set([...risk.result.violatedRules, ...portfolio.result.violatedRules])];
     const setupEvaluated = selectedScores.buy > 0 || selectedScores.sell > 0;
-    const suppliedPlan = context.tradePlan;
+    const suppliedPlan = context.tradePlan ?? (direction === 'buy' || direction === 'sell' ? structuralPlan(context, market, direction) : undefined);
     const validPlan = Boolean(suppliedPlan
       && Number.isFinite(suppliedPlan.zone.low) && Number.isFinite(suppliedPlan.zone.high)
       && suppliedPlan.zone.low > 0 && suppliedPlan.zone.high >= suppliedPlan.zone.low
@@ -224,42 +244,68 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       && suppliedPlan.targets.length > 0 && suppliedPlan.targets.every((target) => Number.isFinite(target.price) && target.price > 0)
       && (direction === 'buy' ? suppliedPlan.invalidation < suppliedPlan.zone.high && suppliedPlan.targets.every((target) => target.price > suppliedPlan.zone.high)
         : direction === 'sell' ? suppliedPlan.invalidation > suppliedPlan.zone.high && suppliedPlan.targets.every((target) => target.price < suppliedPlan.zone.high) : false));
-    const candleConfirmed = !suppliedPlan && context.candleClosure === 'verified_closed' && context.candles.length > 0;
-    const entryConfirmed = validPlan || candleConfirmed;
+    const entryConfirmed = validPlan && context.candleClosure === 'verified_closed';
     const setupReason = setupEvaluated ? `Selected strategy ${strategyName} produced ${direction} directional evidence.` : `Selected strategy ${strategyName} produced no directional bias.`;
-    const confirmationReason = validPlan ? 'A plan with a valid zone, invalidation, and target levels was supplied.'
-      : candleConfirmed ? 'Close-confirmed bias: the latest candle is verified closed; no executor trigger is implied.'
-        : 'Entry confirmation is unavailable because candle closure is not verified and no valid plan was supplied.';
+    const confirmationReason = validPlan && context.candleClosure === 'verified_closed'
+      ? 'A completed candle and a structurally supplied zone, invalidation, and target levels are available.'
+      : !validPlan ? 'No defensible structural entry, invalidation, and target plan is available.'
+        : 'The latest candle is not verified closed.';
     const accountRiskApproved = risk.result.accountApproved && portfolio.result.accountApproved;
     const proposalRiskApproved = risk.result.approved && portfolio.result.approved;
     const hardRejected = dataQualityBlocked || !accountRiskApproved || !proposalRiskApproved || hasHighContradiction;
     const directionForAction = direction === 'buy' ? 'BUY' : direction === 'sell' ? 'SELL' : undefined;
     const decision: TradeDecisionType = !hasDirectionalEvidence || hardRejected ? 'NO_TRADE'
-      : entryConfirmed && confidence >= CONFIDENCE_ACTION_THRESHOLD && !hasHighContradiction && !hasMediumContradiction && !strategyExecutionBlocked && proposalRiskApproved ? directionForAction ?? 'WATCH'
-        : 'WATCH';
+      : entryConfirmed && confidence >= CONFIDENCE_ACTION_THRESHOLD && !hasHighContradiction && !hasMediumContradiction && !strategyExecutionBlocked && proposalRiskApproved ? directionForAction ?? 'NO_TRADE'
+        : 'NO_TRADE';
     const finalReason = decision === 'BUY' || decision === 'SELL'
-      ? `${decision} recommendation: selected-strategy bias, closed-candle confirmation, risk approval, and confidence threshold passed.`
-      : decision === 'WATCH'
-        ? strategyExecutionBlocked ? `Watch ${direction}; the selected strategy reported an execution failure, so an action is withheld.`
-          : `Watch ${direction}; directional evidence exists, but confidence, confirmation, or a soft contradiction does not support an action.`
-        : dataQualityBlocked ? 'No trade: market data quality is blocked.'
+      ? `${decision} recommendation: selected-strategy evidence, completed-candle confirmation, a confirmed swing-level invalidation/target plan meeting the configured minimum risk/reward, risk approval, and confidence threshold passed.`
+      : dataQualityBlocked ? 'No trade: market data quality is blocked.'
           : hasHighContradiction ? 'No trade: a high-severity contradiction blocks the decision.'
             : !accountRiskApproved || !proposalRiskApproved ? `No trade: risk approval rejected. ${riskApprovalReasons.join(' ')}`
-              : `No trade: selected strategy ${strategyName} has no directional bias.`;
+              : strategyExecutionBlocked ? `No trade: a strategy detector failed. ${market.strategy.result.executionFailures.map((failure) => `${failure.strategy}: ${failure.message}`).join(' ')}`
+                : !hasDirectionalEvidence ? `No trade: selected strategy ${strategyName} has no directional bias.`
+                  : hasMediumContradiction ? 'No trade: opposing evidence prevents confirmation.'
+                    : !validPlan ? 'No trade: directional evidence lacks a defensible structural plan.'
+                      : !entryConfirmed ? 'No trade: the candle close is not confirmed.'
+                        : `No trade: confidence score ${confidencePercentage(confidence)}% is below the ${confidencePercentage(CONFIDENCE_ACTION_THRESHOLD)}% action threshold.`;
     const explanation = `${finalReason}${contradictions.length ? ` ${contradictions.join(' ')}` : ''}`;
+    const decisionTrace: TradeDecision['decisionTrace'] = {
+      marketContext: {
+        trend: market.context.result.trendState,
+        volatility: market.context.result.volatilityState,
+        momentum: market.context.result.momentumState,
+        session: market.context.result.sessionContext,
+        regime: market.regime.result.regime,
+      },
+      detectedPatterns: market.patterns.result.patterns.map((pattern) => ({ name: pattern.strategy, direction: pattern.side, reason: pattern.reason })),
+      selectedStrategy: { id: selectedStrategy.id, name: selectedStrategy.name, version: selectedStrategy.version },
+      evaluatedStrategies: market.strategy.result.evaluatedStrategies,
+      strategyFailures: market.strategy.result.executionFailures.map((failure) => ({ id: failure.strategyId, name: failure.strategy, reason: failure.message })),
+      directionalSupport: {
+        buy: signals.filter((signal) => signal.side === 'buy').map((signal) => `${signal.strategy}: ${signal.reason}`),
+        sell: signals.filter((signal) => signal.side === 'sell').map((signal) => `${signal.strategy}: ${signal.reason}`),
+      },
+      countedEvidence: evidence.map(({ id, source, direction: evidenceDirection, correlationGroup, score }) => ({ id, source, direction: evidenceDirection, correlationGroup, score })),
+      higherTimeframe: { available: false, reason: 'No aligned higher-timeframe series is currently passed to the master decision engine.' },
+      conflicts: contradictions,
+      gates: [
+        { name: 'data_quality', passed: !dataQualityBlocked, reason: dataQualityBlocked ? market.dataQuality.result.anomalies.join(' ') || 'Data quality requirements failed.' : 'Closed-candle data quality checks passed.' },
+        { name: 'strategy_execution', passed: !strategyExecutionBlocked, reason: strategyExecutionBlocked ? `${market.strategy.result.executionFailures.length} detector failure(s) were reported.` : 'Strategy detectors completed without errors.' },
+        { name: 'structural_plan', passed: validPlan, reason: validPlan ? 'Entry zone, invalidation, and target levels are directionally valid.' : 'A structural entry, invalidation, and target plan is missing or invalid.' },
+        { name: 'candle_confirmation', passed: context.candleClosure === 'verified_closed', reason: context.candleClosure === 'verified_closed' ? 'Latest analyzed candle is verified closed.' : 'Latest analyzed candle is not verified closed.' },
+        { name: 'risk', passed: accountRiskApproved && proposalRiskApproved, reason: riskApprovalReasons.join(' ') || (context.analysisOnly ? 'Account execution risk is not applicable to informational analysis.' : 'Risk checks passed.') },
+        { name: 'confidence', passed: confidence >= CONFIDENCE_ACTION_THRESHOLD, reason: `Score ${confidencePercentage(confidence)}%; action threshold ${confidencePercentage(CONFIDENCE_ACTION_THRESHOLD)}%.` },
+        { name: 'conflicts', passed: !hasHighContradiction && !hasMediumContradiction, reason: contradictions.join(' ') || 'No decision-blocking conflicts detected.' },
+      ],
+      finalAction: { action: decision, reason: finalReason },
+    };
     let entry: number | undefined;
     let invalidation: number | undefined;
     let targets: { price: number }[] | undefined;
-    if (decision === 'BUY' || decision === 'SELL') {
-      entry = validPlan ? context.tradePlan!.zone.high : context.candles.at(-1)!.close;
-      const atr = atr14(context.candles);
-      invalidation = validPlan ? context.tradePlan!.invalidation
-        : atr === undefined ? undefined : decision === 'BUY' ? entry - 1.5 * atr : entry + 1.5 * atr;
-      targets = validPlan ? context.tradePlan!.targets.map(({ price }) => ({ price }))
-        : invalidation === undefined ? undefined : [{ price: decision === 'BUY' ? entry + 3 * (entry - invalidation) : entry - 3 * (invalidation - entry) }];
-      if (!invalidation || !targets?.length || targets.some((target) => !Number.isFinite(target.price) || target.price <= 0)) {
-        entry = undefined; invalidation = undefined; targets = undefined;
-      }
+    if ((decision === 'BUY' || decision === 'SELL') && validPlan) {
+      entry = suppliedPlan!.zone.high;
+      invalidation = suppliedPlan!.invalidation;
+      targets = suppliedPlan!.targets.map(({ price }) => ({ price }));
     }
 
     const engineVersions: Record<string, string> = {
@@ -306,7 +352,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
         contradictionBlocked: confidenceResult.result.contradictionBlocked,
       },
       entry: decision === 'BUY' || decision === 'SELL' ? entry : undefined,
-      entryZone: decision === 'BUY' || decision === 'SELL' ? context.tradePlan?.zone : undefined,
+      entryZone: decision === 'BUY' || decision === 'SELL' ? suppliedPlan?.zone : undefined,
       invalidation: decision === 'BUY' || decision === 'SELL' ? invalidation : undefined,
       targets: decision === 'BUY' || decision === 'SELL' ? targets : undefined,
       strategy: strategyName,
@@ -315,6 +361,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       reasoning: reasoning.result.summary,
       explanation,
       engineVersions,
+      decisionTrace,
       timestamp: new Date().toISOString(),
     };
 

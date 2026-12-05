@@ -13,6 +13,12 @@ The application generates informational market analysis and signals. It does not
 5. Confirm `verify_intelligence_schema` succeeds. The backend starts its bounded worker only when the database schema is ready. The authenticated health response includes worker state, verified-market count, analysis and signal totals, last cycle, and errors.
 6. Inspect `/api/v1/signals` and `/api/v1/signals/:id` with an authenticated user. Signals and lifecycle/outcome rows are server-written; clients have read-only RLS access.
 
+## Dashboard decision analysis
+
+The dashboard posts its normalized, closed chart candles and monotonically increasing closed-series revision to the authenticated `/api/v1/decisions/analyze` endpoint. The endpoint validates the bounded snapshot and analyzes those exact candles; it does not fetch a second provider snapshot. Browser cancellation/revision guards and symbol, timeframe and completed-candle identity prevent late results from crossing chart selections; analyses are cached by authenticated user, symbol, timeframe, and completed candle to avoid duplicate work.
+
+The submitted candle payload is still untrusted client input. Structural validation and timestamp closure/freshness checks do not prove provider provenance cryptographically. Do not treat the informational output as a broker instruction. If the chart shows stale/offline data, the user-facing result must be considered degraded; no new decision should be presented as live.
+
 ## Pause, resume and failure handling
 
 Set `MARKET_INTELLIGENCE_ENABLED=false` and restart to stop new analysis cycles. Set it to `true` to resume after providers and schema are healthy. This switch affects market observation only; it does not change any execution mode or paper account state.

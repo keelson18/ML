@@ -36,7 +36,7 @@ describe('market availability probe', () => {
     const waits: number[] = [];
     const statuses = await probeAllMarkets(probeSymbols, async (ms) => { waits.push(ms); });
 
-    expect(statuses.find((market) => market.symbol === 'BTCUSD')).toMatchObject({ status: 'verified', provider: 'twelvedata', sourceInstrument: 'BTC/USD' });
+    expect(statuses.find((market) => market.symbol === 'BTCUSD')).toMatchObject({ status: 'verified', provider: 'binanceus', sourceInstrument: 'BTCUSD' });
     expect(statuses.find((market) => market.symbol === 'BTCUSD')?.timeframes?.map(({ timeframe, status }) => [timeframe, status])).toEqual(
       [...new Set([...traderConfig.HTF_TIMEFRAMES, traderConfig.SETUP_TIMEFRAME, ...traderConfig.TRIGGER_TIMEFRAMES, traderConfig.MGMT_TIMEFRAME])].map((timeframe) => [timeframe, 'verified']),
     );

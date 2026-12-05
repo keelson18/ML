@@ -8,6 +8,7 @@ import { readJsonSafe } from '../../../shared/http';
 import { ProviderBackoff, type ProviderBackoffSnapshot } from './providerBackoff';
 import { candleSeconds, selectClosedCandles } from '../trader/candle-math';
 import { traderConfig } from '../trader/config';
+import { fetchBinanceUsCandles, fetchBinanceUsTicker, getBinanceUsDiagnostics, getBinanceUsMarket, getBinanceUsMarkets } from './binanceUsMarketData';
 import { evaluateMarketSession, filterClosedSessionCandles } from '../trader/sessions';
 
 // Provider base URLs — configurable via env for testing overrides
@@ -59,6 +60,8 @@ export function getProviderBackoffSnapshots(): { massive: ProviderBackoffSnapsho
   return { massive: massiveBackoff.snapshot(), twelveData: twelveDataBackoff.snapshot() };
 }
 
+export { getBinanceUsDiagnostics, fetchBinanceUsTicker, getBinanceUsMarket, getBinanceUsMarkets };
+
 export function resetProviderBackoffsForTests(): void {
   massiveBackoff = new ProviderBackoff();
   twelveDataBackoff = new ProviderBackoff();
@@ -67,6 +70,12 @@ export function resetProviderBackoffsForTests(): void {
 export function clearMarketDataCache(): void {
   marketDataCache.clear();
   inFlightMarketRequests.clear();
+}
+
+async function resolveMarketDataInstrument(symbol: string): Promise<Market | undefined> {
+  const configured = getMarket(symbol);
+  if (configured?.provider === 'binanceus') return getBinanceUsMarket(symbol);
+  return configured ?? getBinanceUsMarket(symbol);
 }
 
 export function getCachedCandleFreshness(symbols: string[], timeframes: Timeframe[], staleMultiplier: number) {
@@ -100,7 +109,7 @@ export async function probeMarketData(canonicalSymbol: string, timeframe: Timefr
   provider: string;
   sourceInstrument: string;
 }> {
-  const instrument = getMarket(canonicalSymbol);
+  const instrument = await resolveMarketDataInstrument(canonicalSymbol);
   if (!instrument) throw new Error('Market probe is not configured for this instrument.');
   const support = providerSupport(instrument);
   if (!support.supported || !support.provider || !support.sourceSymbol) throw new Error(`Market probe is not configured for this instrument. ${support.reason}`);
@@ -193,7 +202,7 @@ export function fetchMarketData(canonicalSymbol: string, timeframe: Timeframe, l
 // Historical requests use explicit provider date bounds and reject incomplete pagination rather than returning a truncated series.
 export async function fetchHistoricalMarketData(canonicalSymbol: string, timeframe: Timeframe, startMs: number, endMs: number): Promise<MarketDataSeries> {
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs >= endMs) throw new Error('Historical market data range is invalid.');
-  const configuredInstrument = getMarket(canonicalSymbol);
+  const configuredInstrument = await resolveMarketDataInstrument(canonicalSymbol);
   if (!configuredInstrument) throw new Error(`Unknown canonical instrument: ${canonicalSymbol}`);
   const support = providerSupport(configuredInstrument);
   if (!support.supported || !support.provider || !support.sourceSymbol) throw new Error(`No supported market-data adapter is available for ${canonicalSymbol}.`);
@@ -202,7 +211,9 @@ export async function fetchHistoricalMarketData(canonicalSymbol: string, timefra
     sourceSymbol: support.sourceSymbol };
   const raw = instrument.provider === 'massive'
     ? await fetchMassiveHistoricalCandles(instrument, timeframe, startMs, endMs)
-    : await fetchTwelveDataHistoricalCandles(instrument, timeframe, startMs, endMs);
+    : instrument.provider === 'binanceus'
+      ? await fetchBinanceUsHistoricalCandles(instrument.sourceSymbol!, timeframe, startMs, endMs)
+      : await fetchTwelveDataHistoricalCandles(instrument, timeframe, startMs, endMs);
   const candles = filterClosedSessionCandles(instrument, timeframe, selectClosedCandles(raw, timeframe, Date.now(), traderConfig.CLOSE_GRACE_MS));
   validateCandles(candles, instrument, timeframe);
   if (!candles.length) throw new Error(`No historical candles are available for ${canonicalSymbol}.`);
@@ -282,6 +293,24 @@ async function fetchTwelveDataHistoricalCandles(instrument: Market, timeframe: T
     .map((bar) => [bar.time, bar])).values()].sort((left, right) => left.time - right.time);
 }
 
+async function fetchBinanceUsHistoricalCandles(symbol: string, timeframe: Timeframe, startMs: number, endMs: number): Promise<Candle[]> {
+  const candles: Candle[] = [];
+  let cursor = startMs;
+  let pages = 0;
+  while (cursor < endMs) {
+    if (++pages > 1000) throw new Error('Binance.US historical pagination exceeded the supported request size.');
+    const page = await fetchBinanceUsCandles(symbol, timeframe, 1000, cursor, endMs);
+    if (!page.length) break;
+    candles.push(...page);
+    if (page.length < 1000) break;
+    const nextCursor = (page.at(-1)!.closeTime ?? page.at(-1)!.time) * 1000 + 1000;
+    if (nextCursor <= cursor) throw new Error('Binance.US historical pagination did not advance.');
+    cursor = nextCursor;
+  }
+  return [...new Map(candles.filter((candle) => candle.time * 1000 >= startMs && candle.time * 1000 <= endMs)
+    .map((candle) => [candle.time, candle])).values()].sort((left, right) => left.time - right.time);
+}
+
 // A slower, older in-flight request must not displace a newer cached series. Prefer the
 // latest candle time (fetchedAt is stamped on completion, so it favours late arrivals)
 // and use fetchedAt only to break ties.
@@ -319,7 +348,7 @@ function evictOldestCacheEntries(): void {
 }
 
 async function fetchMarketDataUncoalesced(canonicalSymbol: string, timeframe: Timeframe, limit: number): Promise<MarketDataSeries> {
-  const configuredInstrument = getMarket(canonicalSymbol);
+  const configuredInstrument = await resolveMarketDataInstrument(canonicalSymbol);
   if (!configuredInstrument) throw new Error(`Unknown canonical instrument: ${canonicalSymbol}`);
   const support = providerSupport(configuredInstrument);
   if (!support.supported || !support.provider || !support.sourceSymbol) {
@@ -403,6 +432,7 @@ async function fetchMarketDataUncoalesced(canonicalSymbol: string, timeframe: Ti
 async function fetchFromProvider(instrument: Market, timeframe: Timeframe, requestedLimit: number): Promise<Candle[]> {
   const sourceSymbol = instrument.sourceSymbol;
   if (!sourceSymbol) throw new Error(`No source symbol is configured for ${instrument.canonicalSymbol}.`);
+  if (instrument.provider === 'binanceus') return fetchBinanceUsCandles(sourceSymbol, timeframe, requestedLimit);
 
   if (instrument.provider === 'massive') {
     const apiKey = config.massiveApiKey;

@@ -82,11 +82,12 @@ describe('authenticated backend responses', () => {
     expect(new Headers(init?.headers).has('Content-Type')).toBe(false);
   });
 
-  it('asks the server to load decision candles instead of sending client candles', async () => {
+  it('sends the chart candle snapshot and revision to the authenticated decision endpoint', async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ decision: { result: { decision: 'NO_TRADE' } } }), { status: 200 }));
-    await expect(requestBackendDecision('BTCUSD', '1h')).resolves.toEqual({ decision: 'NO_TRADE' });
+    const candles = [{ time: 1_700_000_000, open: 10, high: 12, low: 9, close: 11, volume: 3 }];
+    await requestBackendDecision('BTCUSD', '1h', candles, 7);
     const [path, init] = fetchMock.mock.calls[0] ?? [];
     expect(path).toBe('/api/v1/decisions/analyze');
-    expect(JSON.parse(String(init?.body))).toEqual({ symbol: 'BTCUSD', timeframe: '1h' });
+    expect(JSON.parse(String(init?.body))).toEqual({ symbol: 'BTCUSD', timeframe: '1h', candles, seriesRevision: 7 });
   });
 });

@@ -25,8 +25,8 @@ describe('crypto market universe', () => {
   it('configures every crypto market with a provider and source instrument', () => {
     const cryptoMarkets = MARKET_UNIVERSE.filter((m) => m.marketType === 'crypto');
     expect(cryptoMarkets.length).toBeGreaterThan(0);
-    expect(cryptoMarkets.every((m) => ['massive', 'twelvedata'].includes(m.provider) && Boolean(m.sourceSymbol))).toBe(true);
-    expect(cryptoMarkets.find((market) => market.symbol === 'BTCUSD')).toMatchObject({ provider: 'twelvedata', sourceSymbol: 'BTC/USD' });
+    expect(cryptoMarkets.every((m) => ['massive', 'twelvedata', 'binanceus'].includes(m.provider) && Boolean(m.sourceSymbol))).toBe(true);
+    expect(cryptoMarkets.find((market) => market.symbol === 'BTCUSD')).toMatchObject({ provider: 'binanceus', sourceSymbol: 'BTCUSD' });
   });
 
   it('hides confirmed unavailable markets from market pickers but retains unknown markets', () => {
@@ -113,7 +113,7 @@ describe('registry integrity', () => {
   it('does not advertise a provider adapter that is not implemented', () => {
     for (const market of MARKET_UNIVERSE.filter((candidate) => candidate.isActive)) {
       expect({ symbol: market.symbol, supported: providerAdapterFor(market.provider) !== null })
-        .toEqual({ symbol: market.symbol, supported: ['massive', 'twelvedata'].includes(market.provider) });
+        .toEqual({ symbol: market.symbol, supported: ['massive', 'twelvedata', 'binanceus'].includes(market.provider) });
     }
   });
 });

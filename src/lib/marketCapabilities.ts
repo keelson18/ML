@@ -3,11 +3,37 @@ import type { Market, MarketType } from './types';
 // Single authority for what an instrument can actually do. Every consumer (provider services,
 // planner, risk, autonomy, UI) must ask these helpers instead of assuming crypto-only behaviour.
 
-export type ProviderAdapterId = 'massive' | 'twelvedata';
+export type ProviderAdapterId = 'massive' | 'twelvedata' | 'binanceus';
+export interface ProviderCapabilities {
+  assetClasses: readonly MarketType[];
+  symbolDiscovery: boolean;
+  historicalCandles: boolean;
+  liveStream: boolean;
+  latestPrice: boolean;
+  tickerStatistics: boolean;
+  bestBidAsk: boolean;
+  session: 'continuous' | 'exchange-calendar' | 'both';
+  timeframes: readonly string[];
+  limitations: readonly string[];
+}
+
+export const PROVIDER_CAPABILITIES: Readonly<Record<ProviderAdapterId, ProviderCapabilities>> = {
+  massive: { assetClasses: ['crypto', 'index', 'stock'], symbolDiscovery: false, historicalCandles: true,
+    liveStream: false, latestPrice: false, tickerStatistics: false, bestBidAsk: false, session: 'both',
+    timeframes: ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'], limitations: ['Requires a server-side MASSIVE_API_KEY.'] },
+  twelvedata: { assetClasses: ['crypto', 'forex', 'commodity'], symbolDiscovery: false, historicalCandles: true,
+    liveStream: true, latestPrice: false, tickerStatistics: false, bestBidAsk: false, session: 'both',
+    timeframes: ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'], limitations: ['3m candles are aggregated from 1m bars.', 'Live feed requires a server-side TWELVEDATA_API_KEY and LIVE_FEED_ENABLED=true.'] },
+  binanceus: { assetClasses: ['crypto'], symbolDiscovery: true, historicalCandles: true,
+    liveStream: true, latestPrice: true, tickerStatistics: true, bestBidAsk: true, session: 'continuous',
+    timeframes: ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'],
+    limitations: ['USD-quoted Spot pairs only; USDT and USDC pairs are excluded.', 'Live stream requires LIVE_FEED_ENABLED=true.'] },
+};
 
 const PROVIDER_ADAPTERS: Readonly<Record<string, ProviderAdapterId>> = {
   massive: 'massive',
   twelvedata: 'twelvedata',
+  binanceus: 'binanceus',
 };
 
 export function providerAdapterFor(provider: string | undefined): ProviderAdapterId | null {
@@ -25,6 +51,7 @@ export function resolveSourceSymbol(market: Market): string | null {
   const adapter = providerAdapterFor(market.provider);
   if (!adapter) return null;
   if (market.sourceSymbol) return market.sourceSymbol;
+  if (adapter === 'binanceus') return market.marketType === 'crypto' && market.quoteAsset === 'USD' && market.symbol.endsWith('USD') ? market.symbol : null;
   if (adapter === 'twelvedata') {
     if (market.marketType === 'crypto' && market.quoteAsset === 'USD') return `${market.baseAsset}/USD`;
     if (market.marketType === 'forex' || market.marketType === 'commodity') return `${market.baseAsset}/${market.quoteAsset}`;
@@ -112,6 +139,7 @@ export function supportsTimeframe(market: Market, timeframe: string): boolean {
   const adapter = providerAdapterFor(market.provider);
   if (!adapter) return false;
   // Twelve Data has no native 3m interval; the shared service aggregates it from 1m bars.
+  if (adapter === 'binanceus') return ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'].includes(timeframe);
   if (timeframe === '3m') return true;
   if (market.supportedTimeframes) return market.supportedTimeframes.includes(timeframe);
   return true;
