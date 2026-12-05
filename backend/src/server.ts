@@ -113,9 +113,7 @@ export function buildServer() {
   void app.register(newsRoutes);
   void app.register(personalDataRoutes);
   void app.register(learningResearchRoutes);
-  if (config.liveFeed.enabled) registerLiveStream(app, allowedOrigins());
-  else app.post('/api/v1/stream/ticket', { preHandler: app.requireAuth }, async (_request, reply) =>
-    reply.code(503).send({ error: 'Live streaming is disabled.' }));
+  registerLiveStream(app, allowedOrigins());
   const healthResponse = async () => ({
     status: 'ok', service: 'quantum-api', autonomy: scheduler.getSnapshot(), schema: await readSchemaHealth(),
   });

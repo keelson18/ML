@@ -63,7 +63,7 @@ export const adminOverviewSchema = z.object({
     backoffUntil: z.string().nullable(), last429At: z.string().nullable(),
   }).strict()),
   feeds: z.array(z.object({
-    feed: z.enum(['Twelve Data']), ...healthTileSchema.shape,
+    feed: z.enum(['Twelve Data', 'Binance.US']), ...healthTileSchema.shape,
     subscribedSymbols: z.number().int().nonnegative(), connectedClients: z.number().int().nonnegative(), droppedUpdates: z.number().int().nonnegative(),
     reconnects: z.number().int().nonnegative(), gaps: z.number().int().nonnegative(), lastTickAgeMs: z.number().int().nonnegative().nullable(),
   }).strict()),

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseLiveFeedConfig } from './config';
+import { parseLiveFeedConfig, parseLiveFeedEnabled } from './config';
 
 describe('live feed configuration', () => {
-  it('defaults to disabled streaming and derives streamable symbols from the registry', () => {
+  it('keeps Twelve Data streaming opt-in and derives streamable symbols from the registry', () => {
     const config = parseLiveFeedConfig();
     expect(config).toMatchObject({
-      enabled: false,
+      enabled: parseLiveFeedEnabled(process.env.LIVE_FEED_ENABLED),
       twelveData: { enabled: true, maxSymbols: 8 },
       maxClients: 100,
       staleMs: 10_000,

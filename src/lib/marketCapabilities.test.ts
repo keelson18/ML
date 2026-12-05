@@ -24,7 +24,7 @@ function market(symbol: string) {
 describe('provider capability resolution', () => {
   it('maps every asset class to a real provider adapter and source symbol', () => {
     expect(providerSupport(market('BTCUSD'))).toMatchObject({ supported: true, provider: 'binanceus', sourceSymbol: 'BTCUSD' });
-    expect(providerSupport(market('ETHUSD'))).toMatchObject({ supported: true, provider: 'massive', sourceSymbol: 'X:ETHUSD' });
+    expect(providerSupport(market('ETHUSD'))).toMatchObject({ supported: true, provider: 'binanceus', sourceSymbol: 'ETHUSD' });
     expect(providerSupport(market('XAUUSD'))).toMatchObject({ supported: true, provider: 'twelvedata', sourceSymbol: 'XAU/USD' });
     expect(providerSupport(market('EURUSD'))).toMatchObject({ supported: true, provider: 'twelvedata', sourceSymbol: 'EUR/USD' });
     expect(providerSupport(market('SPX500'))).toMatchObject({ supported: true, provider: 'massive', sourceSymbol: 'I:SPX' });

@@ -201,7 +201,7 @@ describe('Fastify security headers', () => {
     await app.close();
   });
 
-  it('returns a clear authenticated response when live streaming is disabled', async () => {
+  it('keeps Binance stream tickets available when the credentialed Twelve Data stream is disabled', async () => {
     process.env.NODE_ENV = 'test';
     config.liveFeed.enabled = false;
     const { app } = buildServer();
@@ -214,8 +214,8 @@ describe('Fastify security headers', () => {
     });
 
     expect(unauthenticated.statusCode).toBe(401);
-    expect(response.statusCode).toBe(503);
-    expect(response.json()).toEqual({ error: 'Live streaming is disabled.' });
+    expect(response.statusCode).toBe(200);
+    expect(typeof response.json().ticket).toBe('string');
     await app.close();
   });
 

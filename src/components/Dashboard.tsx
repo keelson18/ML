@@ -163,7 +163,8 @@ export default function Dashboard() {
       if (discoveryResult.status === 'fulfilled') setDiscoveredMarkets(discoveryResult.value);
       setMarketAvailability(records);
       setAvailabilityRevision((revision) => revision + 1);
-      setSymbol((current) => records.find((record) => record.symbol === current)?.status === 'unavailable'
+      setSymbol((current) => !getMarket(current)
+        || records.find((record) => record.symbol === current)?.status === 'unavailable'
         ? getMarketsByType(marketType)[0]?.symbol ?? current
         : current);
     }).catch(() => undefined);

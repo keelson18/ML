@@ -16,7 +16,7 @@ export function parseAutonomousTradingEnabled(value: string | undefined): boolea
   return parsed.data === 'true';
 }
 
-// Live market streaming stays off unless the server receives an explicit validated opt-in.
+// Credentialed Twelve Data streaming stays off unless explicitly enabled. Binance.US public crypto streams are independent.
 export function parseLiveFeedEnabled(value: string | undefined): boolean {
   const parsed = z.enum(['true', 'false']).safeParse(value ?? 'false');
   if (!parsed.success) throw new Error('LIVE_FEED_ENABLED must be either true or false.');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMarketPrice, MARKET_UNIVERSE, getDiscoverableMarkets, getMarket, getMarketsByType, getPaperTradableMarkets, getSupportedProductMarkets, getTrackedMarkets, isSupportedProductMarket, setMarketAvailability } from './markets';
+import { formatMarketPrice, MARKET_UNIVERSE, clearDiscoveredMarkets, getDiscoverableMarkets, getMarket, getMarketsByType, getPaperTradableMarkets, getSupportedProductMarkets, getTrackedMarkets, isSupportedProductMarket, setDiscoveredMarkets, setMarketAvailability } from './markets';
 import { providerAdapterFor, providerSupport } from './marketCapabilities';
 
 describe('market price formatting', () => {
@@ -25,8 +25,17 @@ describe('crypto market universe', () => {
   it('configures every crypto market with a provider and source instrument', () => {
     const cryptoMarkets = MARKET_UNIVERSE.filter((m) => m.marketType === 'crypto');
     expect(cryptoMarkets.length).toBeGreaterThan(0);
-    expect(cryptoMarkets.every((m) => ['massive', 'twelvedata', 'binanceus'].includes(m.provider) && Boolean(m.sourceSymbol))).toBe(true);
+    expect(cryptoMarkets.every((m) => m.provider === 'binanceus' && Boolean(m.sourceSymbol))).toBe(true);
     expect(cryptoMarkets.find((market) => market.symbol === 'BTCUSD')).toMatchObject({ provider: 'binanceus', sourceSymbol: 'BTCUSD' });
+  });
+
+  it('uses exchange discovery as the active crypto list and hides unlisted predefined pairs', () => {
+    const btc = MARKET_UNIVERSE.find((market) => market.symbol === 'BTCUSD')!;
+    const listed = { ...btc, label: 'BTC/USD' };
+    setDiscoveredMarkets([listed]);
+    expect(getMarketsByType('crypto').map(({ symbol }) => symbol)).toEqual(['BTCUSD']);
+    expect(getMarket('ETHUSD')).toBeUndefined();
+    clearDiscoveredMarkets();
   });
 
   it('hides confirmed unavailable markets from market pickers but retains unknown markets', () => {

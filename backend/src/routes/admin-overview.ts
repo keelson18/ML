@@ -122,7 +122,8 @@ export async function buildAdminOverview(): Promise<AdminOverview> {
   const liveFeeds = getLiveFeedDiagnostics();
   const feeds: AdminOverview['feeds'] = liveFeeds?.map((item) => {
     const status: HealthStatus = item.status === 'connected' ? 'ok' : item.status === 'reconnecting' ? 'degraded' : 'down';
-    return { feed: 'Twelve Data', ...tile(status, `Feed is ${item.status}.`, checkedAt), subscribedSymbols: item.subscribedSymbols, connectedClients: item.connectedClients, droppedUpdates: item.droppedUpdates, reconnects: item.reconnects, gaps: item.gaps, lastTickAgeMs: item.lastTickAt === null ? null : Math.max(0, Date.now() - item.lastTickAt) };
+    const feedName = item.feed === 'binanceus' ? 'Binance.US' : 'Twelve Data';
+    return { feed: feedName, ...tile(status, `Feed is ${item.status}.`, checkedAt), subscribedSymbols: item.subscribedSymbols, connectedClients: item.connectedClients, droppedUpdates: item.droppedUpdates, reconnects: item.reconnects, gaps: item.gaps, lastTickAgeMs: item.lastTickAt === null ? null : Math.max(0, Date.now() - item.lastTickAt) };
   }) ?? [];
   if (!feeds.some((item) => item.feed === 'Twelve Data')) feeds.push({ feed: 'Twelve Data', ...fallback(config.liveFeed.enabled ? 'Twelve Data feed diagnostics are unavailable.' : 'Live feed is disabled.'), subscribedSymbols: 0, connectedClients: 0, droppedUpdates: 0, reconnects: 0, gaps: 0, lastTickAgeMs: null });
   const ledgerWithAccounting = { hashChain: ledger.hashChain, accounting: { ...tile(accounting.status, accounting.reason, checkedAt), checkedAccounts: accounting.checkedAccounts, brokenAccounts: accounting.brokenAccounts } };

@@ -16,7 +16,7 @@ export async function marketRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/market/providers', { preHandler: app.requireAdmin }, async () => {
     const binance = await getBinanceUsDiagnostics();
     return { providers: PROVIDER_CAPABILITIES, binanceUs: { ...binance,
-      liveStreamEnabled: config.liveFeed.enabled,
+      liveStreamEnabled: true,
       liveStream: getLiveFeedDiagnostics()?.find((feed) => feed.feed === 'binanceus') ?? { status: 'disabled', lastTickAt: null },
     } };
   });

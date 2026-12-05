@@ -17,8 +17,8 @@ export function getLiveFeedDiagnostics() {
 export function registerLiveStream(app: FastifyInstance, allowedOrigins: readonly string[]): void {
   const live = config.liveFeed;
   const twelveDataFeed = live.enabled ? configuredTwelveDataFeed(live.twelveData.maxSymbols, live.staleMs) : undefined;
-  // One server-owned Twelve Data feed shares the process-level gateway and stays off unless opted in.
-  const feeds: LiveFeed[] = live.enabled ? [new BinanceUsFeed(), ...(twelveDataFeed ? [twelveDataFeed] : [])] : [];
+  // Binance.US is public and streams selected crypto pairs. Twelve Data stays opt-in and server-keyed.
+  const feeds: LiveFeed[] = [new BinanceUsFeed(), ...(twelveDataFeed ? [twelveDataFeed] : [])];
   const tickets = new TicketStore(live.gateway.ticketTtlMs);
   const gateway = new StreamGateway({
     feeds,

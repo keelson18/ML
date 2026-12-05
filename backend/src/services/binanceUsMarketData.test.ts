@@ -7,12 +7,13 @@ describe('Binance.US market data adapter', () => {
   it('discovers exact active USD Spot pairs from exchange metadata', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ symbols: [
       { symbol: 'BTCUSD', status: 'TRADING', baseAsset: 'BTC', quoteAsset: 'USD', isSpotTradingAllowed: true },
+      { symbol: 'ETHUSD', status: 'TRADING', baseAsset: 'ETH', quoteAsset: 'USD', isSpotTradingAllowed: true },
       { symbol: 'ETHUSDT', status: 'TRADING', baseAsset: 'ETH', quoteAsset: 'USDT', isSpotTradingAllowed: true },
       { symbol: 'OLDUSD', status: 'BREAK', baseAsset: 'OLD', quoteAsset: 'USD', isSpotTradingAllowed: true },
       { symbol: 'NOUSD', status: 'TRADING', baseAsset: 'NO', quoteAsset: 'USD', isSpotTradingAllowed: false },
     ] }), { status: 200 })));
     const markets = await getBinanceUsMarkets();
-    expect(markets.map(({ symbol }) => symbol)).toEqual(['BTCUSD']);
+    expect(markets.map(({ symbol }) => symbol)).toEqual(['BTCUSD', 'ETHUSD']);
     expect(await getBinanceUsMarket('BTCUSDT')).toBeUndefined();
     expect(markets[0]).toMatchObject({ symbol: 'BTCUSD', sourceSymbol: 'BTCUSD', quoteAsset: 'USD', provider: 'binanceus' });
   });

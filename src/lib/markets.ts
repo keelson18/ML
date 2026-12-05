@@ -2,38 +2,53 @@ import type { Market, MarketType } from './types';
 import { isProviderSupportedMarket, marketTypeLabel, paperSettlementEligible, providerSupport, settlementCurrency } from './marketCapabilities';
 
 const discoveredMarkets = new Map<string, Market>();
+let binanceDiscoveryCompleted = false;
 export function setDiscoveredMarkets(markets: Market[]): void {
   discoveredMarkets.clear();
+  binanceDiscoveryCompleted = true;
   for (const market of markets) {
     if (market.marketType === 'crypto' && market.provider === 'binanceus' && market.quoteAsset === 'USD'
       && market.isActive && /^[A-Z0-9]{2,20}$/.test(market.symbol)) discoveredMarkets.set(market.symbol, market);
   }
 }
 
+export function clearDiscoveredMarkets(): void {
+  discoveredMarkets.clear();
+  binanceDiscoveryCompleted = false;
+}
+
+function currentMarketUniverse(): Market[] {
+  const configured = MARKET_UNIVERSE.filter((market) => market.provider !== 'binanceus'
+    || !binanceDiscoveryCompleted || discoveredMarkets.has(market.symbol));
+  const bySymbol = new Map(configured.map((market) => [market.symbol, market]));
+  for (const market of discoveredMarkets.values()) bySymbol.set(market.symbol, market);
+  return [...bySymbol.values()];
+}
+
 // Full market universe — single source of truth for all instruments
 export const MARKET_UNIVERSE: Market[] = [
   // ---- Crypto (USD-settled; providers are instrument-specific) ----
   { symbol: 'BTCUSD', canonicalSymbol: 'BTCUSD', sourceSymbol: 'BTCUSD', id: 'crypto-btc-usd', baseAsset: 'BTC', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'BTC/USD', provider: 'binanceus', category: 'Major', isActive: true },
-  { symbol: 'ETHUSD', canonicalSymbol: 'ETHUSD', sourceSymbol: 'X:ETHUSD', id: 'crypto-eth-usd', baseAsset: 'ETH', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'ETH/USD', provider: 'massive', category: 'Major', isActive: true },
-  { symbol: 'SOLUSD', canonicalSymbol: 'SOLUSD', sourceSymbol: 'X:SOLUSD', id: 'crypto-sol-usd', baseAsset: 'SOL', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'SOL/USD', provider: 'massive', category: 'Major', isActive: true },
-  { symbol: 'XRPUSD', canonicalSymbol: 'XRPUSD', sourceSymbol: 'X:XRPUSD', id: 'crypto-xrp-usd', baseAsset: 'XRP', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'XRP/USD', provider: 'massive', category: 'Major', isActive: true },
-  { symbol: 'BNBUSD', canonicalSymbol: 'BNBUSD', sourceSymbol: 'X:BNBUSD', id: 'crypto-bnb-usd', baseAsset: 'BNB', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'BNB/USD', provider: 'massive', category: 'Major', isActive: true },
-  { symbol: 'ADAUSD', canonicalSymbol: 'ADAUSD', sourceSymbol: 'X:ADAUSD', id: 'crypto-ada-usd', baseAsset: 'ADA', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'ADA/USD', provider: 'massive', category: 'Major', isActive: true },
-  { symbol: 'DOGEUSD', canonicalSymbol: 'DOGEUSD', sourceSymbol: 'X:DOGEUSD', id: 'crypto-doge-usd', baseAsset: 'DOGE', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'DOGE/USD', provider: 'massive', category: 'Major', isActive: true },
-  { symbol: 'AVAXUSD', canonicalSymbol: 'AVAXUSD', sourceSymbol: 'X:AVAXUSD', id: 'crypto-avax-usd', baseAsset: 'AVAX', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'AVAX/USD', provider: 'massive', category: 'Altcoin', isActive: true },
-  { symbol: 'LINKUSD', canonicalSymbol: 'LINKUSD', sourceSymbol: 'X:LINKUSD', id: 'crypto-link-usd', baseAsset: 'LINK', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'LINK/USD', provider: 'massive', category: 'Altcoin', isActive: true },
-  { symbol: 'DOTUSD', canonicalSymbol: 'DOTUSD', sourceSymbol: 'X:DOTUSD', id: 'crypto-dot-usd', baseAsset: 'DOT', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'DOT/USD', provider: 'massive', category: 'Altcoin', isActive: true },
+  { symbol: 'ETHUSD', canonicalSymbol: 'ETHUSD', sourceSymbol: 'ETHUSD', id: 'crypto-eth-usd', baseAsset: 'ETH', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'ETH/USD', provider: 'binanceus', category: 'Major', isActive: true },
+  { symbol: 'SOLUSD', canonicalSymbol: 'SOLUSD', sourceSymbol: 'SOLUSD', id: 'crypto-sol-usd', baseAsset: 'SOL', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'SOL/USD', provider: 'binanceus', category: 'Major', isActive: true },
+  { symbol: 'XRPUSD', canonicalSymbol: 'XRPUSD', sourceSymbol: 'XRPUSD', id: 'crypto-xrp-usd', baseAsset: 'XRP', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'XRP/USD', provider: 'binanceus', category: 'Major', isActive: true },
+  { symbol: 'BNBUSD', canonicalSymbol: 'BNBUSD', sourceSymbol: 'BNBUSD', id: 'crypto-bnb-usd', baseAsset: 'BNB', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'BNB/USD', provider: 'binanceus', category: 'Major', isActive: true },
+  { symbol: 'ADAUSD', canonicalSymbol: 'ADAUSD', sourceSymbol: 'ADAUSD', id: 'crypto-ada-usd', baseAsset: 'ADA', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'ADA/USD', provider: 'binanceus', category: 'Major', isActive: true },
+  { symbol: 'DOGEUSD', canonicalSymbol: 'DOGEUSD', sourceSymbol: 'DOGEUSD', id: 'crypto-doge-usd', baseAsset: 'DOGE', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'DOGE/USD', provider: 'binanceus', category: 'Major', isActive: true },
+  { symbol: 'AVAXUSD', canonicalSymbol: 'AVAXUSD', sourceSymbol: 'AVAXUSD', id: 'crypto-avax-usd', baseAsset: 'AVAX', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'AVAX/USD', provider: 'binanceus', category: 'Altcoin', isActive: true },
+  { symbol: 'LINKUSD', canonicalSymbol: 'LINKUSD', sourceSymbol: 'LINKUSD', id: 'crypto-link-usd', baseAsset: 'LINK', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'LINK/USD', provider: 'binanceus', category: 'Altcoin', isActive: true },
+  { symbol: 'DOTUSD', canonicalSymbol: 'DOTUSD', sourceSymbol: 'DOTUSD', id: 'crypto-dot-usd', baseAsset: 'DOT', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'DOT/USD', provider: 'binanceus', category: 'Altcoin', isActive: true },
   // MATIC was renamed to POL by Polygon; using POL ticker
-  { symbol: 'POLUSD', canonicalSymbol: 'POLUSD', sourceSymbol: 'X:POLUSD', id: 'crypto-pol-usd', baseAsset: 'POL', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'POL/USD', provider: 'massive', category: 'Altcoin', isActive: true },
-  { symbol: 'LTCUSD', canonicalSymbol: 'LTCUSD', sourceSymbol: 'X:LTCUSD', id: 'crypto-ltc-usd', baseAsset: 'LTC', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'LTC/USD', provider: 'massive', category: 'Altcoin', isActive: true },
-  { symbol: 'BCHUSD', canonicalSymbol: 'BCHUSD', sourceSymbol: 'X:BCHUSD', id: 'crypto-bch-usd', baseAsset: 'BCH', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'BCH/USD', provider: 'massive', category: 'Altcoin', isActive: true },
-  { symbol: 'XLMUSD', canonicalSymbol: 'XLMUSD', sourceSymbol: 'X:XLMUSD', id: 'crypto-xlm-usd', baseAsset: 'XLM', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'XLM/USD', provider: 'massive', category: 'Altcoin', isActive: true },
-  { symbol: 'UNIUSD', canonicalSymbol: 'UNIUSD', sourceSymbol: 'X:UNIUSD', id: 'crypto-uni-usd', baseAsset: 'UNI', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'UNI/USD', provider: 'massive', category: 'Altcoin', isActive: true },
-  { symbol: 'ATOMUSD', canonicalSymbol: 'ATOMUSD', sourceSymbol: 'X:ATOMUSD', id: 'crypto-atom-usd', baseAsset: 'ATOM', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'ATOM/USD', provider: 'massive', category: 'Altcoin', isActive: true },
-  { symbol: 'ETCUSD', canonicalSymbol: 'ETCUSD', sourceSymbol: 'X:ETCUSD', id: 'crypto-etc-usd', baseAsset: 'ETC', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'ETC/USD', provider: 'massive', category: 'Altcoin', isActive: true },
-  { symbol: 'FILUSD', canonicalSymbol: 'FILUSD', sourceSymbol: 'X:FILUSD', id: 'crypto-fil-usd', baseAsset: 'FIL', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'FIL/USD', provider: 'massive', category: 'Altcoin', isActive: true },
-  { symbol: 'NEARUSD', canonicalSymbol: 'NEARUSD', sourceSymbol: 'X:NEARUSD', id: 'crypto-near-usd', baseAsset: 'NEAR', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'NEAR/USD', provider: 'massive', category: 'Altcoin', isActive: true },
-  { symbol: 'APTUSD', canonicalSymbol: 'APTUSD', sourceSymbol: 'X:APTUSD', id: 'crypto-apt-usd', baseAsset: 'APT', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Massive', label: 'APT/USD', provider: 'massive', category: 'Altcoin', isActive: true },
+  { symbol: 'POLUSD', canonicalSymbol: 'POLUSD', sourceSymbol: 'POLUSD', id: 'crypto-pol-usd', baseAsset: 'POL', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'POL/USD', provider: 'binanceus', category: 'Altcoin', isActive: true },
+  { symbol: 'LTCUSD', canonicalSymbol: 'LTCUSD', sourceSymbol: 'LTCUSD', id: 'crypto-ltc-usd', baseAsset: 'LTC', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'LTC/USD', provider: 'binanceus', category: 'Altcoin', isActive: true },
+  { symbol: 'BCHUSD', canonicalSymbol: 'BCHUSD', sourceSymbol: 'BCHUSD', id: 'crypto-bch-usd', baseAsset: 'BCH', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'BCH/USD', provider: 'binanceus', category: 'Altcoin', isActive: true },
+  { symbol: 'XLMUSD', canonicalSymbol: 'XLMUSD', sourceSymbol: 'XLMUSD', id: 'crypto-xlm-usd', baseAsset: 'XLM', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'XLM/USD', provider: 'binanceus', category: 'Altcoin', isActive: true },
+  { symbol: 'UNIUSD', canonicalSymbol: 'UNIUSD', sourceSymbol: 'UNIUSD', id: 'crypto-uni-usd', baseAsset: 'UNI', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'UNI/USD', provider: 'binanceus', category: 'Altcoin', isActive: true },
+  { symbol: 'ATOMUSD', canonicalSymbol: 'ATOMUSD', sourceSymbol: 'ATOMUSD', id: 'crypto-atom-usd', baseAsset: 'ATOM', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'ATOM/USD', provider: 'binanceus', category: 'Altcoin', isActive: true },
+  { symbol: 'ETCUSD', canonicalSymbol: 'ETCUSD', sourceSymbol: 'ETCUSD', id: 'crypto-etc-usd', baseAsset: 'ETC', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'ETC/USD', provider: 'binanceus', category: 'Altcoin', isActive: true },
+  { symbol: 'FILUSD', canonicalSymbol: 'FILUSD', sourceSymbol: 'FILUSD', id: 'crypto-fil-usd', baseAsset: 'FIL', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'FIL/USD', provider: 'binanceus', category: 'Altcoin', isActive: true },
+  { symbol: 'NEARUSD', canonicalSymbol: 'NEARUSD', sourceSymbol: 'NEARUSD', id: 'crypto-near-usd', baseAsset: 'NEAR', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'NEAR/USD', provider: 'binanceus', category: 'Altcoin', isActive: true },
+  { symbol: 'APTUSD', canonicalSymbol: 'APTUSD', sourceSymbol: 'APTUSD', id: 'crypto-apt-usd', baseAsset: 'APT', quoteAsset: 'USD', priceCurrency: 'USD', marketType: 'crypto', exchange: 'Binance.US', label: 'APT/USD', provider: 'binanceus', category: 'Altcoin', isActive: true },
 
   // ---- Forex Majors ----
   { symbol: 'EURUSD', sourceSymbol: 'EUR/USD', baseAsset: 'EUR', quoteAsset: 'USD', marketType: 'forex', exchange: 'Twelve Data', label: 'EUR/USD', provider: 'twelvedata', category: 'Major', isActive: true },
@@ -136,7 +151,7 @@ export function isSupportedProductMarket(market: Market): boolean {
 }
 
 export function getSupportedProductMarkets(): Market[] {
-  return MARKET_UNIVERSE.filter(isSupportedProductMarket);
+  return currentMarketUniverse().filter(isSupportedProductMarket);
 }
 
 export function getProviderSupportedMarkets(): Market[] {
@@ -144,11 +159,11 @@ export function getProviderSupportedMarkets(): Market[] {
 }
 
 export function getPaperTradableMarkets(): Market[] {
-  return MARKET_UNIVERSE.filter((market) => market.isActive && paperSettlementEligible(market));
+  return currentMarketUniverse().filter((market) => market.isActive && paperSettlementEligible(market));
 }
 
 export function getDiscoverableMarkets(): Market[] {
-  return MARKET_UNIVERSE.filter((market) => market.isActive);
+  return currentMarketUniverse().filter((market) => market.isActive);
 }
 
 export function getMarketProviderSupport(symbol: string) {
@@ -162,26 +177,28 @@ export function getMarketSettlementCurrency(symbol: string): string | null {
 }
 
 export function getDefaultMarketSymbol(): string {
-  return MARKET_UNIVERSE.find((market) => market.isActive)?.symbol ?? '';
+  return currentMarketUniverse().find((market) => market.isActive)?.symbol ?? '';
 }
 
 // Instruments the analysis and trading surfaces may operate on: active, provider-mapped markets
 // of any asset class. Availability is reported separately and is not an access gate.
 export function getTrackedMarkets(): Market[] {
-  return MARKET_UNIVERSE.filter((market) => market.isActive && isProviderSupportedMarket(market));
+  return currentMarketUniverse().filter((market) => market.isActive && isProviderSupportedMarket(market));
 }
 
 // Lookup helpers
 export function getMarketsByType(type: MarketType): Market[] {
-  const bySymbol = new Map(MARKET_UNIVERSE.map((market) => [market.symbol, market]));
-  for (const market of discoveredMarkets.values()) bySymbol.set(market.symbol, market);
-  const markets = [...bySymbol.values()];
+  const markets = currentMarketUniverse();
   return markets.filter((market) => market.marketType === type && market.isActive
     && getMarketAvailability(market.symbol).status !== 'unavailable');
 }
 
 export function getMarket(symbol: string): Market | undefined {
-  return MARKET_UNIVERSE.find((m) => m.symbol === symbol) ?? discoveredMarkets.get(symbol);
+  const discovered = discoveredMarkets.get(symbol);
+  if (discovered) return discovered;
+  const configured = MARKET_UNIVERSE.find((market) => market.symbol === symbol);
+  if (configured?.provider === 'binanceus' && binanceDiscoveryCompleted) return undefined;
+  return configured;
 }
 
 export function formatMarketPrice(symbol: string, price: number | null | undefined, maximumFractionDigits = 2): string {
@@ -196,7 +213,7 @@ export function getMarketTypeLabel(type: MarketType): string {
 }
 
 export function getMarketsByProvider(provider: string): Market[] {
-  return MARKET_UNIVERSE.filter((m) => m.provider === provider && m.isActive);
+  return currentMarketUniverse().filter((market) => market.provider === provider && market.isActive);
 }
 
 // Group markets by type for UI selectors

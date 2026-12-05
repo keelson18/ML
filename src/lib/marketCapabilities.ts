@@ -18,16 +18,16 @@ export interface ProviderCapabilities {
 }
 
 export const PROVIDER_CAPABILITIES: Readonly<Record<ProviderAdapterId, ProviderCapabilities>> = {
-  massive: { assetClasses: ['crypto', 'index', 'stock'], symbolDiscovery: false, historicalCandles: true,
+  massive: { assetClasses: ['index', 'stock'], symbolDiscovery: false, historicalCandles: true,
     liveStream: false, latestPrice: false, tickerStatistics: false, bestBidAsk: false, session: 'both',
     timeframes: ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'], limitations: ['Requires a server-side MASSIVE_API_KEY.'] },
-  twelvedata: { assetClasses: ['crypto', 'forex', 'commodity'], symbolDiscovery: false, historicalCandles: true,
+  twelvedata: { assetClasses: ['forex', 'commodity'], symbolDiscovery: false, historicalCandles: true,
     liveStream: true, latestPrice: false, tickerStatistics: false, bestBidAsk: false, session: 'both',
     timeframes: ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'], limitations: ['3m candles are aggregated from 1m bars.', 'Live feed requires a server-side TWELVEDATA_API_KEY and LIVE_FEED_ENABLED=true.'] },
   binanceus: { assetClasses: ['crypto'], symbolDiscovery: true, historicalCandles: true,
     liveStream: true, latestPrice: true, tickerStatistics: true, bestBidAsk: true, session: 'continuous',
     timeframes: ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'],
-    limitations: ['USD-quoted Spot pairs only; USDT and USDC pairs are excluded.', 'Live stream requires LIVE_FEED_ENABLED=true.'] },
+    limitations: ['USD-quoted Spot pairs only; USDT and USDC pairs are excluded.'] },
 };
 
 const PROVIDER_ADAPTERS: Readonly<Record<string, ProviderAdapterId>> = {

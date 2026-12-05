@@ -26,6 +26,7 @@ function queryBuilder(table: string, role = 'admin') {
 const originalNodeEnv = process.env.NODE_ENV;
 const originalMassiveKey = config.massiveApiKey;
 const originalTwelveDataKey = config.twelveDataApiKey;
+const originalLiveFeedEnabled = config.liveFeed.enabled;
 
 async function buildOverviewTestApp() {
   const { app } = buildServer();
@@ -41,6 +42,7 @@ afterEach(() => {
   getSupabaseClientWithToken.mockReset();
   config.massiveApiKey = originalMassiveKey;
   config.twelveDataApiKey = originalTwelveDataKey;
+  config.liveFeed.enabled = originalLiveFeedEnabled;
   resetAdminOverviewCacheForTests();
 });
 
@@ -63,6 +65,7 @@ describe('GET /api/v1/admin/overview', () => {
 
   it('returns a strict redacted overview for an admin, with failed sources unverified', async () => {
     process.env.NODE_ENV = 'test';
+    config.liveFeed.enabled = false;
     config.massiveApiKey = 'test-secret-massive';
     config.twelveDataApiKey = 'test-secret-twelvedata';
     getSupabaseClient.mockReturnValue({

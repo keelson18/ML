@@ -1,5 +1,6 @@
 import { TIMEFRAMES, type Candle, type Timeframe } from '../../../src/lib/types';
-import { isCachedBinanceUsMarket } from '../services/binanceUsMarketData';
+import { getBinanceUsMarket, isCachedBinanceUsMarket } from '../services/binanceUsMarketData';
+import { getMarket } from '../../../src/lib/markets';
 import { config } from '../config';
 import { createNodeSocket, type LiveSocket, type SocketFactory } from './socket';
 import type { FeedStatus, LiveFeed, Tick } from './types';
@@ -24,7 +25,9 @@ export class BinanceUsFeed implements LiveFeed {
   private closed = false;
 
   constructor(private readonly createSocket: SocketFactory = createNodeSocket, private readonly now = Date.now) {}
-  supports(symbol: string): boolean { return isCachedBinanceUsMarket(symbol); }
+  supports(symbol: string): boolean {
+    return isCachedBinanceUsMarket(symbol) || getMarket(symbol)?.provider === 'binanceus';
+  }
   limits() { return { maxSymbols: 50 }; }
   status(): FeedStatus { return this.state; }
   diagnostics() { return { reconnects: this.reconnects, subscribedSymbols: this.desired.size, lastTickAt: this.lastTickAt }; }
@@ -39,7 +42,7 @@ export class BinanceUsFeed implements LiveFeed {
       let selected = this.desired.get(symbol);
       if (!selected) { selected = new Set(); this.desired.set(symbol, selected); }
       for (const timeframe of timeframes) if (INTERVALS.has(timeframe)) selected.add(timeframe);
-      for (const timeframe of selected) this.connect(symbol, timeframe);
+      void this.prepareSymbol(symbol);
     }
     if (this.connectedKeys.size === 0 && this.desired.size > 0) this.updateStatus('reconnecting');
   }
@@ -63,6 +66,16 @@ export class BinanceUsFeed implements LiveFeed {
     socket.on('message', (raw) => { if (typeof raw === 'string') { this.armStaleTimer(key, socket); this.onMessage(symbol, timeframe, raw); } });
     socket.on('error', () => { socket.close(); this.disconnected(key, socket); });
     socket.on('close', () => this.disconnected(key, socket));
+  }
+
+  private async prepareSymbol(symbol: string): Promise<void> {
+    try {
+      const market = await getBinanceUsMarket(symbol);
+      if (!market || this.closed || !this.desired.has(symbol)) return;
+      for (const timeframe of this.desired.get(symbol) ?? []) this.connect(symbol, timeframe);
+    } catch {
+      // REST candle polling remains the chart's fallback while Binance metadata is unavailable.
+    }
   }
 
   private onMessage(symbol: string, timeframe: Timeframe, raw: string): void {

@@ -34,8 +34,8 @@ describe('provider-directed market data backoff', () => {
   it('does not impose an application request quota on Massive', async () => {
     const fetchMock = vi.fn().mockImplementation((input: string | URL | Request) => Promise.resolve(massiveOk(input)));
     vi.stubGlobal('fetch', fetchMock);
-    await fetchMarketData('ETHUSD', '1h', 100);
-    await fetchMarketData('ETHUSD', '4h', 100);
+    await fetchMarketData('AAPL', '1h', 100);
+    await fetchMarketData('AAPL', '4h', 100);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -50,7 +50,7 @@ describe('provider-directed market data backoff', () => {
   it('preserves provider 429 status and Retry-After backoff diagnostics', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{"status":"ERROR"}', { status: 429, headers: { 'retry-after': '30' } }));
     vi.stubGlobal('fetch', fetchMock);
-    await expect(fetchMarketData('ETHUSD', '1h', 100)).rejects.toBeInstanceOf(MarketDataProviderError);
+    await expect(fetchMarketData('AAPL', '1h', 100)).rejects.toBeInstanceOf(MarketDataProviderError);
     expect(getProviderBackoffSnapshots().massive.backoffUntil).not.toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

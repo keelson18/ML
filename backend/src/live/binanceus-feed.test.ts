@@ -19,14 +19,25 @@ describe('Binance.US live kline feed', () => {
     vi.useFakeTimers();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ symbols: [
       { symbol: 'BTCUSD', status: 'TRADING', baseAsset: 'BTC', quoteAsset: 'USD', isSpotTradingAllowed: true },
+      { symbol: 'ETHUSD', status: 'TRADING', baseAsset: 'ETH', quoteAsset: 'USD', isSpotTradingAllowed: true },
     ] }), { status: 200 })));
     await getBinanceUsMarkets();
     const socket = new FakeSocket();
-    const createSocket: SocketFactory = (() => socket) as SocketFactory;
+    let resolveConnection!: () => void;
+    const connectionCreated = new Promise<void>((resolve) => { resolveConnection = resolve; });
+    const createSocket: SocketFactory = ((url: string) => {
+      expect(url).toContain('/ws/btcusd@kline_1m');
+      resolveConnection();
+      return socket;
+    }) as SocketFactory;
     const feed = new BinanceUsFeed(createSocket, () => 180_000);
+    expect(feed.supports('BTCUSD')).toBe(true);
+    expect(feed.supports('ETHUSD')).toBe(true);
+    expect(feed.supports('ETHUSDT')).toBe(false);
     const updates: Array<{ closed: boolean; candle: { close: number } }> = [];
     feed.onKline((update) => updates.push(update));
     feed.subscribe(['BTCUSD'], ['1m']);
+    await connectionCreated;
     socket.open();
     const kline = { t: 120_000, T: 179_999, s: 'BTCUSD', i: '1m', o: '10', h: '12', l: '9', c: '11', v: '4', q: '44', n: 9, V: '2', Q: '22', x: false };
     socket.message({ e: 'kline', E: 180_000, s: 'BTCUSD', k: kline });

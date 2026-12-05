@@ -2,6 +2,7 @@ import type { Candle, Market, Timeframe } from '../../../src/lib/types';
 import { fetchWithTimeout } from '../../../src/lib/providers/request';
 import { readJsonSafe } from '../../../shared/http';
 import { config } from '../config';
+import { clearDiscoveredMarkets, setDiscoveredMarkets } from '../../../src/lib/markets';
 
 export const BINANCE_US_REST = config.binanceUs.restUrl;
 export const BINANCE_US_STREAM = config.binanceUs.streamUrl;
@@ -63,13 +64,14 @@ export function toBinanceUsMarket(entry: BinanceUsSymbol): Market {
 }
 
 export async function getBinanceUsMarkets(): Promise<Market[]> {
-  return (await getBinanceUsSymbols()).filter(isEligibleBinanceUsSymbol).map(toBinanceUsMarket);
+  const markets = (await getBinanceUsSymbols()).filter(isEligibleBinanceUsSymbol).map(toBinanceUsMarket);
+  setDiscoveredMarkets(markets);
+  return markets;
 }
 
 export async function getBinanceUsMarket(symbol: string): Promise<Market | undefined> {
   if (!/^[A-Z0-9]{2,18}USD$/.test(symbol)) return undefined;
-  const entry = (await getBinanceUsSymbols()).find((candidate) => candidate.symbol === symbol);
-  return entry && isEligibleBinanceUsSymbol(entry) ? toBinanceUsMarket(entry) : undefined;
+  return (await getBinanceUsMarkets()).find((market) => market.symbol === symbol);
 }
 
 export function isCachedBinanceUsMarket(symbol: string): boolean {
@@ -77,12 +79,21 @@ export function isCachedBinanceUsMarket(symbol: string): boolean {
   return Boolean(entry && isEligibleBinanceUsSymbol(entry));
 }
 
-export function resetBinanceUsMetadataForTests(): void { symbolsCache = undefined; symbolsRequest = undefined; lastError = null; lastSuccessfulUpdate = null; }
+export function resetBinanceUsMetadataForTests(): void {
+  symbolsCache = undefined;
+  symbolsRequest = undefined;
+  lastError = null;
+  lastSuccessfulUpdate = null;
+  clearDiscoveredMarkets();
+}
 
 export async function getBinanceUsDiagnostics() {
   let symbols: BinanceUsSymbol[] = [];
   let discoveryStatus: 'ok' | 'error' = 'ok';
-  try { symbols = await getBinanceUsSymbols(); } catch { discoveryStatus = 'error'; }
+  try {
+    symbols = await getBinanceUsSymbols();
+    setDiscoveredMarkets(symbols.filter(isEligibleBinanceUsSymbol).map(toBinanceUsMarket));
+  } catch { discoveryStatus = 'error'; }
   const btc = symbols.find((entry) => entry.baseAsset === 'BTC' && entry.quoteAsset === 'USD');
   let historicalCandleStatus: 'ok' | 'error' | 'not-tested' = 'not-tested';
   if (btc && isEligibleBinanceUsSymbol(btc)) {

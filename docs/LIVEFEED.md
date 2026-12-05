@@ -1,6 +1,6 @@
 # Live Feed
 
-The server can expose one process-owned Twelve Data WebSocket feed when `LIVE_FEED_ENABLED=true`. It is opt-in and uses the server-side provider key. Symbols not covered by that feed use REST polling.
+The authenticated server gateway streams eligible Binance.US USD Spot kline updates for crypto and maintains those subscriptions independently of `LIVE_FEED_ENABLED`. The flag controls the optional credentialed Twelve Data WebSocket feed for its configured non-crypto markets. REST candle polling remains active as a history and reconnect fallback; it does not synthesize candles.
 
 Streamed prices are display-only. Trading decisions use closed candles from the REST path; forming stream candles never enter signals, decisions, or backtests.
 

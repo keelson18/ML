@@ -8,9 +8,13 @@ const originalTwelveDataKey = config.twelveDataApiKey;
 const originalMaxCacheEntries = config.marketDataCacheMaxEntries;
 const originalMaxStaleMultiplier = config.marketDataMaxStaleTtlMultiplier;
 const btcMarket = getMarket('BTCUSD');
+const ethMarket = getMarket('ETHUSD');
 const originalBtcProvider = btcMarket?.provider;
 const originalBtcSourceSymbol = btcMarket?.sourceSymbol;
 const originalBtcExchange = btcMarket?.exchange;
+const originalEthProvider = ethMarket?.provider;
+const originalEthSourceSymbol = ethMarket?.sourceSymbol;
+const originalEthExchange = ethMarket?.exchange;
 resetProviderBackoffsForTests();
 
 const ALIGNED_HOUR_MS = Math.floor(1_700_000_000 / 3_600) * 3_600 * 1_000;
@@ -32,6 +36,7 @@ function massiveResponse(time = ALIGNED_HOUR_MS, status = 200): Response {
 
 beforeEach(() => {
   if (btcMarket) { btcMarket.provider = 'massive'; btcMarket.sourceSymbol = 'X:BTCUSD'; btcMarket.exchange = 'Massive'; }
+  if (ethMarket) { ethMarket.provider = 'massive'; ethMarket.sourceSymbol = 'X:ETHUSD'; ethMarket.exchange = 'Massive'; }
 });
 
 afterEach(() => {
@@ -45,6 +50,12 @@ afterEach(() => {
     if (originalBtcSourceSymbol) btcMarket.sourceSymbol = originalBtcSourceSymbol;
     else delete btcMarket.sourceSymbol;
     if (originalBtcExchange) btcMarket.exchange = originalBtcExchange;
+  }
+  if (ethMarket && originalEthProvider) {
+    ethMarket.provider = originalEthProvider;
+    if (originalEthSourceSymbol) ethMarket.sourceSymbol = originalEthSourceSymbol;
+    else delete ethMarket.sourceSymbol;
+    if (originalEthExchange) ethMarket.exchange = originalEthExchange;
   }
   vi.useRealTimers();
   clearMarketDataCache();
