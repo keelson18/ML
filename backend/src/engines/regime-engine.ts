@@ -1,13 +1,14 @@
 import type { EngineContext, EngineEvidence, EngineResult, IntelligenceEngine } from './contracts';
 import { marketContextEngine, type MarketContextAnalysis } from './market-context-engine';
 
-export type MarketRegime = 'trending' | 'ranging' | 'high-volatility' | 'low-volatility' | 'breakout' | 'transition' | 'uncertain';
+export type MarketRegime = 'strong-uptrend' | 'strong-downtrend' | 'weak-trend' | 'trending' | 'ranging' | 'high-volatility' | 'low-volatility' | 'volatility-expansion' | 'volatility-contraction' | 'breakout' | 'transition' | 'uncertain';
 
 export interface RegimeAnalysis {
   regime: MarketRegime;
   confidence: number;
   reasons: string[];
   detectorVersion: string;
+  invalidationConditions: string[];
 }
 
 export interface RegimeEngineContext extends EngineContext {
@@ -15,32 +16,37 @@ export interface RegimeEngineContext extends EngineContext {
 }
 
 const ENGINE_NAME = 'market-regime';
-const ENGINE_VERSION = '1.0.0';
+const ENGINE_VERSION = '1.1.0';
 
 function classify(context: MarketContextAnalysis): RegimeAnalysis {
   const reasons: string[] = [];
+  const invalidationConditions = ['A completed candle materially contradicts the current structure or volatility classification.'];
+  const base = (regime: MarketRegime, confidence: number): RegimeAnalysis => ({ regime, confidence, reasons, detectorVersion: ENGINE_VERSION, invalidationConditions });
   if (context.regimeCandidates.includes('breakout')) {
     reasons.push('A market-structure breakout was detected.');
-    return { regime: 'breakout', confidence: 0.75, reasons, detectorVersion: ENGINE_VERSION };
+    return base('breakout', 0.75);
   }
   if (context.volatilityState === 'high') {
     reasons.push('ATR percentage is above the configured high-volatility threshold.');
-    return { regime: 'high-volatility', confidence: 0.7, reasons, detectorVersion: ENGINE_VERSION };
+    return base('high-volatility', 0.7);
   }
   if (context.volatilityState === 'low') {
     reasons.push('ATR percentage is below the configured low-volatility threshold.');
-    return { regime: 'low-volatility', confidence: 0.7, reasons, detectorVersion: ENGINE_VERSION };
+    return base('low-volatility', 0.7);
   }
   if (context.trendState === 'bullish' || context.trendState === 'bearish') {
     reasons.push(`Structure is ${context.trendState} with measurable trend strength.`);
-    return { regime: 'trending', confidence: 0.7, reasons, detectorVersion: ENGINE_VERSION };
+    const direction = context.trendState === 'bullish' ? 'up' : 'down';
+    const strong = context.atrPct !== undefined && context.atrPct > 0 && (context.rsi === undefined || (direction === 'up' ? context.rsi >= 55 : context.rsi <= 45));
+    reasons.push(`Momentum ${context.momentumState} ${strong ? 'supports' : 'does not strongly confirm'} structural direction.`);
+    return base(strong ? `strong-${direction}trend` : 'weak-trend', strong ? 0.7 : 0.5);
   }
   if (context.trendState === 'ranging' || context.trendState === 'consolidating') {
     reasons.push(`Structure is ${context.trendState}.`);
-    return { regime: 'ranging', confidence: 0.65, reasons, detectorVersion: ENGINE_VERSION };
+    return base('ranging', 0.65);
   }
   reasons.push('Available context does not support a stable regime classification.');
-  return { regime: 'uncertain', confidence: 0.2, reasons, detectorVersion: ENGINE_VERSION };
+  return base('uncertain', 0.2);
 }
 
 export const marketRegimeEngine: IntelligenceEngine<RegimeAnalysis> & {

@@ -1,9 +1,10 @@
-import { runAllStrategiesWithDiagnostics, selectBestStrategy, type Strategy } from '../../../src/lib/strategies/index';
+import { getStrategy, runAllStrategiesWithDiagnostics, selectBestStrategy, type Strategy } from '../../../src/lib/strategies/index';
 import type { Signal } from '../../../src/lib/types';
 import type { EngineContext, EngineEvidence, EngineResult, IntelligenceEngine } from './contracts';
 
 export interface StrategyAnalysis {
   selectedStrategy: Pick<Strategy, 'id' | 'version' | 'name' | 'type' | 'timeframes' | 'minCandles'>;
+  evaluatedStrategies: { id: string; version: string; name: string; contributed: boolean; reason: string }[];
   signals: Signal[];
   executionFailures: { strategyId: string; strategy: string; message: string }[];
 }
@@ -46,6 +47,10 @@ export const strategyIntelligenceEngine: IntelligenceEngine<StrategyAnalysis> = 
       warnings.push('No strategy or pattern signals were detected.');
     }
 
+    const attributable = signals.filter((signal) => signal.side !== 'neutral' && signal.strategyId === selectedStrategy.id);
+    const hasSelectedContribution = attributable.length > 0;
+    const reportedStrategy = selectedStrategy;
+    if (!hasSelectedContribution) warnings.push(`Selected strategy ${selectedStrategy.name} produced no attributable directional evidence.`);
     const confidence = signals.length > 0
       ? Math.max(...signals.map((signal) => signal.confidence))
       : 0;
@@ -58,13 +63,17 @@ export const strategyIntelligenceEngine: IntelligenceEngine<StrategyAnalysis> = 
       status: context.candles.length < selectedStrategy.minCandles || failures.length > 0 ? 'degraded' : 'ok',
       result: {
         selectedStrategy: {
-          id: selectedStrategy.id,
-          version: selectedStrategy.version,
-          name: selectedStrategy.name,
-          type: selectedStrategy.type,
-          timeframes: selectedStrategy.timeframes,
-          minCandles: selectedStrategy.minCandles,
+          id: reportedStrategy.id,
+          version: reportedStrategy.version,
+          name: reportedStrategy.name,
+          type: reportedStrategy.type,
+          timeframes: reportedStrategy.timeframes,
+          minCandles: reportedStrategy.minCandles,
         },
+        evaluatedStrategies: [...new Set(signals.map((signal) => signal.strategyId).filter((id): id is string => Boolean(id)))].map((id) => {
+          const strategy = getStrategy(id);
+          return { id, version: strategy?.version ?? 'unknown', name: strategy?.name ?? id, contributed: id === reportedStrategy.id && hasSelectedContribution, reason: id === reportedStrategy.id && hasSelectedContribution ? 'Produced directional evidence for the selected strategy.' : 'Evaluated but did not supply decision-driving attribution.' };
+        }),
         signals,
         executionFailures: failures,
       },

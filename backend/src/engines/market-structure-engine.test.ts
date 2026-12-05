@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+ import { describe, expect, it } from 'vitest';
 import type { Candle } from '../../../src/lib/types';
 import { masterDecisionEngine } from './decision-engine';
 import { confidenceEngine } from './confidence-engine';
@@ -228,6 +228,8 @@ describe('marketStructureEngine', () => {
 
     expect(result.engineName).toBe('strategy-intelligence');
     expect(result.result.selectedStrategy.name).toBeTruthy();
+    expect(Array.isArray(result.result.evaluatedStrategies)).toBe(true);
+    expect(result.result.evaluatedStrategies.every((strategy) => strategy.id && strategy.version && typeof strategy.contributed === 'boolean')).toBe(true);
     expect(result.result.signals).toEqual(expect.any(Array));
     expect(result.evidence.length).toBe(result.result.signals.length);
   });
@@ -663,8 +665,8 @@ describe('marketStructureEngine', () => {
       marketContext: context,
     });
 
-    expect(regime.result.detectorVersion).toBe('1.0.0');
-    expect(['trending', 'ranging', 'high-volatility', 'low-volatility', 'breakout', 'transition', 'uncertain'])
+    expect(regime.result.detectorVersion).toBe('1.1.0');
+    expect(['strong-uptrend', 'strong-downtrend', 'weak-trend', 'trending', 'ranging', 'high-volatility', 'low-volatility', 'volatility-expansion', 'volatility-contraction', 'breakout', 'transition', 'uncertain'])
       .toContain(regime.result.regime);
     expect(regime.evidence.length).toBeGreaterThan(0);
   });

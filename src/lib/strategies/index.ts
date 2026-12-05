@@ -54,7 +54,24 @@ export const bollingerStrategy: Strategy = {
 };
 
 export const STRATEGY_REGISTRY: Strategy[] = [...STRATEGY_LIBRARY, bollingerStrategy];
-export const LIVE_STRATEGY_IDS = new Set(['ma-crossover', 'rsi-divergence', 'bollinger-volatility', 'trend-following', 'mean-reversion', 'donchian-breakout', 'support-resistance']);
+// Strategies available to the live intelligence evaluator. A strategy can be
+// registered for research/UI inspection without being eligible for decisions;
+// this allowlist is the explicit production promotion boundary.
+export const LIVE_STRATEGY_IDS = new Set([
+  'ma-crossover', 'ema-trend', 'adx-trend-strength', 'trend-pullback', 'mtf-trend-alignment',
+  'rsi-momentum', 'macd-momentum', 'stochastic-momentum', 'momentum-breakout', 'roc-momentum',
+  'range-breakout', 'donchian-breakout', 'volatility-breakout', 'atr-breakout', 'consolidation-breakout',
+  'mean-reversion', 'vwap-mean-reversion', 'support-resistance', 'volatility-expansion-reversion',
+  'bos-continuation', 'choch-reversal', 'higher-high-higher-low-continuation', 'lower-high-lower-low-continuation',
+  'structure-break-retest', 'liquidity-sweep', 'stop-run-reversal', 'equal-high-low-sweep',
+  'liquidity-sweep-structure-confirmation', 'engulfing-confirmation', 'pin-bar-reversal',
+  'inside-bar-breakout', 'rejection-candle', 'break-and-retest', 'volume-breakout',
+  'volume-confirmation', 'obv-trend-confirmation', 'volume-divergence', 'rsi-divergence',
+  'macd-divergence', 'price-volume-divergence', 'atr-expansion', 'atr-compression-breakout',
+  'volatility-regime-transition', 'trend-momentum', 'trend-pullback-structure', 'breakout-volume',
+  'liquidity-sweep-bos', 'multi-timeframe-confluence', 'regime-adaptive', 'bollinger-volatility',
+  'trend-following',
+]);
 
 export function getStrategy(strategyId: string): Strategy | undefined {
   return STRATEGY_REGISTRY.find((strategy) => strategy.id === strategyId);
