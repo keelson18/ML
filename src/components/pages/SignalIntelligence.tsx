@@ -4,6 +4,7 @@ import type { Timeframe } from '../../lib/types';
 import { confidenceColor, confidencePercent } from '../../lib/confidence-presentation';
 import { fetchTradingSignal, fetchTradingSignals, type SignalLifecycleEvent, type SignalOutcomeObservation, type TradingSignalRecord } from '../../lib/backend-api';
 import PageFrame from '../PageFrame';
+import { Button } from '../ui';
 
 type Filter = 'active' | 'invalidated' | 'expired' | 'outcome_recorded';
 const FILTERS: Filter[] = ['active', 'invalidated', 'expired', 'outcome_recorded'];
@@ -64,12 +65,12 @@ export default function SignalIntelligence({ symbol, timeframe, onOpenChart }: P
   return <PageFrame title="Signal Intelligence" eyebrow="Observe · Explain · Evaluate"
     description="Persisted market decisions and signal outcomes. Signals describe analytical findings; no account, position, order or fill is created."
     icon={Activity}
-    actions={<button type="button" onClick={() => void refresh()} disabled={loading} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border px-3 text-xs font-medium hover:bg-surface disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh signals</button>}>
+    actions={<Button variant="outline" type="button" onClick={() => void refresh()} disabled={loading} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-transparent px-3 text-xs font-medium hover:bg-surface disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh signals</Button>}>
     <section className="rounded-xl border border-border bg-surface p-4" aria-label="Signal overview">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><p className="text-xs text-muted">{filter === 'active' ? 'Active signals' : `${filter.replace('_', ' ')} signals`}</p><p className="mt-1 text-xl font-semibold tabular-nums">{loading ? '—' : activeCount}</p></div>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filter signal lifecycle">
-          {FILTERS.map((item) => <button key={item} type="button" aria-pressed={filter === item} onClick={() => setFilter(item)} className={`min-h-9 rounded-lg border px-3 text-xs capitalize ${filter === item ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border text-muted hover:text-text'}`}>{item.replace('_', ' ')}</button>)}
+          {FILTERS.map((item) => <Button key={item} variant="ghost" size="sm" type="button" aria-pressed={filter === item} onClick={() => setFilter(item)} className={`min-h-9 rounded-lg border px-3 text-xs capitalize hover:bg-transparent ${filter === item ? 'border-primary/40 bg-primary/10 text-primary hover:text-primary' : 'border-border bg-transparent text-muted hover:text-text'}`}>{item.replace('_', ' ')}</Button>)}
         </div>
       </div>
     </section>
@@ -95,7 +96,7 @@ export default function SignalIntelligence({ symbol, timeframe, onOpenChart }: P
 
       <section className="space-y-4 rounded-xl border border-border bg-surface p-4" aria-label="Selected signal details">
         {!selectedSignal ? <p className="text-sm text-muted">Select a persisted signal to inspect its evidence and lifecycle.</p> : <>
-          <div className="flex items-start justify-between gap-3"><div><p className="text-xs text-muted">Signal detail</p><h2 className="mt-1 text-lg font-semibold">{selectedSignal.symbol} <span className={selectedSignal.direction === 'BUY' ? 'text-success' : 'text-danger'}>{selectedSignal.direction}</span></h2><p className="mt-1 text-xs text-muted">{selectedSignal.timeframe} · {selectedSignal.status.replace('_', ' ')} · {selectedSignal.strategy_version}</p></div><button type="button" onClick={() => onOpenChart(selectedSignal.symbol, selectedSignal.timeframe)} className="min-h-9 shrink-0 rounded-lg border border-border px-3 text-xs hover:border-primary/40">Open chart</button></div>
+          <div className="flex items-start justify-between gap-3"><div><p className="text-xs text-muted">Signal detail</p><h2 className="mt-1 text-lg font-semibold">{selectedSignal.symbol} <span className={selectedSignal.direction === 'BUY' ? 'text-success' : 'text-danger'}>{selectedSignal.direction}</span></h2><p className="mt-1 text-xs text-muted">{selectedSignal.timeframe} · {selectedSignal.status.replace('_', ' ')} · {selectedSignal.strategy_version}</p></div><Button variant="outline" type="button" onClick={() => onOpenChart(selectedSignal.symbol, selectedSignal.timeframe)} className="min-h-9 shrink-0 rounded-lg border border-border bg-transparent px-3 text-xs hover:border-primary/40">Open chart</Button></div>
           <dl className="grid grid-cols-2 gap-3 text-xs"><Metric label="Reference price" value={money(selectedSignal.reference_price)} /><Metric label="Entry level" value={money(selectedSignal.entry_level)} /><Metric label="Invalidation" value={money(selectedSignal.invalidation_level)} /><Metric label="Expires" value={new Date(selectedSignal.expires_at).toLocaleString()} /><Metric label="Confidence" value={`${confidencePercent(selectedSignal.confidence_score).toFixed(1)}% · score`} /><Metric label="Targets" value={selectedSignal.targets.length ? selectedSignal.targets.map((target) => money(target.price)).join(', ') : 'Not specified'} /></dl>
           <div><h3 className="text-xs font-semibold">Supporting evidence</h3>{selectedSignal.evidence.length ? <ul className="mt-2 space-y-2">{selectedSignal.evidence.map((evidence, index) => <li key={`${evidence.source}-${index}`} className="rounded-lg bg-bg/60 p-2.5 text-xs"><span className="font-medium">{evidence.source}</span><p className="mt-1 text-muted">{evidence.explanation}</p></li>)}</ul> : <p className="mt-2 text-xs text-muted">No evidence detail was recorded.</p>}</div>
           {selectedSignal.contradictions.length > 0 && <div><h3 className="text-xs font-semibold text-warning">Conflicting evidence</h3><ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-muted">{selectedSignal.contradictions.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul></div>}

@@ -41,14 +41,14 @@ export function rsi(closes: number[], period = 14): number[] {
   }
   let avgGain = gain / period;
   let avgLoss = loss / period;
-  out[period] = 100 - 100 / (1 + (avgLoss === 0 ? 100 : avgGain / avgLoss));
+  out[period] = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss);
   for (let i = period + 1; i < closes.length; i++) {
     const ch = closes[i] - closes[i - 1];
     const g = ch > 0 ? ch : 0;
     const l = ch < 0 ? -ch : 0;
     avgGain = (avgGain * (period - 1) + g) / period;
     avgLoss = (avgLoss * (period - 1) + l) / period;
-    out[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+    out[i] = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss);
   }
   return out;
 }
@@ -105,11 +105,12 @@ export function atr(candles: Candle[], period = 14): number[] {
 
 // Local extrema (swing highs/lows) using a window of ±left/right bars.
 export function findSwings(candles: Candle[], left = 3, right = 3): {
-  highs: { index: number; time: number; value: number }[];
-  lows: { index: number; time: number; value: number }[];
+  highs: { index: number; time: number; confirmationIndex: number; confirmationTime: number; value: number }[];
+  lows: { index: number; time: number; confirmationIndex: number; confirmationTime: number; value: number }[];
 } {
-  const highs: { index: number; time: number; value: number }[] = [];
-  const lows: { index: number; time: number; value: number }[] = [];
+  const highs: { index: number; time: number; confirmationIndex: number; confirmationTime: number; value: number }[] = [];
+  const lows: { index: number; time: number; confirmationIndex: number; confirmationTime: number; value: number }[] = [];
+  if (!Number.isInteger(left) || !Number.isInteger(right) || left < 1 || right < 1) return { highs, lows };
   for (let i = left; i < candles.length - right; i++) {
     let isHigh = true, isLow = true;
     for (let j = i - left; j <= i + right; j++) {
@@ -117,10 +118,23 @@ export function findSwings(candles: Candle[], left = 3, right = 3): {
       if (candles[j].high >= candles[i].high) isHigh = false;
       if (candles[j].low <= candles[i].low) isLow = false;
     }
-    if (isHigh) highs.push({ index: i, time: candles[i].time, value: candles[i].high });
-    if (isLow) lows.push({ index: i, time: candles[i].time, value: candles[i].low });
+    if (isHigh) highs.push({ index: i, time: candles[i].time, confirmationIndex: i + right, confirmationTime: candles[i + right]!.time, value: candles[i].high });
+    if (isLow) lows.push({ index: i, time: candles[i].time, confirmationIndex: i + right, confirmationTime: candles[i + right]!.time, value: candles[i].low });
   }
   return { highs, lows };
+}
+
+/** Kaufman efficiency ratio: net displacement divided by total path length. */
+export function efficiencyRatio(closes: number[], period = 20): number[] {
+  const out = new Array<number>(closes.length).fill(NaN);
+  if (!Number.isInteger(period) || period < 1) return out;
+  for (let index = period; index < closes.length; index++) {
+    let path = 0;
+    for (let cursor = index - period + 1; cursor <= index; cursor++) path += Math.abs(closes[cursor]! - closes[cursor - 1]!);
+    const displacement = Math.abs(closes[index]! - closes[index - period]!);
+    out[index] = path === 0 ? 0 : displacement / path;
+  }
+  return out;
 }
 
 // Pearson correlation helper for divergence detection.

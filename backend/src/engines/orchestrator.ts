@@ -30,6 +30,6 @@ export function analyzeMarketIntelligence(context: EngineContext): MarketIntelli
     patterns: patternIntelligenceEngine.analyze(context),
     regime: marketRegimeEngine.analyze({ ...context, marketContext }),
     structure: marketStructureEngine.analyze(context),
-    strategy: strategyIntelligenceEngine.analyze(context),
+    strategy: strategyIntelligenceEngine.analyze({ ...context, trendSnapshot: marketContext.result.trend }),
   };
 }

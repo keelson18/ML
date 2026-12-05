@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import type { Candle } from '../../../src/lib/types';
+import { adx } from '../../../src/lib/indicators/adx';
+import { indicatorIntelligenceEngine } from './indicator-engine';
+import { marketContextEngine } from './market-context-engine';
+import { marketRegimeEngine } from './regime-engine';
+
+function wave(count: number, drift = 0): Candle[] {
+  return Array.from({ length: count }, (_, index) => {
+    const close = 100 + drift * index + Math.sin(index * Math.PI / 6) * 2;
+    return { time: index * 60, open: close - 0.1, high: close + 0.25, low: close - 0.25, close, volume: index % 3 ? 100 : 0 };
+  });
+}
+
+const context = (candles: Candle[]) => ({ inputContextId: 'trend-fixture', symbol: 'BTCUSD', timeframe: '1h' as const, candles, candleClosure: 'verified_closed' as const });
+
+describe('trend and regime ensemble', () => {
+  it('keeps insufficient samples unknown and behavior uncertain', () => {
+    const market = marketContextEngine.analyze(context(wave(30, 0.2)));
+    expect(market.result.trend.direction).toBe('unknown');
+    expect(market.result.trend.strength).toBe('unknown');
+    expect(market.result.trend.regime).toBe('uncertain');
+    expect(market.status).toBe('degraded');
+  });
+
+  it('keeps up and down directions separate from volatility and trend strength', () => {
+    const up = marketContextEngine.analyze(context(wave(140, 0.18))).result.trend;
+    const down = marketContextEngine.analyze(context(wave(140, -0.18))).result.trend;
+    expect(up.direction).toBe('up');
+    expect(down.direction).toBe('down');
+    expect(up.volatility).toBeDefined();
+    expect(['strong', 'moderate', 'weak']).toContain(up.strength);
+    expect(up.confidenceSemantics).toBe('evidence_score_not_calibrated_probability');
+    expect(up.higherTimeframe.status).toBe('unavailable');
+  });
+
+  it('preserves a directional trend classification during a relative volatility spike', () => {
+    const candles = wave(140, 0.18);
+    const last = candles.at(-1)!;
+    candles[candles.length - 1] = { ...last, high: last.close + 0.25, low: last.low - 9, close: last.close, open: last.close - 0.1 };
+    const contextResult = marketContextEngine.analyze(context(candles));
+    const trend = contextResult.result.trend;
+    const regime = marketRegimeEngine.analyze({ ...context(candles), marketContext: contextResult });
+    expect(trend.direction).toBe('up');
+    expect(['high', 'extreme']).toContain(trend.volatility);
+    expect(regime.result.regime).toBe('trending');
+    expect(regime.result.direction).toBe('up');
+    expect(regime.result.volatility).toBe(trend.volatility);
+  });
+
+  it('separates a repeated stable boundary range from post-range volatility compression', () => {
+    const range = wave(150, 0);
+    const rangeTrend = marketContextEngine.analyze(context(range)).result.trend;
+    expect(rangeTrend.regime).toBe('ranging');
+
+    const contraction = Array.from({ length: 150 }, (_, index) => {
+      const amplitude = index < 100 ? 2 : 0.08;
+      const close = 100 + Math.sin(index * Math.PI / 6) * amplitude;
+      return { time: index * 60, open: close - 0.01, high: close + 0.05, low: close - 0.05, close, volume: 0 };
+    });
+    const compressed = marketContextEngine.analyze(context(contraction)).result.trend;
+    expect(compressed.volatility).toBe('low');
+    expect(compressed.regime).toBe('compression');
+  });
+
+  it('labels directionless whipsaw behavior volatile without assigning a trend direction', () => {
+    const candles = wave(150, 0);
+    const last = candles.at(-1)!;
+    candles[candles.length - 1] = { ...last, open: 100, close: 100, high: 150, low: 50 };
+    const trend = marketContextEngine.analyze(context(candles)).result.trend;
+    expect(trend.direction).toBe('neutral');
+    expect(trend.volatility).toBe('extreme');
+    expect(trend.regime).toBe('volatile');
+  });
+
+  it('exposes ADX, +DI, -DI, ADX slope, and efficiency ratio after their warm-up', () => {
+    const indicators = indicatorIntelligenceEngine.analyze(context(wave(100, 0.15))).result.latest;
+    expect(indicators.adx).toBeDefined();
+    expect(indicators.plusDI).toBeDefined();
+    expect(indicators.minusDI).toBeDefined();
+    expect(indicators.adxSlope).toBeDefined();
+    expect(indicators.efficiencyRatio).toBeDefined();
+  });
+
+  it('does not emit ADX before a full DX seed and keeps flat directional movement neutral', () => {
+    const flat = Array.from({ length: 80 }, (_, index) => ({ time: index * 60, open: 100, high: 101, low: 99, close: 100, volume: 0 }));
+    const early = adx(flat.slice(0, 27), 14);
+    expect(early.adx.every(Number.isNaN)).toBe(true);
+    const mature = adx(flat, 14);
+    expect(mature.adx.at(-1)).toBe(0);
+    expect(mature.plusDI.at(-1)).toBe(0);
+    expect(mature.minusDI.at(-1)).toBe(0);
+  });
+});

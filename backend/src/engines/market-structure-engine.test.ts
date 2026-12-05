@@ -40,7 +40,7 @@ function candles(count: number): Candle[] {
 
 function closedDecisionInput(inputContextId: string) {
   const boundary = Math.floor(Date.now() / 3_600_000) * 3_600;
-  const inputCandles = Array.from({ length: 80 }, (_, index) => {
+  const inputCandles = Array.from({ length: 120 }, (_, index) => {
     const close = 100 + index * 0.25;
     return { time: boundary - (80 - index) * 3_600, open: close - 0.1, high: close + 0.2, low: close - 0.2, close, volume: 100 };
   });
@@ -137,7 +137,7 @@ describe('marketStructureEngine', () => {
     expect(result.result.factors.find((factor) => factor.factor === 'evidence-independence')?.score).toBe(0.25);
   });
 
-  it('does not let a high-confidence signal from an unselected strategy substitute for a setup', () => {
+  it('includes every eligible strategy contribution while retaining the structural entry gate', () => {
     const context = closedDecisionInput('missing-selected-setup');
     const selected = selectBestStrategy(context.candles, context.timeframe);
     const alternative = STRATEGY_REGISTRY.find((strategy) => strategy.id !== selected.id && LIVE_STRATEGY_IDS.has(strategy.id));
@@ -151,9 +151,10 @@ describe('marketStructureEngine', () => {
       });
       const result = masterDecisionEngine.analyze(context);
       expect(result.result.decision).toBe('NO_TRADE');
-      expect(result.result.marketBias).toBe('neutral');
-      expect(result.result.stages.setupDetection.status).toBe('not_evaluated');
-      expect(result.result.explanation.toLowerCase()).toContain(`selected strategy ${selected.name}`.toLowerCase());
+      expect(result.result.marketBias).toBe('buy');
+      expect(result.result.stages.setupDetection.status).toBe('evaluated');
+      expect(result.result.decisionTrace.evaluatedStrategies.find((item) => item.id === alternative!.id)?.status).toBe('eligible_and_contributed');
+      expect(result.result.stages.entryConfirmation.status).toBe('not_confirmed');
     } finally {
       STRATEGY_REGISTRY.forEach((strategy, index) => { strategy.detect = originalDetectors[index]; });
     }
@@ -161,8 +162,7 @@ describe('marketStructureEngine', () => {
 
   it('does not treat a closed candle and entry zone as structural plan confirmation', () => {
     const context = closedDecisionInput('risk-level-consistency');
-    const selected = selectBestStrategy(context.candles, context.timeframe);
-    const strategy = STRATEGY_REGISTRY.find((item) => item.id === selected.id)!;
+    const strategy = STRATEGY_REGISTRY.find((item) => item.id === 'trend-following')!;
     const originalDetectors = STRATEGY_REGISTRY.map((item) => item.detect);
     try {
       STRATEGY_REGISTRY.forEach((item) => { item.detect = () => []; });
@@ -173,7 +173,7 @@ describe('marketStructureEngine', () => {
       expect(result.result.decision).toBe('NO_TRADE');
       expect(result.result.stages.setupDetection.status).toBe('evaluated');
       expect(result.result.stages.entryConfirmation.status).toBe('not_confirmed');
-      expect(result.result.stages.entryConfirmation.reason).toContain('structural entry');
+      expect(result.result.decisionTrace.evaluatedStrategies.find((item) => item.id === strategy.id)?.status).toBe('eligible_and_contributed');
       expect(result.result.stages.finalDecision.action).toBe('NO_TRADE');
       expect(result.result.confidenceBreakdown?.factors).toHaveLength(8);
       expect(result.result.confidenceBreakdown?.factors.reduce((sum, factor) => sum + factor.weight, 0)).toBeCloseTo(1);
@@ -198,7 +198,7 @@ describe('marketStructureEngine', () => {
 
     expect(result.status).toBe('degraded');
     expect(result.inputContextId).toBe('short-context');
-    expect(result.warnings).toContain('At least 50 candles are required for a full structure analysis.');
+    expect(result.warnings.join(' ')).toContain('At least 50 candles are required');
   });
 
   it('returns versioned, traceable analysis metadata', () => {
@@ -209,9 +209,9 @@ describe('marketStructureEngine', () => {
       candles: candles(80),
     });
 
-    expect(result.status).toBe('ok');
+    expect(result.status).toBe('degraded');
     expect(result.engineName).toBe('market-structure');
-    expect(result.engineVersion).toBe('1.0.0');
+    expect(result.engineVersion).toBe('2.0.0');
     expect(result.timestamp).toEqual(expect.any(String));
     expect(result.latencyMs).toBeGreaterThanOrEqual(0);
     expect(result.result.state).toBeDefined();
@@ -611,7 +611,7 @@ describe('marketStructureEngine', () => {
 
     expect(stale.status).toBe('degraded');
     expect(stale.result.freshnessStatus).toBe('stale');
-    expect(context.result.contextVersion).toBe('1.0.0');
+    expect(context.result.contextVersion).toBe('2.0.0');
     expect(context.result.regimeCandidates.length).toBeGreaterThan(0);
     expect(context.result.volatilityState).toBeDefined();
   });
@@ -671,8 +671,8 @@ describe('marketStructureEngine', () => {
       marketContext: context,
     });
 
-    expect(regime.result.detectorVersion).toBe('1.1.0');
-    expect(['strong-uptrend', 'strong-downtrend', 'weak-trend', 'trending', 'ranging', 'high-volatility', 'low-volatility', 'volatility-expansion', 'volatility-contraction', 'breakout', 'transition', 'uncertain'])
+    expect(regime.result.detectorVersion).toBe('2.0.0');
+    expect(['strong-uptrend', 'strong-downtrend', 'weak-trend', 'trending', 'ranging', 'high-volatility', 'low-volatility', 'volatility-expansion', 'volatility-contraction', 'breakout', 'transition', 'uncertain', 'compression', 'volatile'])
       .toContain(regime.result.regime);
     expect(regime.evidence.length).toBeGreaterThan(0);
   });
@@ -698,10 +698,12 @@ describe('marketStructureEngine', () => {
       candles: candles(80),
     });
 
-    expect(result.status).toBe('ok');
+    expect(result.status).toBe('degraded');
     expect(result.result.latest.rsi).toEqual(expect.any(Number));
     expect(result.result.latest.atr).toEqual(expect.any(Number));
     expect(result.result.latest.adx).toEqual(expect.any(Number));
+    expect(result.result.latest.plusDI).toEqual(expect.any(Number));
+    expect(result.result.latest.minusDI).toEqual(expect.any(Number));
   });
 
   it('returns only sufficiently similar historical cases with sample quality', () => {

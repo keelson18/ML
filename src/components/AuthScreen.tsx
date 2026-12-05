@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Eye, EyeOff, Activity } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { Button, Input } from './ui';
 
 // Sign-in / sign-up screen with extended fields.
 // Sign-up collects: first name, last name, email, phone, password, confirm password.
@@ -114,7 +115,7 @@ export default function AuthScreen({ initialMode = 'signin', onHome, onModeChang
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="signup-first-name" className="block text-xs text-muted mb-1.5">First Name</label>
-                  <input
+                  <Input
                     id="signup-first-name"
                     type="text"
                     required
@@ -126,7 +127,7 @@ export default function AuthScreen({ initialMode = 'signin', onHome, onModeChang
                 </div>
                 <div>
                   <label htmlFor="signup-last-name" className="block text-xs text-muted mb-1.5">Last Name</label>
-                  <input
+                  <Input
                     id="signup-last-name"
                     type="text"
                     required
@@ -141,7 +142,7 @@ export default function AuthScreen({ initialMode = 'signin', onHome, onModeChang
               {/* Email */}
               <div>
                 <label htmlFor="email" className="block text-xs text-muted mb-1.5">Email</label>
-                <input
+                <Input
                   id="email"
                   type="email"
                   required
@@ -155,7 +156,7 @@ export default function AuthScreen({ initialMode = 'signin', onHome, onModeChang
               {/* Phone */}
               <div>
                 <label htmlFor="signup-phone" className="block text-xs text-muted mb-1.5">Phone</label>
-                <input
+                <Input
                   id="signup-phone"
                   type="tel"
                   required
@@ -170,7 +171,7 @@ export default function AuthScreen({ initialMode = 'signin', onHome, onModeChang
               <div>
                 <label htmlFor="password" className="block text-xs text-muted mb-1.5">Password</label>
                 <div className="relative">
-                  <input
+                  <Input
                     id="password"
                     type={showPassword ? 'text' : 'password'}
                     required
@@ -195,7 +196,7 @@ export default function AuthScreen({ initialMode = 'signin', onHome, onModeChang
               <div>
                 <label htmlFor="confirm-password" className="block text-xs text-muted mb-1.5">Confirm Password</label>
                 <div className="relative">
-                  <input
+                  <Input
                     id="confirm-password"
                     type={showConfirmPassword ? 'text' : 'password'}
                     required
@@ -223,7 +224,7 @@ export default function AuthScreen({ initialMode = 'signin', onHome, onModeChang
               {/* Email */}
               <div>
                 <label htmlFor="email" className="block text-xs text-muted mb-1.5">Email</label>
-                <input
+                <Input
                   id="email"
                   type="email"
                   required
@@ -238,7 +239,7 @@ export default function AuthScreen({ initialMode = 'signin', onHome, onModeChang
               <div>
                 <label htmlFor="password" className="block text-xs text-muted mb-1.5">Password</label>
                 <div className="relative">
-                  <input
+                  <Input
                     id="password"
                     type={showPassword ? 'text' : 'password'}
                     required
@@ -267,22 +268,19 @@ export default function AuthScreen({ initialMode = 'signin', onHome, onModeChang
           )}
           {notice && <div role="status" className="text-sm text-success bg-success/10 border border-success/20 rounded-lg px-3 py-2">{notice}</div>}
 
-          <button
+          <Button variant="default"
             type="submit"
             disabled={loading}
             className="w-full py-2.5 rounded-lg bg-primary text-black font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
           >
             {loading ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Create account'}
-          </button>
+          </Button>
         </form>
 
-        <button
-          type="button"
-          onClick={toggleMode}
-          className="w-full mt-4 text-sm text-muted hover:text-text transition-colors"
-        >
+        <Button variant="ghost" type="button" onClick={toggleMode}
+          className="w-full mt-4 min-h-0 border-0 bg-transparent py-2.5 text-sm text-muted hover:bg-transparent hover:text-text transition-colors">
           {mode === 'signin' ? "Don't have an account? Sign up" : 'Already have an account? Sign in'}
-        </button>
+        </Button>
       </div>
       </section>
     </main>

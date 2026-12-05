@@ -1,4 +1,5 @@
 import type { Candle, MarketType, Timeframe } from '../../../src/lib/types';
+import type { TrendSnapshot } from '../../../src/lib/trend';
 
 export type EngineStatus = 'ok' | 'degraded' | 'failed';
 
@@ -28,6 +29,7 @@ export interface EngineContext {
     datasetId: string;
     marketType?: MarketType;
   };
+  trendSnapshot?: TrendSnapshot;
 }
 
 export interface EngineResult<TResult> {

@@ -138,6 +138,8 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
     if (candles.length < MIN_ANALYSIS_CANDLES) return reply.code(400).send({ error: 'Not enough closed candles for analysis.' });
 
     const lastClosedTime = candles[candles.length - 1].time;
+    // Idempotency is keyed to the completed market bar. Chart revisions may advance
+    // as the forming bar changes without creating a new decision cycle.
     const cacheKey = `${userId}:${symbol}:${timeframe}:${lastClosedTime}`;
     const cached = decisionCache.get(cacheKey);
     if (cached) return { ...(cached as object), cached: true };
@@ -188,6 +190,7 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
             datasetId: `chart:${symbol}:${timeframe}:${seriesRevision}`,
             seriesRevision,
             closedCandles: candles.length,
+            trendSnapshot: result.decision.result.decisionTrace.trendSnapshot,
             researchStatus: researchContext.status,
             researchIsNonAuthoritative: true,
             riskGatesUnchanged: true,

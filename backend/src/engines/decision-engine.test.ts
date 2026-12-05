@@ -23,7 +23,7 @@ function context(overrides: Partial<DecisionEngineContext> = {}): DecisionEngine
 }
 
 function forceSignal(side: 'buy' | 'sell', confidence = 0.99, extra?: { strategyId?: string; side?: 'buy' | 'sell'; confidence?: number }, sample = candles) {
-  const selected = selectBestStrategy(sample, '1h');
+  const selected = STRATEGY_REGISTRY.find((strategy) => strategy.id === 'trend-following') ?? selectBestStrategy(sample, '1h');
   STRATEGY_REGISTRY.forEach((strategy) => {
     strategy.detect = strategy.id === selected.id
       ? () => [{ strategy: strategy.name, strategyId: strategy.id, side, confidence, reason: 'Strong controlled test signal.' }]
@@ -79,15 +79,16 @@ describe('master decision staged behavior', () => {
     expect(result.result.invalidation).toBeUndefined();
   });
 
-  it.each(['buy', 'sell'] as const)('derives a %s plan from confirmed swing levels only when risk/reward is defensible', (side) => {
+  it.each(['buy', 'sell'] as const)('rejects a synthetic %s plan when the trend ensemble has no directional structure', (side) => {
     const sample = structuralCandles(side);
     forceSignal(side, 0.99, undefined, sample);
     const result = masterDecisionEngine.analyze(context({ candles: sample }));
-    expect(result.result.decision).toBe(side === 'buy' ? 'BUY' : 'SELL');
-    expect(result.result.entry).toBe(100);
-    expect(result.result.invalidation).toBe(side === 'buy' ? 89 : 111);
-    expect(result.result.targets).toEqual([{ price: side === 'buy' ? 121 : 79 }]);
-    expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(true);
+    expect(result.result.decision).toBe('NO_TRADE');
+    expect(result.result.marketBias).toBe('neutral');
+    expect(result.result.entry).toBeUndefined();
+    expect(result.result.invalidation).toBeUndefined();
+    expect(result.result.targets).toBeUndefined();
+    expect(result.result.decisionTrace.evaluatedStrategies.find((item) => item.id === 'trend-following')?.status).toBe('ineligible_with_reason');
   });
 
   it('maps a medium ML contradiction to NO_TRADE and suppresses levels', () => {

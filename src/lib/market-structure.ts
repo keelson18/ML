@@ -1,273 +1,217 @@
-import type { Candle } from './types';
-import { findSwings } from './indicators';
+import type { Candle, Timeframe } from './types';
+import { atr, findSwings } from './indicators';
 
-// === Market Structure Engine ===
-// Detects: HH/HL, LH/LL, Break of Structure (BOS), Change of Character (CHoCH)
-// Trend states: Bullish, Bearish, Ranging, Consolidating
+export type StructureState = 'bullish' | 'bearish' | 'ranging' | 'consolidating' | 'unknown';
+export type StructureEventType = 'HH' | 'HL' | 'LH' | 'LL' | 'BOS' | 'CHoCH' | 'EQH' | 'EQL' | 'SWEEP';
 
-export type StructurePoint = {
+export interface StructurePoint {
+  /** Index of the pivot candle in the supplied candle series. */
   index: number;
+  /** Pivot candle time in Unix seconds. */
   time: number;
+  /** First time the pivot was knowable, after right-side confirmation bars. */
+  confirmationTime: number;
+  confirmationIndex: number;
   value: number;
   type: 'high' | 'low';
-};
+  timeframe?: Timeframe;
+}
 
-export type StructureState = 'bullish' | 'bearish' | 'ranging' | 'consolidating';
-
-export type StructureEvent = {
-  type: 'HH' | 'HL' | 'LH' | 'LL' | 'BOS' | 'CHoCH' | 'EQH' | 'EQL';
+export interface StructureEvent {
+  type: StructureEventType;
+  /** Index of the candle on which this event became knowable. */
   index: number;
   time: number;
+  pivotTime?: number;
+  confirmationTime: number;
+  sourceCandleTime: number;
+  timeframe?: Timeframe;
   value: number;
-  strength: number; // 0-1
+  level?: number;
+  invalidation?: number;
+  strength: number;
+  lifecycle?: 'confirmed_break' | 'wick_sweep';
   description: string;
-};
+}
 
 export interface MarketStructure {
   state: StructureState;
+  status: 'ready' | 'insufficient' | 'invalid';
+  reasons: string[];
   events: StructureEvent[];
   highs: StructurePoint[];
   lows: StructurePoint[];
   lastBreakout: StructureEvent | null;
-  trendStrength: number; // 0-1
+  trendStrength: number;
 }
 
-// Detect market structure from swing points
-export function analyzeMarketStructure(candles: Candle[], lookback = 50): MarketStructure {
-  if (candles.length < lookback) {
-    return { state: 'ranging', events: [], highs: [], lows: [], lastBreakout: null, trendStrength: 0 };
+export const MARKET_STRUCTURE_CONFIG = {
+  version: 'market-structure-2.0.0',
+  lookback: 50,
+  pivotLeft: 3,
+  pivotRight: 3,
+  minimumConfirmedSwingsPerSide: 3,
+  bosAtrBuffer: 0.1,
+  recencyDecay: 0.65,
+} as const;
+
+function empty(status: MarketStructure['status'], reason: string): MarketStructure {
+  return { state: 'unknown', status, reasons: [reason], events: [], highs: [], lows: [], lastBreakout: null, trendStrength: 0 };
+}
+
+function validSeries(candles: Candle[]): boolean {
+  let previous = -Infinity;
+  return candles.every((candle) => {
+    const values = [candle.time, candle.open, candle.high, candle.low, candle.close, candle.volume];
+    const valid = values.every(Number.isFinite)
+      && Number.isSafeInteger(candle.time) && candle.time > previous
+      && candle.open > 0 && candle.high > 0 && candle.low > 0 && candle.close > 0 && candle.volume >= 0
+      && candle.high >= Math.max(candle.open, candle.close, candle.low)
+      && candle.low <= Math.min(candle.open, candle.close, candle.high);
+    previous = candle.time;
+    return valid;
+  });
+}
+
+function progression(points: StructurePoint[], kind: 'high' | 'low'): { score: number; relations: StructureEventType[] } {
+  const relations: StructureEventType[] = [];
+  for (let index = 1; index < points.length; index++) {
+    const current = points[index]!;
+    const previous = points[index - 1]!;
+    const delta = (current.value - previous.value) / previous.value;
+    const tolerance = 1e-8;
+    relations.push(Math.abs(delta) <= tolerance ? (kind === 'high' ? 'EQH' : 'EQL')
+      : delta > 0 ? (kind === 'high' ? 'HH' : 'HL') : (kind === 'high' ? 'LH' : 'LL'));
   }
+  const recent = relations.slice(-3);
+  if (recent.length < 2) return { score: 0, relations };
+  let weighted = 0;
+  let weights = 0;
+  recent.forEach((relation, index) => {
+    const weight = MARKET_STRUCTURE_CONFIG.recencyDecay ** (recent.length - index - 1);
+    const direction = relation === 'HH' || relation === 'HL' ? 1 : relation === 'LH' || relation === 'LL' ? -1 : 0;
+    weighted += direction * weight;
+    weights += weight;
+  });
+  return { score: weights ? weighted / weights : 0, relations };
+}
 
-  const slice = candles.slice(-lookback);
-  const { highs: rawHighs, lows: rawLows } = findSwings(slice, 3, 3);
-
-  const highs: StructurePoint[] = rawHighs.map((h) => ({ ...h, type: 'high' }));
-  const lows: StructurePoint[] = rawLows.map((l) => ({ ...l, type: 'low' }));
-
-  const events: StructureEvent[] = [];
-
-  // Compute average swing move size for relative strength scaling (avoids saturation)
-  const avgSwingMove = (() => {
-    const moves: number[] = [];
-    for (let i = 1; i < highs.length; i++)
-      moves.push(Math.abs(highs[i].value - highs[i-1].value) / highs[i-1].value);
-    for (let i = 1; i < lows.length; i++)
-      moves.push(Math.abs(lows[i].value - lows[i-1].value) / lows[i-1].value);
-    return moves.length > 0 ? moves.reduce((a, b) => a + b, 0) / moves.length * 100 : 0.5;
-  })();
-  const refMove = Math.max(avgSwingMove, 0.1); // floor to avoid div-by-zero
-
-  // Analyze swing high sequence
-  for (let i = 1; i < highs.length; i++) {
-    const prev = highs[i - 1];
-    const curr = highs[i];
-
-    if (curr.value > prev.value) {
-      // Higher High (HH) — strength relative to recent average swing move
-      events.push({
-        type: 'HH',
-        index: curr.index,
-        time: curr.time,
-        value: curr.value,
-        strength: Math.min(1, ((curr.value - prev.value) / prev.value * 100) / refMove),
-        description: `Higher High: ${curr.value.toFixed(2)} > ${prev.value.toFixed(2)}`,
-      });
-    } else if (curr.value < prev.value) {
-      // Lower High (LH)
-      events.push({
-        type: 'LH',
-        index: curr.index,
-        time: curr.time,
-        value: curr.value,
-        strength: Math.min(1, ((prev.value - curr.value) / prev.value * 100) / refMove),
-        description: `Lower High: ${curr.value.toFixed(2)} < ${prev.value.toFixed(2)}`,
-      });
-    }
-
-    // Equal Highs (EQH)
-    if (Math.abs(curr.value - prev.value) / prev.value < 0.003) {
-      events.push({
-        type: 'EQH',
-        index: curr.index,
-        time: curr.time,
-        value: curr.value,
-        strength: 0.5,
-        description: 'Equal Highs — liquidity buildup',
-      });
-    }
-  }
-
-  // Analyze swing low sequence
-  for (let i = 1; i < lows.length; i++) {
-    const prev = lows[i - 1];
-    const curr = lows[i];
-
-    if (curr.value > prev.value) {
-      // Higher Low (HL) — strength relative to recent average swing move
-      events.push({
-        type: 'HL',
-        index: curr.index,
-        time: curr.time,
-        value: curr.value,
-        strength: Math.min(1, ((curr.value - prev.value) / prev.value * 100) / refMove),
-        description: `Higher Low: ${curr.value.toFixed(2)} > ${prev.value.toFixed(2)}`,
-      });
-    } else if (curr.value < prev.value) {
-      // Lower Low (LL)
-      events.push({
-        type: 'LL',
-        index: curr.index,
-        time: curr.time,
-        value: curr.value,
-        strength: Math.min(1, ((prev.value - curr.value) / prev.value * 100) / refMove),
-        description: `Lower Low: ${curr.value.toFixed(2)} < ${prev.value.toFixed(2)}`,
-      });
-    }
-
-    // Equal Lows (EQL)
-    if (Math.abs(curr.value - prev.value) / prev.value < 0.003) {
-      events.push({
-        type: 'EQL',
-        index: curr.index,
-        time: curr.time,
-        value: curr.value,
-        strength: 0.5,
-        description: 'Equal Lows — liquidity buildup',
-      });
-    }
-  }
-
-  // Determine trend state based on last few swing relationships
-  const lastHighs = highs.slice(-3);
-  const lastLows = lows.slice(-3);
-  let state: StructureState = 'ranging';
-  let trendStrength = 0;
-
-  // Count directional events
-  let bullishEvents = 0;
-  let bearishEvents = 0;
-
-  for (const e of events) {
-    if (e.type === 'HH' || e.type === 'HL') bullishEvents++;
-    if (e.type === 'LH' || e.type === 'LL') bearishEvents++;
-  }
-
-  const total = bullishEvents + bearishEvents;
-  if (total > 0) {
-    const ratio = bullishEvents / total;
-    if (ratio > 0.65) {
-      state = 'bullish';
-      trendStrength = ratio;
-    } else if (ratio < 0.35) {
-      state = 'bearish';
-      trendStrength = 1 - ratio;
-    } else {
-      state = 'ranging';
-      trendStrength = 0;
-    }
-  }
-
-  // Check for consolidation: tight ranges
-  if (highs.length >= 2 && lows.length >= 2) {
-    const rangeHigh = Math.max(...highs.slice(-2).map((h) => h.value));
-    const rangeLow = Math.min(...lows.slice(-2).map((l) => l.value));
-    const rangePct = (rangeHigh - rangeLow) / rangeHigh;
-    if (rangePct < 0.03) {
-      state = 'consolidating';
-      trendStrength = 0; // BUGFIX: reset strength when consolidating — prior bullish/bearish value is stale
-    }
-  }
-
-  // Detect Break of Structure (BOS)
-  let lastBreakout: StructureEvent | null = null;
-  if (state === 'bullish' && lastHighs.length >= 2) {
-    const prevHigh = lastHighs[lastHighs.length - 2];
-    const currHigh = lastHighs[lastHighs.length - 1];
-    if (currHigh.value > prevHigh.value) {
-      lastBreakout = {
-        type: 'BOS',
-        index: currHigh.index,
-        time: currHigh.time,
-        value: currHigh.value,
-        strength: trendStrength,
-        description: 'Bullish BOS — price broke above previous high',
-      };
-      events.push(lastBreakout);
-    }
-  } else if (state === 'bearish' && lastLows.length >= 2) {
-    const prevLow = lastLows[lastLows.length - 2];
-    const currLow = lastLows[lastLows.length - 1];
-    if (currLow.value < prevLow.value) {
-      lastBreakout = {
-        type: 'BOS',
-        index: currLow.index,
-        time: currLow.time,
-        value: currLow.value,
-        strength: trendStrength,
-        description: 'Bearish BOS — price broke below previous low',
-      };
-      events.push(lastBreakout);
-    }
-  }
-
-  // Detect Change of Character (CHoCH) — trend reversal signal
-  if (events.length >= 4) {
-    const recent = events.slice(-4);
-    const bullishCount = recent.filter((e) => e.type === 'HH' || e.type === 'HL').length;
-    const bearishCount = recent.filter((e) => e.type === 'LH' || e.type === 'LL').length;
-
-    // CHoCH: shift from mostly bullish to mostly bearish events or vice versa
-    if (bearishCount >= 3 && bullishCount <= 1 && state === 'bearish') {
-      const lastEvent = recent[recent.length - 1];
-      events.push({
-        type: 'CHoCH',
-        index: lastEvent.index,
-        time: lastEvent.time,
-        value: lastEvent.value,
-        strength: 0.7,
-        description: 'CHoCH detected — possible trend reversal to bearish',
-      });
-    } else if (bullishCount >= 3 && bearishCount <= 1 && state === 'bullish') {
-      const lastEvent = recent[recent.length - 1];
-      events.push({
-        type: 'CHoCH',
-        index: lastEvent.index,
-        time: lastEvent.time,
-        value: lastEvent.value,
-        strength: 0.7,
-        description: 'CHoCH detected — possible trend reversal to bullish',
-      });
-    }
-  }
-
+function eventForRelation(type: StructureEventType, point: StructurePoint, previous: StructurePoint): StructureEvent {
   return {
-    state,
-    events: events.sort((a, b) => a.index - b.index),
-    highs,
-    lows,
-    lastBreakout,
-    trendStrength,
+    type,
+    index: point.confirmationIndex,
+    time: point.confirmationTime,
+    pivotTime: point.time,
+    confirmationTime: point.confirmationTime,
+    sourceCandleTime: point.time,
+    timeframe: point.timeframe,
+    value: point.value,
+    strength: Math.min(1, Math.abs(point.value - previous.value) / previous.value),
+    description: `${type}: confirmed ${point.type} pivot ${point.value.toPrecision(7)} against ${previous.value.toPrecision(7)}.`,
   };
 }
 
-// Get a readable summary of the current market structure
-export function getStructureSummary(structure: MarketStructure): string {
-  const parts: string[] = [
-    `Market is in a **${structure.state.toUpperCase()}** phase`,
-  ];
+/**
+ * Analyze only confirmed swing pivots. Events are timestamped when they become
+ * knowable, while pivotTime preserves the earlier source-bar timestamp.
+ */
+export function analyzeMarketStructure(candles: Candle[], lookback = MARKET_STRUCTURE_CONFIG.lookback, timeframe?: Timeframe): MarketStructure {
+  if (!Number.isInteger(lookback) || lookback < MARKET_STRUCTURE_CONFIG.pivotLeft + MARKET_STRUCTURE_CONFIG.pivotRight + 2) return empty('invalid', 'Structure lookback is invalid.');
+  if (candles.length < lookback) return empty('insufficient', `At least ${lookback} candles are required; received ${candles.length}.`);
+  if (!validSeries(candles)) return empty('invalid', 'Candles are malformed or not strictly chronological.');
 
-  if (structure.trendStrength > 0.5) {
-    parts.push(`with ${(structure.trendStrength * 100).toFixed(0)}% trend strength`);
+  const offset = candles.length - lookback;
+  const slice = candles.slice(offset);
+  const raw = findSwings(slice, MARKET_STRUCTURE_CONFIG.pivotLeft, MARKET_STRUCTURE_CONFIG.pivotRight);
+  const highs: StructurePoint[] = raw.highs.map((point) => ({ ...point, index: point.index + offset,
+    confirmationIndex: point.confirmationIndex + offset, type: 'high', timeframe }));
+  const lows: StructurePoint[] = raw.lows.map((point) => ({ ...point, index: point.index + offset,
+    confirmationIndex: point.confirmationIndex + offset, type: 'low', timeframe }));
+  if (highs.length < MARKET_STRUCTURE_CONFIG.minimumConfirmedSwingsPerSide || lows.length < MARKET_STRUCTURE_CONFIG.minimumConfirmedSwingsPerSide) {
+    return { ...empty('insufficient', `Confirmed structure requires ${MARKET_STRUCTURE_CONFIG.minimumConfirmedSwingsPerSide} swing highs and lows; found ${highs.length} and ${lows.length}.`), highs, lows };
   }
 
-  const recentEvents = structure.events.slice(-3);
-  if (recentEvents.length > 0) {
-    parts.push('\nRecent events:');
-    for (const e of recentEvents) {
-      parts.push(`- ${e.description}`);
-    }
+  const highProgress = progression(highs, 'high');
+  const lowProgress = progression(lows, 'low');
+  const events: StructureEvent[] = [];
+  for (let index = 1; index < highs.length; index++) {
+    const type = highProgress.relations[index - 1]!;
+    if (type !== 'EQH') events.push(eventForRelation(type, highs[index]!, highs[index - 1]!));
+    else events.push({ ...eventForRelation(type, highs[index]!, highs[index - 1]!), strength: 0.5, description: 'Confirmed equal highs.' });
+  }
+  for (let index = 1; index < lows.length; index++) {
+    const type = lowProgress.relations[index - 1]!;
+    if (type !== 'EQL') events.push(eventForRelation(type, lows[index]!, lows[index - 1]!));
+    else events.push({ ...eventForRelation(type, lows[index]!, lows[index - 1]!), strength: 0.5, description: 'Confirmed equal lows.' });
   }
 
-  return parts.join(' ');
+  const bullish = highProgress.score >= 0.4 && lowProgress.score >= 0.4;
+  const bearish = highProgress.score <= -0.4 && lowProgress.score <= -0.4;
+  let state: StructureState = bullish ? 'bullish' : bearish ? 'bearish' : 'unknown';
+  const trendStrength = state === 'unknown' ? 0 : Math.min(1, (Math.abs(highProgress.score) + Math.abs(lowProgress.score)) / 2);
+  const lastIndex = candles.length - 1;
+  const lastCandle = candles[lastIndex]!;
+  const atrValues = atr(candles.slice(-Math.min(candles.length, lookback)));
+  const currentAtr = atrValues.at(-1);
+  const buffer = currentAtr !== undefined && Number.isFinite(currentAtr) ? currentAtr * MARKET_STRUCTURE_CONFIG.bosAtrBuffer : 0;
+  const previousHigh = [...highs].reverse().find((point) => point.confirmationIndex < lastIndex);
+  const previousLow = [...lows].reverse().find((point) => point.confirmationIndex < lastIndex);
+  let lastBreakout: StructureEvent | null = null;
+
+  if (previousHigh && lastCandle.close > previousHigh.value + buffer) {
+    lastBreakout = { type: 'BOS', index: lastIndex, time: lastCandle.time, confirmationTime: lastCandle.time,
+      sourceCandleTime: lastCandle.time, timeframe, value: lastCandle.close, level: previousHigh.value,
+      invalidation: previousHigh.value - buffer, strength: Math.min(1, Math.max(0, (lastCandle.close - previousHigh.value) / Math.max(currentAtr ?? 0, Number.EPSILON))),
+      lifecycle: 'confirmed_break', description: `Completed candle closed above confirmed swing high ${previousHigh.value.toPrecision(7)}.` };
+    events.push(lastBreakout);
+  } else if (previousHigh && lastCandle.high > previousHigh.value + buffer) {
+    events.push({ type: 'SWEEP', index: lastIndex, time: lastCandle.time, confirmationTime: lastCandle.time,
+      sourceCandleTime: lastCandle.time, timeframe, value: lastCandle.high, level: previousHigh.value,
+      invalidation: previousHigh.value, strength: 0.5, lifecycle: 'wick_sweep',
+      description: `Wick traded above ${previousHigh.value.toPrecision(7)} but the candle did not confirm a close above it.` });
+  }
+  if (previousLow && lastCandle.close < previousLow.value - buffer) {
+    lastBreakout = { type: 'BOS', index: lastIndex, time: lastCandle.time, confirmationTime: lastCandle.time,
+      sourceCandleTime: lastCandle.time, timeframe, value: lastCandle.close, level: previousLow.value,
+      invalidation: previousLow.value + buffer, strength: Math.min(1, Math.max(0, (previousLow.value - lastCandle.close) / Math.max(currentAtr ?? 0, Number.EPSILON))),
+      lifecycle: 'confirmed_break', description: `Completed candle closed below confirmed swing low ${previousLow.value.toPrecision(7)}.` };
+    events.push(lastBreakout);
+  } else if (previousLow && lastCandle.low < previousLow.value - buffer) {
+    events.push({ type: 'SWEEP', index: lastIndex, time: lastCandle.time, confirmationTime: lastCandle.time,
+      sourceCandleTime: lastCandle.time, timeframe, value: lastCandle.low, level: previousLow.value,
+      invalidation: previousLow.value, strength: 0.5, lifecycle: 'wick_sweep',
+      description: `Wick traded below ${previousLow.value.toPrecision(7)} but the candle did not confirm a close below it.` });
+  }
+
+  if (state === 'bullish' && previousLow && lastCandle.close < previousLow.value - buffer) {
+    events.push({ type: 'CHoCH', index: lastIndex, time: lastCandle.time, confirmationTime: lastCandle.time,
+      sourceCandleTime: lastCandle.time, timeframe, value: lastCandle.close, level: previousLow.value,
+      invalidation: previousLow.value + buffer, strength: trendStrength, lifecycle: 'confirmed_break',
+      description: 'Confirmed bearish change of character: a completed candle broke the protected higher-low structure.' });
+  } else if (state === 'bearish' && previousHigh && lastCandle.close > previousHigh.value + buffer) {
+    events.push({ type: 'CHoCH', index: lastIndex, time: lastCandle.time, confirmationTime: lastCandle.time,
+      sourceCandleTime: lastCandle.time, timeframe, value: lastCandle.close, level: previousHigh.value,
+      invalidation: previousHigh.value - buffer, strength: trendStrength, lifecycle: 'confirmed_break',
+      description: 'Confirmed bullish change of character: a completed candle broke the protected lower-high structure.' });
+  }
+
+  if (state === 'unknown' && Number.isFinite(currentAtr) && highs.slice(-3).length === 3 && lows.slice(-3).length === 3) {
+    const lastHighs = highs.slice(-3).map(({ value }) => value);
+    const lastLows = lows.slice(-3).map(({ value }) => value);
+    const highStability = Math.max(...lastHighs) - Math.min(...lastHighs) <= currentAtr!;
+    const lowStability = Math.max(...lastLows) - Math.min(...lastLows) <= currentAtr!;
+    if (highStability && lowStability && !lastBreakout) state = 'ranging';
+  }
+
+  return { state, status: 'ready', reasons: state === 'unknown' ? ['Recent confirmed swing progression is mixed or inconclusive.'] : [],
+    events: events.sort((left, right) => left.time - right.time || left.index - right.index), highs, lows, lastBreakout, trendStrength };
 }
 
+export function getStructureSummary(structure: MarketStructure): string {
+  const parts = [`Market structure is **${structure.state.toUpperCase()}**`];
+  if (structure.status !== 'ready') parts.push(`(${structure.status}: ${structure.reasons.join(' ')})`);
+  if (structure.trendStrength > 0) parts.push(`with structural score ${(structure.trendStrength * 100).toFixed(0)}%`);
+  const recentEvents = structure.events.slice(-3);
+  if (recentEvents.length) parts.push(`\nRecent confirmed events: ${recentEvents.map((event) => event.description).join(' ')}`);
+  return parts.join(' ');
+}

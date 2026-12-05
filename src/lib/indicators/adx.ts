@@ -11,6 +11,7 @@ export function adx(candles: Candle[], period = 14): { adx: number[]; plusDI: nu
   const minusDI: number[] = new Array(n).fill(NaN);
   const adxLine: number[] = new Array(n).fill(NaN);
   const dx: number[] = new Array(n).fill(NaN);
+  if (!Number.isInteger(period) || period < 1 || n < period * 2) return { adx: adxLine, plusDI, minusDI };
 
   for (let i = 1; i < n; i++) {
     const highMove = candles[i].high - candles[i - 1].high;
@@ -39,26 +40,29 @@ export function adx(candles: Candle[], period = 14): { adx: number[]; plusDI: nu
 
   for (let i = period; i < n; i++) {
     const atr = smoothedTR[i];
-    if (atr === 0) continue;
+    if (!Number.isFinite(atr)) continue;
+    if (atr === 0) { plusDI[i] = 0; minusDI[i] = 0; dx[i] = 0; continue; }
     plusDI[i] = (smoothedPlusDM[i] / atr) * 100;
     minusDI[i] = (smoothedMinusDM[i] / atr) * 100;
 
     const diSum = plusDI[i] + minusDI[i];
-    if (diSum === 0) continue;
+    if (diSum === 0) { dx[i] = 0; continue; }
     dx[i] = (Math.abs(plusDI[i] - minusDI[i]) / diSum) * 100;
   }
 
-  // ADX is smoothed DX
-  const smoothedDX = wilderSmooth(dx.map((v) => isNaN(v) ? 0 : v), period);
-  for (let i = period * 2 - 1; i < n; i++) {
-    adxLine[i] = smoothedDX[i];
+  // ADX starts after a full period of valid DX values, not a seed padded with zeroes.
+  const firstAdxIndex = period * 2 - 1;
+  const initialDx = dx.slice(period, firstAdxIndex + 1);
+  if (initialDx.length === period && initialDx.every(Number.isFinite)) {
+    adxLine[firstAdxIndex] = initialDx.reduce((sum, value) => sum + value, 0) / period;
+    for (let i = firstAdxIndex + 1; i < n; i++) adxLine[i] = (adxLine[i - 1]! * (period - 1) + dx[i]!) / period;
   }
 
   return { adx: adxLine, plusDI, minusDI };
 }
 
 function wilderSmooth(values: number[], period: number): number[] {
-  const out: number[] = new Array(values.length).fill(0);
+  const out: number[] = new Array(values.length).fill(NaN);
   let sum = 0;
   for (let i = 1; i <= period; i++) sum += values[i];
   out[period] = sum / period;

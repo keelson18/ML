@@ -1,6 +1,7 @@
 // Server-backed tester layout; unsupported test modes are not shown as runnable controls.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, History, Loader2, Play } from 'lucide-react';
+import { DataGrid, type GridColDef } from '@mui/x-data-grid';
 import type { Candle, MarketType } from '../../lib/types';
 import { ALL_MARKET_TYPES, getTrackedMarkets, getMarketTypeLabel, isSupportedProductMarket } from '../../lib/markets';
 import PriceChart from '../PriceChart';
@@ -13,6 +14,7 @@ import {
   cancelBacktestRun, createBacktestRun, fetchBacktestRun, fetchBacktestRuns, fetchBacktestSettings,
   type BacktestRequest, type BacktestResult, type BacktestRun, type BacktestSettings, type BacktestTrade,
 } from '../../lib/backend-api';
+import { Button } from '../ui';
 
 interface Props {
   candles: Candle[]; timeframe: string; symbol: string; theme: 'light' | 'dark'; marketLoading: boolean;
@@ -21,6 +23,7 @@ interface Props {
 type TesterTab = 'Settings' | 'Inputs' | 'Results' | 'Graph' | 'Trades' | 'Journal' | 'Robustness' | 'Saved Runs' | 'Optimization' | 'Replay' | 'Compare';
 type JournalEntry = { time: string; message: string };
 type TradeFilter = 'all' | 'winners' | 'losers';
+type TradeGridRow = BacktestTrade & { entryReasonLabel: string; sideLabel: string; mfeMaeLabel: string };
 const tabs: TesterTab[] = ['Settings', 'Inputs', 'Results', 'Graph', 'Trades', 'Journal', 'Robustness', 'Saved Runs', 'Optimization', 'Replay', 'Compare'];
 const markets = getTrackedMarkets().filter((market) => isSupportedProductMarket(market));
 
@@ -473,22 +476,43 @@ function TradesPanel(props: { trades: BacktestTrade[]; allTrades: BacktestTrade[
   setSideFilter: (value: 'all' | 'long') => void; exportTrades: () => void }) {
   const reasons = [...new Set(props.allTrades.flatMap((trade) => trade.exitReason.split(' + ')))].sort();
   const entryReason = (trade: BacktestTrade) => props.plans.find((plan) => plan.id === trade.planId)?.thesis ?? 'Plan rationale unavailable';
+  const rows = useMemo<TradeGridRow[]>(() => props.trades.map((trade) => ({
+    ...trade,
+    entryReasonLabel: entryReason(trade),
+    sideLabel: 'Long',
+    mfeMaeLabel: `${trade.mfeR?.toFixed(2) ?? 'N/A'} / ${trade.maeR?.toFixed(2) ?? 'N/A'}R`,
+  })), [props.trades, props.plans]);
+  const setTradeSelected = props.setSelectedTradeId;
+  const columns = useMemo<GridColDef<TradeGridRow>[]>(() => [
+    { field: 'entryTime', headerName: 'Entry UTC', minWidth: 130, flex: 1, renderCell: ({ row }) => <button type="button" aria-label={`Focus ${row.symbol} trade, ${row.exitReason}, ${money(row.pnlAfterCosts)}`} onClick={() => setTradeSelected(row.positionId)} className="underline decoration-border underline-offset-2">{formatUtc(row.entryTime)}</button> },
+    { field: 'exitTime', headerName: 'Exit UTC', minWidth: 130, flex: 1, renderCell: ({ row }) => formatUtc(row.exitTime) },
+    { field: 'sideLabel', headerName: 'Side', width: 70 },
+    { field: 'entryReasonLabel', headerName: 'Entry reason', minWidth: 180, flex: 1.5 },
+    { field: 'exitReason', headerName: 'Exit reason', minWidth: 150, flex: 1 },
+    { field: 'entryPrice', headerName: 'Entry', type: 'number', width: 100, align: 'right', headerAlign: 'right' },
+    { field: 'exitPrice', headerName: 'Exit', type: 'number', width: 100, align: 'right', headerAlign: 'right' },
+    { field: 'quantity', headerName: 'Qty', type: 'number', width: 95, align: 'right', headerAlign: 'right', valueFormatter: (value) => Number(value).toPrecision(5) },
+    { field: 'pnlAfterCosts', headerName: 'Net P&L', type: 'number', width: 115, align: 'right', headerAlign: 'right', renderCell: ({ row }) => <span className={row.pnlAfterCosts >= 0 ? 'text-success' : 'text-danger'}>{money(row.pnlAfterCosts)}</span> },
+    { field: 'rMultipleAfterCosts', headerName: 'R', type: 'number', width: 70, align: 'right', headerAlign: 'right', valueFormatter: (value) => `${Number(value).toFixed(2)}R` },
+    { field: 'fees', headerName: 'Fees', type: 'number', width: 95, align: 'right', headerAlign: 'right', valueFormatter: (value) => money(Number(value)) },
+    { field: 'slippage', headerName: 'Slip', type: 'number', width: 95, align: 'right', headerAlign: 'right', valueFormatter: (value) => money(Number(value)) },
+    { field: 'barsHeld', headerName: 'Bars', type: 'number', width: 60, align: 'right', headerAlign: 'right' },
+    { field: 'mfeMaeLabel', headerName: 'MFE / MAE', width: 115, align: 'right', headerAlign: 'right' },
+  ], [setTradeSelected]);
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center gap-2">
       <label className="text-[10px] text-muted" htmlFor="bt-trade-filter">Outcome</label><select id="bt-trade-filter" className="control-input min-h-8 w-auto" value={props.tradeFilter} onChange={(event) => props.setTradeFilter(event.target.value as TradeFilter)}><option value="all">All</option><option value="winners">Winners</option><option value="losers">Losers</option></select>
       <label className="text-[10px] text-muted" htmlFor="bt-side-filter">Side</label><select id="bt-side-filter" className="control-input min-h-8 w-auto" value={props.sideFilter} onChange={(event) => props.setSideFilter(event.target.value as 'all' | 'long')}><option value="all">All</option><option value="long">Long only · engine</option></select>
       <label className="text-[10px] text-muted" htmlFor="bt-exit-filter">Exit reason</label><select id="bt-exit-filter" className="control-input min-h-8 w-auto" value={props.exitFilter} onChange={(event) => props.setExitFilter(event.target.value)}><option value="all">All reasons</option>{reasons.map((reason) => <option key={reason}>{reason}</option>)}</select>
-      <button type="button" disabled={!props.trades.length} onClick={props.exportTrades} className="ml-auto inline-flex min-h-8 items-center gap-1.5 rounded border border-border px-2 text-[11px] disabled:opacity-50"><Download className="h-3 w-3" />Export CSV</button>
+      <Button type="button" variant="outline" size="sm" disabled={!props.trades.length} onClick={props.exportTrades} className="ml-auto inline-flex min-h-8 items-center gap-1.5 rounded border border-border bg-transparent px-2 text-[11px] disabled:opacity-50"><Download aria-hidden="true" className="h-3 w-3" />Export CSV</Button>
     </div>
     {!props.allTrades.length ? <EmptyResult message="No completed trades in this run. The Results tab shows why the sample may be empty." /> : !props.trades.length ? <EmptyResult message="No trades match these filters." /> :
-      <div className="overflow-auto"><table className="w-full min-w-[1100px] text-[11px]"><thead className="sticky top-0 bg-surface text-left text-muted"><tr>{['Entry UTC', 'Exit UTC', 'Side', 'Entry reason', 'Exit reason', 'Entry', 'Exit', 'Qty', 'Net P&L', 'R', 'Fees', 'Slip', 'Bars', 'MFE / MAE'].map((heading) => <th key={heading} className="border-b border-border px-2 py-2">{heading}</th>)}</tr></thead>
-        <tbody>{props.trades.map((trade) => <tr key={trade.positionId} className={`cursor-pointer border-b border-border/60 hover:bg-surface-2/50 ${trade.positionId === props.selectedTradeId ? 'bg-primary/5' : ''}`} onClick={() => props.setSelectedTradeId(trade.positionId)}>
-          <td className="whitespace-nowrap px-2 py-2"><button type="button" aria-pressed={trade.positionId === props.selectedTradeId} aria-label={`Focus ${trade.symbol} trade, ${trade.exitReason}, ${money(trade.pnlAfterCosts)}`} onClick={() => props.setSelectedTradeId(trade.positionId)} className="underline decoration-border underline-offset-2">{formatUtc(trade.entryTime)}</button></td><td className="whitespace-nowrap px-2 py-2">{formatUtc(trade.exitTime)}</td>
-          <td className="px-2 py-2">Long</td><td className="max-w-64 px-2 py-2">{entryReason(trade)}</td><td className="max-w-40 px-2 py-2">{trade.exitReason}</td><td className="px-2 py-2 text-right">{trade.entryPrice}</td><td className="px-2 py-2 text-right">{trade.exitPrice}</td>
-          <td className="px-2 py-2 text-right">{trade.quantity.toPrecision(5)}</td><td className={`px-2 py-2 text-right ${trade.pnlAfterCosts >= 0 ? 'text-success' : 'text-danger'}`}>{money(trade.pnlAfterCosts)}</td>
-          <td className="px-2 py-2 text-right">{trade.rMultipleAfterCosts.toFixed(2)}R</td><td className="px-2 py-2 text-right">{money(trade.fees)}</td><td className="px-2 py-2 text-right">{money(trade.slippage)}</td>
-          <td className="px-2 py-2 text-right">{trade.barsHeld}</td><td className="px-2 py-2 text-right">{trade.mfeR?.toFixed(2) ?? 'N/A'} / {trade.maeR?.toFixed(2) ?? 'N/A'}R</td>
-        </tr>)}</tbody></table></div>}
+      <div className="h-[min(460px,52vh)] min-h-[320px] min-w-[1100px] overflow-hidden rounded border border-border bg-surface" aria-label="Completed backtest trades">
+        <DataGrid rows={rows} columns={columns} getRowId={(row) => row.positionId} onRowClick={(params) => props.setSelectedTradeId(String(params.id))}
+          getRowClassName={(params) => String(params.id) === props.selectedTradeId ? 'selected-trade-row' : ''}
+          disableRowSelectionOnClick density="compact" rowHeight={32} columnHeaderHeight={34} pageSizeOptions={[10, 25, 50, 100]}
+          initialState={{ pagination: { paginationModel: { pageSize: 25, page: 0 } } }} />
+      </div>}
     <p className="text-[10px] text-muted">Click a row to focus the price chart above. Partial exits are combined into one position row; open positions are reported separately.</p>
   </div>;
 }

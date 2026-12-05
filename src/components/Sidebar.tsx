@@ -1,5 +1,6 @@
 import { Activity, BarChart3, Shield, BookOpen, Settings, TrendingUp, Brain, Zap, History, Star, Bell, Newspaper, AlertTriangle } from 'lucide-react';
 import type { SidebarTab } from '../lib/routes';
+import { Button } from './ui';
 export type { SidebarTab } from '../lib/routes';
 
 interface Props {
@@ -44,10 +45,10 @@ export default function Sidebar({ activeTab, onTabChange, isAdmin }: Props) {
           {NAV_ITEMS.filter((item) => group.keys.includes(item.key) && (!item.adminOnly || isAdmin)).map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.key;
-            return <button key={item.key} type="button" onClick={() => onTabChange(item.key)} className={isActive ? 'sidebar-link is-active' : 'sidebar-link'} aria-current={isActive ? 'page' : undefined}>
+            return <Button key={item.key} variant="ghost" size="sm" onClick={() => onTabChange(item.key)} className={isActive ? 'sidebar-link is-active' : 'sidebar-link'} aria-current={isActive ? 'page' : undefined}>
               <Icon className="sidebar-link-icon" />
               <span className="truncate">{item.label}</span>
-            </button>;
+            </Button>;
           })}
         </div>)}
       </nav>

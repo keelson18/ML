@@ -18,6 +18,7 @@ import MobileNavigation from './MobileNavigation';
 import { pathForSidebarTab, sidebarTabFromPath, type SidebarTab } from '../lib/routes';
 import { formatMarketPrice, getDefaultMarketSymbol, getMarket, getMarketsByType, setDiscoveredMarkets, setMarketAvailability } from '../lib/markets';
 import { fetchPublishedContent } from '../lib/cms';
+import { Button } from './ui';
 
 
 
@@ -382,7 +383,7 @@ export default function Dashboard() {
   };
 
   return (
-    <div className="h-full flex bg-bg text-text">
+    <div className="app-workspace h-full flex bg-bg text-text">
       <Sidebar
         activeTab={sidebarTab}
         onTabChange={navigateToTab}
@@ -405,9 +406,9 @@ export default function Dashboard() {
             <TimeframeSelect id="global-timeframe" ariaLabel="Analysis timeframe" value={timeframe} onChange={setTimeframe} className="rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text" />
           </div>}
           <div className="app-header-actions">
-            <button onClick={toggle} aria-label="Toggle theme" className="app-header-icon-button p-2 rounded-lg hover:bg-bg transition-colors text-muted hover:text-text" title="Toggle theme">
+            <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme" className="app-header-icon-button !h-8 !w-8 !min-h-8 rounded-lg p-2 text-muted hover:bg-bg hover:text-text" title="Toggle theme">
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
+            </Button>
             <NotificationBell ref={notificationRef} open={openHeaderPanel === 'notifications'} onToggle={() => setOpenHeaderPanel((current) => current === 'notifications' ? null : 'notifications')} userId={user?.id} onOpenNews={() => { setOpenHeaderPanel(null); navigateToTab('news'); }} />
             <AvatarMenu ref={accountMenuRef} open={openHeaderPanel === 'account'} onToggle={() => setOpenHeaderPanel((current) => current === 'account' ? null : 'account')} email={user?.email ?? ''} displayName={profile?.displayName} avatarPath={profile?.avatarUrl} role={profile?.role ?? 'user'} onSettings={() => { setOpenHeaderPanel(null); navigateToTab('settings'); }} onSignOut={() => { setOpenHeaderPanel(null); void signOut(); }} />
           </div>

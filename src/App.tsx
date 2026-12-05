@@ -5,6 +5,7 @@ import AuthScreen from './components/AuthScreen';
 import Dashboard from './components/Dashboard';
 import LandingPage from './components/LandingPage';
 import ErrorBoundary from './components/ErrorBoundary';
+import { MuiThemeBridge } from './components/mui/MuiThemeBridge';
 
 function Gate() {
   const { session, loading } = useAuth();
@@ -39,9 +40,11 @@ export default function App() {
   return (
     <AuthProvider>
       <ThemeProvider>
-        <ErrorBoundary>
-          <Gate />
-        </ErrorBoundary>
+        <MuiThemeBridge>
+          <ErrorBoundary>
+            <Gate />
+          </ErrorBoundary>
+        </MuiThemeBridge>
       </ThemeProvider>
     </AuthProvider>
   );

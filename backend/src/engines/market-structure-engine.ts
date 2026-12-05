@@ -2,7 +2,7 @@ import { analyzeMarketStructure, type MarketStructure } from '../../../src/lib/m
 import type { EngineContext, EngineEvidence, EngineResult, IntelligenceEngine } from './contracts';
 
 const ENGINE_NAME = 'market-structure';
-const ENGINE_VERSION = '1.0.0';
+const ENGINE_VERSION = '2.0.0';
 
 function buildEvidence(structure: MarketStructure): EngineEvidence[] {
   return structure.events.slice(-10).map((event, index) => ({
@@ -25,17 +25,15 @@ export const marketStructureEngine: IntelligenceEngine<MarketStructure> = {
 
   analyze(context: EngineContext): EngineResult<MarketStructure> {
     const startedAt = performance.now();
-    const structure = analyzeMarketStructure(context.candles);
+    const structure = analyzeMarketStructure(context.candles, undefined, context.timeframe);
     const warnings: string[] = [];
 
-    if (context.candles.length < 50) {
-      warnings.push('At least 50 candles are required for a full structure analysis.');
-    }
+    if (structure.status !== 'ready') warnings.push(...structure.reasons);
     if (structure.events.length === 0) {
       warnings.push('No structural events were detected in the available candles.');
     }
 
-    const status = context.candles.length < 50 ? 'degraded' : 'ok';
+    const status = structure.status === 'ready' ? 'ok' : 'degraded';
     return {
       engineName: ENGINE_NAME,
       engineVersion: ENGINE_VERSION,
@@ -43,7 +41,7 @@ export const marketStructureEngine: IntelligenceEngine<MarketStructure> = {
       inputContextId: context.inputContextId,
       status,
       result: structure,
-      confidence: structure.events.length > 0 ? structure.trendStrength : 0,
+      confidence: structure.status === 'ready' ? structure.trendStrength : 0,
       evidence: buildEvidence(structure),
       warnings,
       latencyMs: performance.now() - startedAt,

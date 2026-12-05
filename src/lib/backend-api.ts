@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { readJsonSafe } from '../../shared/http';
 import type { Candle, MarketDataProvider, MarketType, MLPrediction, Timeframe } from './types';
+import type { TrendSnapshot } from './trend';
 
 export async function authenticatedBackendRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const { data: { session } } = await supabase.auth.getSession();
@@ -46,9 +47,10 @@ export interface BackendDecision {
   };
   decisionTrace?: {
     marketContext: { trend: string; volatility: string; momentum: string; session: string; regime: string };
+    trendSnapshot?: TrendSnapshot;
     detectedPatterns: Array<{ name: string; direction: string; reason: string }>;
     selectedStrategy: { id: string; name: string; version: string };
-    evaluatedStrategies: Array<{ id: string; name: string; version: string; contributed: boolean; reason: string }>;
+    evaluatedStrategies: Array<{ id: string; name: string; version: string; contributed: boolean; status: 'eligible_and_contributed' | 'eligible_no_setup' | 'ineligible_with_reason' | 'failed_with_diagnostic'; reason: string }>;
     strategyFailures: Array<{ id: string; name: string; reason: string }>;
     directionalSupport: { buy: string[]; sell: string[] };
     higherTimeframe: { available: false; reason: string };
@@ -250,6 +252,7 @@ export interface MarketDataResponse {
   candles: Candle[];
   fetchedAt: number;
   stale: boolean;
+  trendSnapshot?: TrendSnapshot;
   marketDataStatus: 'LIVE' | 'DELAYED' | 'MARKET CLOSED' | 'OFFLINE';
   lastUpdateAt: number | null;
 }

@@ -37,12 +37,11 @@ export function detectTrendPullbackSetup(candles: Candle[], zone: { low: number;
 function biasFor(candles: Candle[], symbol: string, timeframe: Timeframe, id: string): HtfBias {
   if (candles.length < 50) return 'unclear';
   const intelligence = analyzeMarketIntelligence({ inputContextId: id, symbol, timeframe, candles });
-  const structure = intelligence.structure.result.state;
-  const regime = intelligence.regime.result.regime;
-  const momentum = intelligence.indicators.result.momentumState;
-  if (regime !== 'trending') return structure === 'ranging' || structure === 'consolidating' ? 'range' : 'unclear';
-  if (structure === 'bullish' && momentum === 'bullish') return 'bull';
-  if (structure === 'bearish' && momentum === 'bearish') return 'bear';
+  const trend = intelligence.context.result.trend;
+  if (trend.regime !== 'trending' || !['strong', 'moderate'].includes(trend.strength)) return trend.regime === 'ranging' || trend.regime === 'compression' ? 'range' : 'unclear';
+  const momentum = trend.components.momentum.score;
+  if (trend.direction === 'up' && momentum !== null && momentum > 0) return 'bull';
+  if (trend.direction === 'down' && momentum !== null && momentum < 0) return 'bear';
   return 'unclear';
 }
 
@@ -151,7 +150,7 @@ export function createTradePlan(input: PlannerInput): PlannerResult {
   }
 
   const engineVersions = Object.fromEntries([
-    ['market-context', analysis.context.engineVersion], ['market-regime', analysis.regime.engineVersion],
+    ['market-context', analysis.context.engineVersion], ['trend-config', analysis.context.result.trend.configVersion], ['market-regime', analysis.regime.engineVersion],
     ['market-structure', analysis.structure.engineVersion], ['liquidity-intelligence', analysis.liquidity.engineVersion],
     ['1h-setup', 'trend-pullback-1h-v1'],
     ['pattern-intelligence', analysis.patterns.engineVersion], ['indicator-intelligence', analysis.indicators.engineVersion],
