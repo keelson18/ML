@@ -6,6 +6,21 @@ import Dashboard from './components/Dashboard';
 import LandingPage from './components/LandingPage';
 import ErrorBoundary from './components/ErrorBoundary';
 import { MuiThemeBridge } from './components/mui/MuiThemeBridge';
+import { Activity } from 'lucide-react';
+
+function AppSplashScreen() {
+  return (
+    <main className="app-splash" role="status" aria-live="polite" aria-busy="true">
+      <div className="app-splash-content">
+        <div className="app-splash-mark" aria-hidden="true"><Activity /></div>
+        <p className="app-splash-eyebrow">MARKET INTELLIGENCE</p>
+        <h1>Quantum <span>Intelligence</span></h1>
+        <div className="app-splash-progress" aria-hidden="true"><span /></div>
+        <p className="app-splash-status">Preparing your workspace</p>
+      </div>
+    </main>
+  );
+}
 
 function Gate() {
   const { session, loading } = useAuth();
@@ -23,11 +38,7 @@ function Gate() {
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-bg text-muted text-sm">
-        Loading…
-      </div>
-    );
+    return <AppSplashScreen />;
   }
   if (session) return <Dashboard />;
   if (pathname === '/login' || pathname === '/signup') {

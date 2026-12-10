@@ -10,6 +10,6 @@
     "typecheck": "npm --prefix .. run backend:typecheck"
   },
   "dependencies": {
-    "@backtest/framework": "^1.1.18"
+    "backtest-kit": "^23.7.0"
   }
 }

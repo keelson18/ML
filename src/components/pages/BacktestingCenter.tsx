@@ -20,11 +20,11 @@ interface Props {
   candles: Candle[]; timeframe: string; symbol: string; theme: 'light' | 'dark'; marketLoading: boolean;
   marketError: string | null; onRetryMarketData: () => void;
 }
-type TesterTab = 'Settings' | 'Inputs' | 'Results' | 'Graph' | 'Trades' | 'Journal' | 'Robustness' | 'Saved Runs' | 'Optimization' | 'Replay' | 'Compare';
+type TesterTab = 'Settings' | 'Inputs' | 'Results' | 'Graph' | 'Trades' | 'Journal' | 'Robustness' | 'Saved Runs';
 type JournalEntry = { time: string; message: string };
 type TradeFilter = 'all' | 'winners' | 'losers';
 type TradeGridRow = BacktestTrade & { entryReasonLabel: string; sideLabel: string; mfeMaeLabel: string };
-const tabs: TesterTab[] = ['Settings', 'Inputs', 'Results', 'Graph', 'Trades', 'Journal', 'Robustness', 'Saved Runs', 'Optimization', 'Replay', 'Compare'];
+const tabs: TesterTab[] = ['Settings', 'Inputs', 'Results', 'Graph', 'Trades', 'Journal', 'Robustness', 'Saved Runs'];
 const markets = getTrackedMarkets().filter((market) => isSupportedProductMarket(market));
 
 function dateString(date: Date): string { return date.toISOString().slice(0, 10); }
@@ -65,6 +65,7 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
   const [preset, setPreset] = useState<'Quick' | 'Realistic' | 'Stress'>('Realistic');
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
   const [run, setRun] = useState<BacktestRun | null>(null);
   const [savedRuns, setSavedRuns] = useState<BacktestRun[]>([]);
@@ -102,22 +103,24 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
     return () => { active = false; };
   }, [selectedSymbol]);
 
+  // Never enable a run with defaults fetched for the symbol that was selected previously.
+  const activeSettings = settings?.symbol === selectedSymbol ? settings : null;
   const numeric = [Number(initialEquity), Number(riskPercent), Number(feePercent), Number(slippagePercent), Number(stopAtrMultiple), Number(targetR), Number(timeStopBars)];
   const [deposit, risk, fee, slippage, stopAtr, target, timeBars] = numeric;
   const dateSpan = Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`);
   const rangeValid = Number.isFinite(dateSpan) && dateSpan >= 0 && dateSpan <= 179 * 86_400_000;
   const fieldsValid = numeric.every(Number.isFinite) && deposit >= 100 && deposit <= 100_000_000
     && risk >= 0.01 && risk <= 5 && fee >= 0 && fee <= 5 && slippage >= 0 && slippage <= 5
-    && stopAtr >= 0.25 && stopAtr <= 5 && target >= (settings?.minTargetR ?? 2) && target <= 10
+    && stopAtr >= 0.25 && stopAtr <= 5 && target >= (activeSettings?.minTargetR ?? 2) && target <= 10
     && Number.isInteger(timeBars) && timeBars >= 1 && timeBars <= 2000;
 
   const formRequest = useMemo<BacktestRequest | null>(() => {
-    if (!settings || !rangeValid || !fieldsValid) return null;
+    if (!activeSettings || !rangeValid || !fieldsValid) return null;
     const dates = requestDates(startDate, endDate);
     return { strategy: 'trend-pullback', symbol: selectedSymbol, timeframe: '15m', ...dates,
       initialEquity: deposit, riskPercent: risk, feeRate: fee / 100, slippageRate: slippage / 100,
       stopAtrMultiple: stopAtr, targetR: target, trailingStopEnabled, timeStopBars: timeBars };
-  }, [settings, rangeValid, fieldsValid, startDate, endDate, selectedSymbol, deposit, risk, fee, slippage, stopAtr, target, trailingStopEnabled, timeBars]);
+  }, [activeSettings, rangeValid, fieldsValid, startDate, endDate, selectedSymbol, deposit, risk, fee, slippage, stopAtr, target, trailingStopEnabled, timeBars]);
   const currentSignature = formRequest ? signature(formRequest) : null;
   const outdated = Boolean(result && currentSignature !== resultSignature);
   const report = useMemo(() => result && run?.request ? buildBacktestReport(result, run.request) : null, [result, run?.request]);
@@ -145,6 +148,7 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
       try {
         const next = await fetchBacktestRun(runId);
         if (!active) return;
+        setRunError(null);
         setRun(next);
         const bucket = Math.floor(next.progress / 10) * 10;
         if (bucket > progressBucket.current && ['queued', 'running'].includes(next.status)) {
@@ -174,6 +178,7 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
   }, [runId]);
 
   const isRunning = run?.status === 'queued' || run?.status === 'running';
+  const isBusy = isSubmitting || isRunning || walkForwardBusy || costSensitivityBusy;
   const selectedTrade = result?.trades.find((trade) => trade.positionId === selectedTradeId) ?? null;
   const selectedPlan = selectedTrade && result ? result.finalPlans.find((plan) => plan.id === selectedTrade.planId) : undefined;
   const chartCandles = useMemo(() => {
@@ -202,7 +207,9 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
 
   // The request signature covers every executable control; changed inputs mark the displayed artifact stale.
   async function startRun() {
+    if (isBusy) return;
     if (!formRequest) { setRunError(!rangeValid ? 'Choose an inclusive date range no longer than 180 days.' : 'Check the highlighted settings.'); return; }
+    setIsSubmitting(true);
     setRunError(null); setRunId(null); setRun(null); setResult(null); setResultSignature(null); setSelectedTradeId(null); progressBucket.current = 0;
     setJournal([{ time: new Date().toISOString(), message: `Queued ${formRequest.symbol} ${formRequest.timeframe} provider replay.` }]);
     try {
@@ -210,6 +217,7 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
       setResultSignature(signature(formRequest)); setRunId(queued.id);
       setJournal((items) => [...items, { time: new Date().toISOString(), message: `Run ${queued.id} accepted by the server.` }]);
     } catch (error) { setRunError(error instanceof Error ? error.message : 'Backtest could not be queued.'); }
+    finally { setIsSubmitting(false); }
   }
 
   async function stopRun() {
@@ -220,6 +228,7 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
 
   // Queue bounded training variants in order, then run the selected parameters on the later period.
   async function startWalkForward() {
+    if (isBusy) return;
     if (!formRequest) { setWalkForwardError('Complete valid run settings before starting walk-forward.'); return; }
     stopRobustnessRun.current = false; setWalkForwardBusy(true); setWalkForwardError(null); setWalkForward(null);
     try {
@@ -231,6 +240,7 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
 
   // Cost scenarios replay the same period and are discarded from comparison if provenance changes.
   async function startCostSensitivity() {
+    if (isBusy) return;
     if (!run?.result) { setCostSensitivityError('Complete a backtest before running cost sensitivity.'); return; }
     stopRobustnessRun.current = false; setCostSensitivityBusy(true); setCostSensitivityError(null); setCostSensitivity(null);
     try {
@@ -242,7 +252,8 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
 
   // Queue a separate replay with the seeded entry baseline enabled; keep ordinary jobs lightweight.
   async function startRandomBaseline() {
-    if (!run?.result || isRunning) return;
+    if (!run?.result || isBusy) return;
+    setIsSubmitting(true);
     const request = { ...run.request, randomBaseline: true };
     setRunError(null); setRun(null); setRunId(null); setResult(null); setSelectedTradeId(null); progressBucket.current = 0;
     setJournal((items) => [...items, { time: new Date().toISOString(), message: 'Queued a separate replay with 20 seeded random-entry runs.' }]);
@@ -251,6 +262,7 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
       setResultSignature(signature(request)); setRunId(queued.id);
       setJournal((items) => [...items, { time: new Date().toISOString(), message: `Baseline run ${queued.id} accepted by the server.` }]);
     } catch (error) { setRunError(error instanceof Error ? error.message : 'Random-entry baseline could not be queued.'); }
+    finally { setIsSubmitting(false); }
   }
 
   function applyPreset(value: 'Quick' | 'Realistic' | 'Stress') {
@@ -287,8 +299,7 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
       </div>
       <div className="flex items-center gap-2">
         <span className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-medium uppercase tracking-wide ${status === 'completed' ? 'border-success/40 text-success' : status === 'failed' || status === 'cancelled' ? 'border-danger/40 text-danger' : status === 'running' || status === 'queued' ? 'border-primary/40 text-primary' : 'border-border text-muted'}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{status}</span>
-        <button type="button" disabled title="Saved configurations are not supported by the current backtest API" className="min-h-8 rounded border border-border px-2.5 text-[11px] text-muted opacity-60">Save configuration</button>
-        <button type="button" disabled={isRunning || !formRequest || !settings} onClick={() => void startRun()} className="inline-flex min-h-8 items-center gap-1.5 rounded bg-primary px-3 text-[11px] font-semibold text-black disabled:opacity-50">{isRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}{isRunning ? 'Running' : 'Run backtest'}</button>
+        <button type="button" disabled={isBusy || !formRequest || !settings} onClick={() => void startRun()} className="inline-flex min-h-8 items-center gap-1.5 rounded bg-primary px-3 text-[11px] font-semibold text-black disabled:opacity-50">{isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}{isSubmitting ? 'Submitting' : isRunning ? 'Running' : walkForwardBusy ? 'Walk-forward running' : costSensitivityBusy ? 'Cost study running' : 'Run backtest'}</button>
       </div>
     </header>
 
@@ -308,7 +319,7 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
       ].map(([label, value, color]) => <div key={label} className="border-r border-border px-3 py-2 last:border-r-0"><div className="text-[9px] uppercase tracking-wider text-muted">{label}</div><div className={`mt-0.5 text-sm font-semibold tabular-nums ${color}`}>{value}</div></div>)}</div>}
     </section>
 
-    {(isRunning || runError || outdated) && <section className="border border-border bg-surface px-3 py-2"><div className="flex flex-wrap items-center gap-3 text-[11px]"><span className="font-semibold uppercase tracking-wider">Execution</span><span className="font-mono text-muted">Job {runId ?? '—'}</span><span className="capitalize">{run?.status ?? 'submitting'}</span>{run?.started_at && <span className="text-muted">{formatElapsed(run.started_at)}</span>}{isRunning && <><progress aria-label="Backtest progress" max={100} value={run?.progress ?? 0} className="h-1.5 min-w-28 flex-1 accent-primary" /><span className="text-muted">{run?.progress ?? 0}%</span><button type="button" onClick={() => void stopRun()} className="rounded border border-border px-2 py-1">Cancel</button></>}{outdated && <span role="status" className="text-warning">Displayed result uses an earlier configuration</span>}{runError && <span role="alert" className="basis-full text-danger">{runError}</span>}</div></section>}
+    {(isBusy || runError || outdated) && <section className="border border-border bg-surface px-3 py-2"><div className="flex flex-wrap items-center gap-3 text-[11px]"><span className="font-semibold uppercase tracking-wider">Execution</span><span className="font-mono text-muted">Job {runId ?? '—'}</span><span className="capitalize">{run?.status ?? (isSubmitting ? 'submitting' : 'research running')}</span>{run?.started_at && <span className="text-muted">{formatElapsed(run.started_at)}</span>}{isRunning && <><progress aria-label="Backtest progress" max={100} value={run?.progress ?? 0} className="h-1.5 min-w-28 flex-1 accent-primary" /><span className="text-muted">{run?.progress ?? 0}%</span><button type="button" onClick={() => void stopRun()} className="rounded border border-border px-2 py-1">Cancel</button></>}{outdated && <span role="status" className="text-warning">Displayed result uses an earlier configuration</span>}{runError && <span role="alert" className="basis-full text-danger">{runError}</span>}</div></section>}
 
     <section className="overflow-hidden border border-border bg-surface">
       <nav aria-label="Backtest tabs" className="flex overflow-x-auto border-b border-border bg-surface-2/30 px-1">
@@ -320,12 +331,12 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
           selectedSymbol={selectedSymbol} setSelectedSymbol={setSelectedSymbol} startDate={startDate} setStartDate={setStartDate}
           endDate={endDate} setEndDate={setEndDate} initialEquity={initialEquity} setInitialEquity={setInitialEquity}
           feePercent={feePercent} setFeePercent={setFeePercent} slippagePercent={slippagePercent} setSlippagePercent={setSlippagePercent}
-          riskPercent={riskPercent} setRiskPercent={setRiskPercent} settings={settings} settingsError={settingsError}
+          riskPercent={riskPercent} setRiskPercent={setRiskPercent} settings={activeSettings} settingsError={settingsError}
           rangeValid={rangeValid} deposit={deposit} fee={fee} slippage={slippage} risk={risk} preset={preset} applyPreset={applyPreset} />}
         {tab === 'Inputs' && <InputsPanel stopAtrMultiple={stopAtrMultiple} setStopAtrMultiple={setStopAtrMultiple} targetR={targetR}
           setTargetR={setTargetR} trailingStopEnabled={trailingStopEnabled} setTrailingStopEnabled={setTrailingStopEnabled}
-          timeStopBars={timeStopBars} setTimeStopBars={setTimeStopBars} settings={settings} />}
-        {tab === 'Results' && <ResultsPanel result={result} report={report} verdict={verdict} settings={settings} />}
+          timeStopBars={timeStopBars} setTimeStopBars={setTimeStopBars} settings={activeSettings} />}
+        {tab === 'Results' && <ResultsPanel result={result} report={report} verdict={verdict} settings={settings} request={run?.request ?? null} />}
         {tab === 'Graph' && <GraphPanel result={result} report={report} theme={theme} />}
         {tab === 'Trades' && <TradesPanel trades={filteredTrades} allTrades={result?.trades ?? []} plans={result?.finalPlans ?? []} selectedTradeId={selectedTradeId}
           setSelectedTradeId={setSelectedTradeId} tradeFilter={tradeFilter} setTradeFilter={setTradeFilter} exitFilter={exitFilter}
@@ -334,15 +345,12 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
         {tab === 'Robustness' && <RobustnessPanel summary={robustness} runs={savedRuns} error={savedRunsError}
           walkForward={walkForward} walkForwardBusy={walkForwardBusy} walkForwardStage={walkForwardStage}
           walkForwardError={walkForwardError} startWalkForward={() => void startWalkForward()}
-          stopWalkForward={() => { stopRobustnessRun.current = true; }} canStart={Boolean(formRequest && !costSensitivityBusy && !isRunning)}
+          stopWalkForward={() => { stopRobustnessRun.current = true; }} canStart={Boolean(formRequest && !isBusy)}
           costSensitivity={costSensitivity} costSensitivityBusy={costSensitivityBusy} costSensitivityStage={costSensitivityStage}
           costSensitivityError={costSensitivityError} startCostSensitivity={() => void startCostSensitivity()}
-          stopCostSensitivity={() => { stopRobustnessRun.current = true; }} canRunCostSensitivity={Boolean(run?.result && !walkForwardBusy && !isRunning)}
-          startBaseline={() => void startRandomBaseline()} baselineBusy={isRunning} canRunBaseline={Boolean(run?.result && !isRunning && !walkForwardBusy && !costSensitivityBusy)} />}
+          stopCostSensitivity={() => { stopRobustnessRun.current = true; }} canRunCostSensitivity={Boolean(run?.result && !isBusy)}
+          startBaseline={() => void startRandomBaseline()} baselineBusy={isBusy} canRunBaseline={Boolean(run?.result && !isBusy)} />}
         {tab === 'Saved Runs' && <SavedRunsPanel runs={savedRuns} error={savedRunsError} onOpen={(saved) => { setRun(saved); setRunId(saved.id); setResult(saved.result); setResultSignature(saved.result ? signature(saved.request) : null); setSelectedSymbol(saved.request.symbol); setTab(saved.result ? 'Results' : 'Journal'); }} />}
-        {tab === 'Optimization' && <EmptyResult message="Strategy optimization is not exposed by the current backend. Parameter combinations are not simulated in the browser." />}
-        {tab === 'Replay' && <EmptyResult message="Progressive historical replay is not supported by the current API. A run returns a completed historical result." />}
-        {tab === 'Compare' && <EmptyResult message="Persisted runs can be inspected in Saved Runs. Multi-run curve comparison is not available in the current report contract." />}
       </div>
 
     </section>
@@ -391,8 +399,8 @@ function SettingsPanel(props: {
       <span className="text-[10px] text-muted">Quick uses 30 days; Realistic uses configured costs; Stress doubles configured costs.</span>
     </div>
     <div className="grid grid-cols-1 gap-2 border-t border-border pt-3 text-[11px] text-muted sm:grid-cols-2 xl:grid-cols-4">
-      <div><b className="text-text">Modelling:</b> closed 15m OHLC bars; stop wins when stop and target touch in one bar.</div>
-      <div><b className="text-text">Fill timing:</b> next eligible bar after a closed signal.</div>
+      <div><b className="text-text">Modelling:</b> closed 15m bars generate signals; 1m OHLC bars monitor fills and exits.</div>
+      <div><b className="text-text">Fill timing:</b> qualified signals open at Backtest Kit’s current 1m VWAP.</div>
       <div><b className="text-text">Direction:</b> long-only spot model for historical research.</div>
       <div><b className="text-text">Spread:</b> provider-defined; fee and slippage are separate assumptions.</div>
     </div>
@@ -412,14 +420,14 @@ function InputsPanel(props: { stopAtrMultiple: string; setStopAtrMultiple: (valu
       <Field id="bt-time-stop" label="Time exit · 15m bars"><input id="bt-time-stop" className={inputClass()} type="number" min="1" max="2000" step="1" value={props.timeStopBars} onChange={(event) => props.setTimeStopBars(event.target.value)} /></Field>
       <div className="flex items-end"><label className="flex min-h-9 items-center gap-2 text-xs"><input type="checkbox" checked={props.trailingStopEnabled} onChange={(event) => props.setTrailingStopEnabled(event.target.checked)} /> Enable trailing stop</label></div>
     </div>
-    <p className="text-[10px] text-muted">Position size is set by risk per trade and capped by available cash, configured exposure, and portfolio heat. Target is at least the server minimum and may use the next qualifying resistance.</p>
+    <p className="text-[10px] text-muted">Position notional is the risk budget divided by planned entry-to-stop distance, capped at the initial deposit. Target is at least the selected R multiple and may use the next qualifying resistance.</p>
     <p className="text-[10px] text-muted">Forward split, open-prices-only modelling, execution delay overrides, and shorts are not available in this replay version.</p>
   </div>;
 }
 
 // Results expose formulas and no-trade diagnostics alongside the plain verdict.
 function ResultsPanel(props: { result: BacktestResult | null; report: ReturnType<typeof buildBacktestReport> | null;
-  verdict: ReturnType<typeof backtestVerdict> | null; settings: BacktestSettings | null }) {
+  verdict: ReturnType<typeof backtestVerdict> | null; settings: BacktestSettings | null; request: BacktestRequest | null }) {
   if (!props.result || !props.report) return <EmptyResult />;
   const { result, report, verdict } = props;
   const rows: Array<[string, string]> = [
@@ -440,6 +448,8 @@ function ResultsPanel(props: { result: BacktestResult | null; report: ReturnType
     ['Sharpe ratio', 'N/A · irregular session gaps prevent regular time-based returns'],
   ];
   const quality = result.source.coverage['15m'];
+  const executionQuality = result.source.coverage['1m'];
+  const assumptions = result.assumptions;
   const reasons = result.finalPlans.flatMap((plan) => plan.lastReason ? [plan.lastReason] : []);
   return <div className="space-y-4">
     <div className="rounded-lg border border-primary/30 bg-primary/5 p-3">
@@ -449,6 +459,35 @@ function ResultsPanel(props: { result: BacktestResult | null; report: ReturnType
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">{rows.map(([label, value]) => <div key={label} className="rounded border border-border p-2.5">
       <div className="text-[10px] text-muted">{label}</div><div className="mt-1 break-words text-sm font-medium tabular-nums text-text">{value}</div>
     </div>)}</div>
+    <section aria-label="Simulation assumptions" className="rounded border border-border bg-surface-2/30 p-3">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-xs font-semibold text-text">How this backtest ran</h3>
+        <span className="font-mono text-[10px] text-muted">{result.engineVersions.execution ?? result.engineVersions.replay ?? 'Engine version unavailable'}</span>
+      </div>
+      <div className="grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-2 xl:grid-cols-3">
+        <Assumption label="Decision and execution bars" value={assumptions
+          ? `${assumptions.decisionTimeframe} closed bars generate signals · ${assumptions.executionTimeframe} candles monitor fills and exits.`
+          : 'Granularity was not recorded for this historical run.'} />
+        <Assumption label="Entry price" value={assumptions?.entryPriceMethod ?? 'Fill method was not recorded for this historical run.'} />
+        <Assumption label="Costs per fill" value={assumptions
+          ? `${percent(assumptions.feeRate)} fee · ${percent(assumptions.slippageRate)} slippage, charged on entry and exit.`
+          : props.request ? `${percent(props.request.feeRate)} fee · ${percent(props.request.slippageRate)} slippage; fill behavior is unavailable for this older run.`
+            : 'Cost settings unavailable.'} />
+        <Assumption label="Position sizing" value={assumptions
+          ? `${assumptions.riskPercent}% risk target on ${money(assumptions.initialEquity)}; ${assumptions.sizingRule}.`
+          : 'Sizing rules were not recorded for this historical run.'} />
+        <Assumption label="Stops and targets" value={assumptions
+          ? `Stop ${assumptions.stopAtrMultiple}× ATR · target ≥ ${assumptions.targetR}R; exits watched on 1m candles.`
+          : 'Exit rules were not recorded for this historical run.'} />
+        <Assumption label="Trade management" value={assumptions
+          ? `${assumptions.trailingStopEnabled ? `Break-even at ${assumptions.breakEvenR}R; ATR/structure trail from ${assumptions.trailStartR}R (${assumptions.trailingAtrMultiple}× ATR).` : 'Trailing stop disabled.'} Time stop after ${assumptions.timeStopBars} 15m bars if progress is below ${assumptions.minimumTimeStopProgressR}R.`
+          : 'Management rules were not recorded for this historical run.'} />
+        <Assumption label="Market data" value={`${result.source.provider} · ${result.source.sourceInstrument}`} />
+        <Assumption label="Fetched candle coverage" value={executionQuality
+          ? `1m ${executionQuality.bars.toLocaleString()} bars / ${executionQuality.gaps} gaps · 15m ${quality?.bars.toLocaleString() ?? 'N/A'} bars / ${quality?.gaps ?? 'N/A'} gaps`
+          : `15m ${quality?.bars.toLocaleString() ?? 'N/A'} bars / ${quality?.gaps ?? 'N/A'} gaps · 1m execution coverage unavailable`} />
+      </div>
+    </section>
     <div className="grid grid-cols-1 gap-3 text-[11px] sm:grid-cols-2">
       <div className="rounded border border-border p-3"><b>Data quality</b><p className="mt-1 text-muted">{result.barsProcessed} bars tested · {quality?.gaps ?? 'N/A'} fetched-series gaps · {quality?.flatBars ?? 'N/A'} flat bars · {quality?.warmupBars ?? 'N/A'} warmup bars</p><p className="mt-1 text-muted">Fetched coverage, including warmup: {quality ? `${formatUtc(quality.start)} – ${formatUtc(quality.end)}` : 'N/A'}</p></div>
       <div className="rounded border border-border p-3"><b>Run identity</b><p className="mt-1 break-all text-muted">{result.source.provider} · {result.source.sourceInstrument} · data {result.source.dataHash.slice(0, 16)} · config {result.configHash.slice(0, 16)} · code {result.source.codeRevision}</p></div>
@@ -461,6 +500,13 @@ function ResultsPanel(props: { result: BacktestResult | null; report: ReturnType
     <Breakdown title="Results by weekday (UTC)" rows={report.byWeekday} />
     <Breakdown title="Results by month (UTC)" rows={report.byMonth} />
     <details className="text-[10px] text-muted"><summary className="cursor-pointer">Metric definitions</summary><p className="mt-2">Net return = final marked equity ÷ initial deposit − 1. Drawdown = largest peak-to-trough decline from bar-level marked equity. Win rate counts completed positions. Expectancy is mean net R. Profit factor = net winning P&amp;L ÷ absolute net losing P&amp;L. Recovery factor = net profit ÷ maximum drawdown in currency. Costs include entry and exit fees and slippage. Buy-and-hold invests the initial deposit at the first in-range close, pays the same configured round-trip fee and slippage, and exits at the last close. Exposure is the share of replay bars with an open position. Stats verdict threshold: {props.settings?.minimumTradesForStats ?? 'server configured'} completed positions.</p></details>
+  </div>;
+}
+
+function Assumption({ label, value }: { label: string; value: string }) {
+  return <div className="rounded border border-border/70 p-2">
+    <div className="text-[10px] font-medium text-text">{label}</div>
+    <p className="mt-1 break-words text-muted">{value}</p>
   </div>;
 }
 
@@ -533,7 +579,7 @@ function SavedRunsPanel({ runs, error, onOpen }: { runs: BacktestRun[]; error: s
 function JournalPanel({ entries, run }: { entries: JournalEntry[]; run: BacktestRun | null }) {
   if (!entries.length) return <EmptyResult message="Start a run to record its queue, progress, completion, or sanitized error status here." />;
   return <div className="space-y-2 font-mono text-[10px]">
-    {run?.result && <div className="rounded border border-border bg-surface-2/30 p-2 text-muted">Source {run.result.source.provider} · {run.result.source.sourceInstrument} · {run.result.source.dataHash} · replay {run.result.engineVersions.replay ?? 'version unavailable'}.</div>}
+    {run?.result && <div className="rounded border border-border bg-surface-2/30 p-2 text-muted">Source {run.result.source.provider} · {run.result.source.sourceInstrument} · {run.result.source.dataHash} · engine {run.result.engineVersions.execution ?? run.result.engineVersions.replay ?? 'version unavailable'}.</div>}
     {entries.map((entry, index) => <div key={`${entry.time}-${index}`} className="grid grid-cols-[150px_1fr] gap-3 border-b border-border/50 py-1.5"><time className="text-muted">{new Date(entry.time).toISOString()}</time><span>{entry.message}</span></div>)}
     {run?.status === 'completed' && <p className="pt-2 text-muted">Per-bar planner diagnostics and order rejection events are not yet persisted by the replay API.</p>}
   </div>;

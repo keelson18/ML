@@ -69,18 +69,20 @@ async function runJob(run: ClaimedRun, log: (message: string, detail?: unknown) 
   const market = getMarket(request.symbol);
   if (!market?.isActive) throw new Error('data_unavailable');
   await updateRun(run, { progress: 1 });
-  const timeframes: Timeframe[] = ['15m', '1h', '4h', '1d'];
+  // Backtest Kit watches exits on 1m candles while evaluating plans on the canonical 15m series.
+  const timeframes: Timeframe[] = ['1m', '15m', '1h', '4h', '1d'];
   const historyStart = start - HISTORY_WARMUP_MS;
   let series: HistoricalDataResult[];
   try { series = await Promise.all(timeframes.map((timeframe) => dataSource.load({ symbol: request.symbol, timeframe, startMs: historyStart, endMs: end }))); }
   catch { throw new Error('data_unavailable'); }
   const candlesByTimeframe = new Map(timeframes.map((timeframe, index) => [timeframe, requireCovered(series[index]!, start / 1000, end / 1000)]));
   const triggerCandles = candlesByTimeframe.get('15m')!;
+  const minuteCandles = candlesByTimeframe.get('1m')!;
   const warmTriggerStart = triggerCandles.findIndex((bar) => bar.time >= start / 1000);
   const replayCandles = triggerCandles.filter((bar) => bar.time >= start / 1000 && bar.time < end / 1000);
   if (warmTriggerStart < REQUIRED_WARMUP || replayCandles.length === 0) throw new Error('insufficient_history');
-  // Keep manually imported datasets local; only configured provider data enters the shared cache.
-  for (const value of series) {
+  // Avoid copying high-volume 1m execution data into the shared candle cache.
+  for (const value of series.filter((item) => item.timeframe !== '1m')) {
     if (value.provider !== 'manual-csv-local') await cacheCandles(run.user_id, value);
   }
   await updateRun(run, { progress: 5 });
@@ -93,16 +95,16 @@ async function runJob(run: ClaimedRun, log: (message: string, detail?: unknown) 
   const cancelBuffer = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT);
   const worker = new Worker(new URL('./backtest-worker.ts', import.meta.url), {
     execArgv: ['--import', 'tsx'], resourceLimits: { maxOldGenerationSizeMb: 512 },
-    workerData: { symbol: request.symbol, timeframe: request.timeframe, startTime: start / 1000, endTime: end / 1000,
+    workerData: { jobId: run.id, symbol: request.symbol, timeframe: request.timeframe, startTime: start / 1000, endTime: end / 1000,
       datasetId: createHash('sha256').update(`${request.symbol}:${request.timeframe}:${start}:${end}:${dataHash}`).digest('hex'),
-      candles: triggerCandles, setup: candlesByTimeframe.get('1h'), fourHour: candlesByTimeframe.get('4h'),
+      minute: minuteCandles, candles: triggerCandles, setup: candlesByTimeframe.get('1h'), fourHour: candlesByTimeframe.get('4h'),
       daily: candlesByTimeframe.get('1d'), feeRate: request.feeRate, slippageRate: request.slippageRate,
       initialEquity: request.initialEquity ?? traderConfig.TRADER_STARTING_EQUITY,
       riskPercent: request.riskPercent ?? traderConfig.RISK_PER_TRADE_PCT,
       stopAtrMultiple: request.stopAtrMultiple ?? 1, targetR: request.targetR ?? traderConfig.MIN_RR,
       trailingStopEnabled: request.trailingStopEnabled ?? true, timeStopBars: request.timeStopBars ?? traderConfig.TIME_STOP_BARS,
       randomBaseline: request.randomBaseline ?? false,
-      cancelBuffer, provider: series[0]!.provider, sourceInstrument: series[0]!.sourceInstrument,
+      cancelBuffer, provider: series[1]!.provider, sourceInstrument: series[1]!.sourceInstrument,
       dataHash, codeRevision: process.env.CODE_REVISION ?? 'local-unversioned', coverage },
   });
   const cancelFlag = new Int32Array(cancelBuffer);
@@ -125,7 +127,7 @@ async function runJob(run: ClaimedRun, log: (message: string, detail?: unknown) 
   try {
     const outcome = await new Promise<{ type: string; result?: unknown; errorCode?: string }>((resolve, reject) => {
       const timeout = setTimeout(() => { void worker.terminate(); reject(new Error('worker_timeout')); }, RUN_TIMEOUT_MS);
-      worker.on('message', (message: { type: string; result?: unknown; errorCode?: string; completedBars?: number; totalBars?: number }) => {
+      worker.on('message', (message: { type: string; result?: unknown; errorCode?: string; progress?: number }) => {
         if (message.type === 'completed' || message.type === 'cancelled' || message.type === 'failed') {
           clearTimeout(timeout);
           resolve(message);
@@ -135,9 +137,9 @@ async function runJob(run: ClaimedRun, log: (message: string, detail?: unknown) 
       worker.once('exit', (code) => {
         if (!completed && code !== 0) { clearTimeout(timeout); reject(new Error('worker_error')); }
       });
-      worker.on('message', (message: { type: string; completedBars?: number; totalBars?: number }) => {
-        if (message.type === 'progress' && message.totalBars) {
-          const progress = 5 + Math.floor(message.completedBars! / message.totalBars * 90);
+      worker.on('message', (message: { type: string; progress?: number }) => {
+        if (message.type === 'progress' && message.progress !== undefined) {
+          const progress = message.progress;
           if (progress > lastProgressPercent) {
             void updateRun(run, { progress: Math.min(95, progress) });
             lastProgressPercent = progress;

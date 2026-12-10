@@ -1,4 +1,4 @@
-import { Activity, BarChart3, Shield, BookOpen, Settings, TrendingUp, Brain, Zap, History, Star, Bell, Newspaper, AlertTriangle } from 'lucide-react';
+import { Activity, BarChart3, Shield, Settings, TrendingUp, Brain, Zap, History, Star, Newspaper } from 'lucide-react';
 import type { SidebarTab } from '../lib/routes';
 import { Button } from './ui';
 export type { SidebarTab } from '../lib/routes';
@@ -17,19 +17,16 @@ const NAV_ITEMS: { key: SidebarTab; label: string; icon: typeof Activity; adminO
   { key: 'strategies', label: 'Strategies', icon: Zap },
   { key: 'backtesting', label: 'Backtesting', icon: History },
   { key: 'watchlists', label: 'Watchlists', icon: Star },
-  { key: 'alerts', label: 'Alerts', icon: Bell },
   { key: 'news', label: 'News', icon: Newspaper },
-  { key: 'risk', label: 'Risk Management', icon: AlertTriangle },
   { key: 'ai-learning', label: 'AI Learning', icon: Brain, adminOnly: true },
   { key: 'admin', label: 'Admin Panel', icon: Shield, adminOnly: true },
-  { key: 'cms', label: 'Knowledge Base', icon: BookOpen },
   { key: 'settings', label: 'Settings', icon: Settings },
 ];
 
 const NAV_GROUPS = [
   { label: 'Operate', keys: ['dashboard', 'markets', 'terminal', 'watchlists'] as SidebarTab[] },
   { label: 'Research', keys: ['ai-analysis', 'strategies', 'backtesting', 'news', 'ai-learning'] as SidebarTab[] },
-  { label: 'Control', keys: ['alerts', 'risk', 'admin', 'cms', 'settings'] as SidebarTab[] },
+  { label: 'Control', keys: ['admin', 'settings'] as SidebarTab[] },
 ];
 
 export default function Sidebar({ activeTab, onTabChange, isAdmin }: Props) {
@@ -45,9 +42,9 @@ export default function Sidebar({ activeTab, onTabChange, isAdmin }: Props) {
           {NAV_ITEMS.filter((item) => group.keys.includes(item.key) && (!item.adminOnly || isAdmin)).map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.key;
-            return <Button key={item.key} variant="ghost" size="sm" onClick={() => onTabChange(item.key)} className={isActive ? 'sidebar-link is-active' : 'sidebar-link'} aria-current={isActive ? 'page' : undefined}>
-              <Icon className="sidebar-link-icon" />
-              <span className="truncate">{item.label}</span>
+            return <Button key={item.key} variant="ghost" size="sm" onClick={() => onTabChange(item.key)} className={isActive ? 'sidebar-link is-active justify-start text-left' : 'sidebar-link justify-start text-left'} aria-current={isActive ? 'page' : undefined}>
+              <Icon className="sidebar-link-icon" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
             </Button>;
           })}
         </div>)}

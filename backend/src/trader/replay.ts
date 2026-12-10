@@ -78,6 +78,8 @@ export function replayClosedCandles(input: {
   symbol: string;
   timeframe: Timeframe;
   candles: Candle[];
+  /** Bars before this timestamp warm indicators only; no plans or positions may start before it. */
+  replayStartTime?: number;
   invalidationCandles?: Candle[];
   datasetId: string;
   config?: { feeRate: number; slippageRate: number; initialEquity?: number; riskPercent?: number;
@@ -94,11 +96,16 @@ export function replayClosedCandles(input: {
     const candle = candles[index]!;
     // Poll cancellation and progress at deterministic bar boundaries in the worker thread.
     if (input.shouldCancel?.()) throw new ReplayCancelledError();
-    if (index === 0 || index === candles.length - 1 || index % 25 === 0) input.onProgress?.(index + 1, candles.length);
     if (index > 0 && candle.time <= candles[index - 1]!.time) throw new Error('Replay candles must be strictly chronological.');
     if (![candle.open, candle.high, candle.low, candle.close, candle.volume].every(Number.isFinite)) throw new Error('Replay candle contains non-finite data.');
     if (candle.high < Math.max(candle.open, candle.close) || candle.low > Math.min(candle.open, candle.close)) throw new Error('Replay candle OHLC values are inconsistent.');
   }
+  if (input.replayStartTime !== undefined && !Number.isFinite(input.replayStartTime)) {
+    throw new Error('Replay start time must be a finite Unix timestamp.');
+  }
+  const replayStartIndex = input.replayStartTime === undefined
+    ? 0 : candles.findIndex((candle) => candle.time >= input.replayStartTime!);
+  const replayBarCount = replayStartIndex < 0 ? 0 : candles.length - replayStartIndex;
   // Hash the full effective run configuration so changed settings produce a distinct replay identity.
   const costs = { feeRate: input.config?.feeRate ?? traderConfig.FEE_RATE,
     slippageRate: input.config?.slippageRate ?? traderConfig.SLIPPAGE_RATE,
@@ -119,7 +126,13 @@ export function replayClosedCandles(input: {
   const shadowSignals: ReplayResult['shadowSignals'] = [];
   const entryReservations = new Map<string, string>();
   for (let index = 0; index < candles.length; index += 1) {
+    if (replayStartIndex < 0 || index < replayStartIndex) continue;
+    if (input.shouldCancel?.()) throw new ReplayCancelledError();
     const candle = candles[index]!;
+    const completedReplayBars = index - replayStartIndex + 1;
+    if (completedReplayBars === 1 || completedReplayBars === replayBarCount || completedReplayBars % 25 === 0) {
+      input.onProgress?.(completedReplayBars, replayBarCount);
+    }
     const candleClose = candle.time + candleSeconds(input.timeframe, candle.time);
     // Planner receives a copy ending at the current closed candle; it cannot read future bars.
     const newPlans = input.plansAt?.(candles.slice(0, index + 1), index) ?? [];
@@ -272,7 +285,7 @@ export function replayClosedCandles(input: {
     });
   }
   const openPositions = positions.map((position) => ({ position, exits: exitsByPosition.get(position.id) ?? [] }));
-  return { datasetId: input.datasetId, configHash, engineVersions: input.engineVersions ?? {}, barsProcessed: candles.length,
+  return { datasetId: input.datasetId, configHash, engineVersions: input.engineVersions ?? {}, barsProcessed: replayBarCount,
     trades, openPositions, equityCurve, finalPlans: plans, shadowSignals };
 }
 

@@ -13,14 +13,15 @@ describe('BacktestingCenter', () => {
   it('renders the settings and inputs workflow around the server replay', () => {
     const markup = renderPage();
     expect(markup).toContain('Backtesting Centre');
-    for (const tab of ['Settings', 'Inputs', 'Results', 'Graph', 'Trades', 'Journal', 'Robustness', 'Saved Runs', 'Optimization', 'Replay', 'Compare']) expect(markup).toContain(tab);
+    for (const tab of ['Settings', 'Inputs', 'Results', 'Graph', 'Trades', 'Journal', 'Robustness', 'Saved Runs']) expect(markup).toContain(tab);
+    expect(markup).not.toMatch(/>(Optimization|Replay|Compare)<\/button>/);
     expect(markup).toContain('Initial deposit');
     expect(markup).toContain('Configured server provider');
     expect(markup).toContain('15m OHLC');
-    expect(markup).toContain('next eligible bar');
+    expect(markup).toContain('1m OHLC bars monitor fills and exits');
+    expect(markup).toContain('current 1m VWAP');
     expect(markup).toContain('Run backtest');
-    expect(markup).toContain('Save configuration');
-    expect(markup).toContain('Saved configurations are not supported');
+    expect(markup).not.toContain('Save configuration');
   });
 
   // Dashboard candle errors do not leak into this independent, date-ranged backtest workflow.

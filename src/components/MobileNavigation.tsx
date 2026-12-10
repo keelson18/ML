@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Activity, AlertTriangle, BarChart3, Bell, BookOpen, Brain, Check, History, Newspaper, Settings, Shield, Star, TrendingUp, X, Zap } from 'lucide-react';
+import { Activity, BarChart3, Brain, Check, History, Newspaper, Settings, Shield, Star, TrendingUp, X, Zap } from 'lucide-react';
 import SignOutButton from './SignOutButton';
 import type { SidebarTab } from '../lib/routes';
 
@@ -14,11 +14,8 @@ const MORE: { tab: SidebarTab; label: string; icon: typeof Activity; adminOnly?:
   { tab: 'strategies', label: 'Strategies', icon: Zap },
   { tab: 'backtesting', label: 'Backtesting', icon: History },
   { tab: 'watchlists', label: 'Watchlists', icon: Star },
-  { tab: 'alerts', label: 'Alerts', icon: Bell },
   { tab: 'news', label: 'News & Research', icon: Newspaper },
-  { tab: 'risk', label: 'Risk Management', icon: AlertTriangle },
   { tab: 'ai-learning', label: 'AI Learning', icon: Brain, adminOnly: true },
-  { tab: 'cms', label: 'Knowledge Base', icon: BookOpen },
   { tab: 'settings', label: 'Settings', icon: Settings },
   { tab: 'admin', label: 'Admin', icon: Shield, adminOnly: true },
 ];

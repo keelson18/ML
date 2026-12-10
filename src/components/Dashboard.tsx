@@ -5,19 +5,17 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { type Candle, type Timeframe, type Signal, type MarketType, type CMSContent } from '../lib/types';
+import { type Candle, type Timeframe, type Signal, type MarketType } from '../lib/types';
 import { selectClosedCandles } from '../lib/candle-clock';
 import { getDataProvider } from '../lib/providers';
 import { runAllStrategies } from '../lib/strategies/index';
 import { isPerfOverlayEnabled, measureAsync } from '../lib/perf';
 import PerfOverlay from './PerfOverlay';
 import AdminRoute from './AdminRoute';
-import CMSViewer from './CMS/CMSViewer';
 import Sidebar from './Sidebar';
 import MobileNavigation from './MobileNavigation';
 import { pathForSidebarTab, sidebarTabFromPath, type SidebarTab } from '../lib/routes';
 import { formatMarketPrice, getDefaultMarketSymbol, getMarket, getMarketsByType, setDiscoveredMarkets, setMarketAvailability } from '../lib/markets';
-import { fetchPublishedContent } from '../lib/cms';
 import { Button } from './ui';
 
 
@@ -30,9 +28,7 @@ const SignalIntelligence = lazy(() => import('./pages/SignalIntelligence'));
 const StrategyLab = lazy(() => import('./pages/StrategyLab'));
 const BacktestingCenter = lazy(() => import('./pages/BacktestingCenter'));
 const WatchlistsPage = lazy(() => import('./pages/WatchlistsPage'));
-const AlertsPage = lazy(() => import('./pages/AlertsPage'));
 const NewsPage = lazy(() => import('./pages/NewsPage'));
-const RiskManagement = lazy(() => import('./pages/RiskManagement'));
 const AILearning = lazy(() => import('./pages/AILearning'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const AutonomousCommandCenter = lazy(() => import('./AutonomousCommandCenter'));
@@ -300,14 +296,6 @@ export default function Dashboard() {
       return <div className="p-4 lg:p-6"><AdminPanel /></div>;
     }
 
-    if (sidebarTab === 'cms') {
-      return (
-        <div className="p-4 lg:p-6">
-          {isAdmin ? <AdminRoute><CMSManager /></AdminRoute> : <PublishedArticles />}
-        </div>
-      );
-    }
-
     if (sidebarTab === 'settings') return <SettingsPage />;
 
     if (sidebarTab === 'markets') return <MarketsPage />;
@@ -315,9 +303,7 @@ export default function Dashboard() {
     if (sidebarTab === 'strategies') return <StrategyLab signals={signals} candles={decisionCandles} timeframe={timeframe} />;
     if (sidebarTab === 'backtesting') return <BacktestingCenter candles={decisionCandles} timeframe={timeframe} symbol={symbol} theme={theme} marketLoading={loading} marketError={dataError} onRetryMarketData={() => setReloadKey((key) => key + 1)} />;
     if (sidebarTab === 'watchlists') return <WatchlistsPage key={user?.id ?? 'local'} userId={user?.id} />;
-    if (sidebarTab === 'alerts') return <AlertsPage key={user?.id ?? 'local'} />;
     if (sidebarTab === 'news') return <NewsPage />;
-    if (sidebarTab === 'risk') return <RiskManagement />;
     if (sidebarTab === 'ai-learning') return <AdminRoute fallback={<div className="flex items-center justify-center py-8 text-sm text-muted">Page not found</div>}><AILearning /></AdminRoute>;
 
     if (sidebarTab === 'terminal') {
@@ -467,7 +453,6 @@ const NotificationBell = forwardRef<HTMLDivElement, { open: boolean; onToggle: (
     {open && <div className="absolute right-0 top-full z-50 mt-2 w-80 rounded-xl border border-border bg-surface p-2 shadow-xl"><div className="px-3 py-2 text-xs font-semibold">News updates</div>{error && <p role="alert" className="px-3 py-2 text-xs text-warning">Notifications are unavailable.</p>}{notifications.length ? <div className="max-h-80 overflow-y-auto">{notifications.map((item) => <button type="button" key={item.id} onClick={() => void openNews(item)} className={`block w-full rounded-lg px-3 py-2 text-left hover:bg-bg ${item.read_at ? 'text-muted' : 'text-text'}`}><span className="block text-xs font-medium">{item.title}</span>{item.body && <span className="mt-1 block text-xs text-muted">{item.body}</span>}<time className="mt-1 block text-xs text-muted">{new Date(item.created_at).toLocaleString()}</time></button>)}</div> : !error && <p className="px-3 py-4 text-xs text-muted">No news updates yet.</p>}</div>}
   </div>;
 });
-
 const AvatarMenu = forwardRef<HTMLDivElement, { open: boolean; onToggle: () => void; email: string; displayName?: string; avatarPath?: string; role: string; onSettings: () => void; onSignOut: () => void }>(function AvatarMenu({ open, onToggle, email, displayName, avatarPath, role, onSettings, onSignOut }, ref) {
   const [avatar, setAvatar] = useState<string | null>(null);
   useEffect(() => { let active = true; void resolveAvatarUrl(avatarPath).then((url) => { if (active) setAvatar(url); }); return () => { active = false; }; }, [avatarPath]);
@@ -490,57 +475,3 @@ const AvatarMenu = forwardRef<HTMLDivElement, { open: boolean; onToggle: () => v
     </div>}
   </div>;
 });
-
-// Published articles list — shown to non-admin users under the CMS/knowledge-base tab.
-// Fetches only published content via the read_published_cms RLS policy.
-function PublishedArticles() {
-  const [articles, setArticles] = useState<CMSContent[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const data = await fetchPublishedContent();
-        if (!cancelled) setArticles(data);
-      } catch {
-        if (!cancelled) setLoadError(true);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
-
-  if (loading) return <div className="text-sm text-muted text-center py-12">Loading articles…</div>;
-  if (selectedSlug) return <CMSViewer slug={selectedSlug} onBack={() => setSelectedSlug(null)} />;
-  if (loadError) return <div role="alert" className="text-sm text-danger text-center py-12">Could not load the knowledge base. Please try again.</div>;
-  if (articles.length === 0) return <div className="text-sm text-muted text-center py-12">No published articles yet.</div>;
-
-  return (
-    <div className="animate-fade-in space-y-3">
-      <h2 className="text-base font-semibold mb-4 text-text">Knowledge Base</h2>
-      {articles.map((a) => (
-        <button
-          key={a.id}
-          onClick={() => setSelectedSlug(a.slug)}
-          className="w-full text-left bg-surface border border-border rounded-xl p-4 hover:border-primary/20 hover:shadow-card-hover transition-all duration-200"
-        >
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className="text-xs px-1.5 py-0.5 rounded bg-primary/8 text-primary capitalize font-medium">{a.contentType}</span>
-            {a.tags.map((t: string) => (
-              <span key={t} className="text-xs text-muted">#{t}</span>
-            ))}
-          </div>
-          <div className="text-sm font-medium text-text">{a.title}</div>
-          {a.excerpt && <div className="text-xs text-muted mt-1 line-clamp-2">{a.excerpt}</div>}
-          {a.publishedAt && (
-            <div className="text-xs text-muted mt-2">{new Date(a.publishedAt).toLocaleDateString()}</div>
-          )}
-        </button>
-      ))}
-    </div>
-  );
-}

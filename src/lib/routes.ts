@@ -1,4 +1,4 @@
-export type SidebarTab = 'dashboard' | 'markets' | 'terminal' | 'ai-analysis' | 'strategies' | 'backtesting' | 'watchlists' | 'alerts' | 'news' | 'risk' | 'ai-learning' | 'admin' | 'cms' | 'settings';
+export type SidebarTab = 'dashboard' | 'markets' | 'terminal' | 'ai-analysis' | 'strategies' | 'backtesting' | 'watchlists' | 'news' | 'ai-learning' | 'admin' | 'settings';
 
 export const SIDEBAR_PATHS: Record<SidebarTab, string> = {
   dashboard: '/',
@@ -8,12 +8,9 @@ export const SIDEBAR_PATHS: Record<SidebarTab, string> = {
   strategies: '/strategies',
   backtesting: '/backtesting',
   watchlists: '/watchlists',
-  alerts: '/alerts',
   news: '/news',
-  risk: '/risk',
   'ai-learning': '/ai-learning',
   admin: '/admin',
-  cms: '/knowledge-base',
   settings: '/settings',
 };
 

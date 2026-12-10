@@ -14,6 +14,9 @@ describe('Sidebar', () => {
     expect(markup).not.toMatch(/collapse navigation|expand navigation|is-collapsed|sidebar-toggle/i);
     expect(markup).not.toContain('Admin Panel');
     expect(markup).not.toContain('AI Learning');
+    expect(markup).not.toContain('Alerts');
+    expect(markup).not.toContain('Risk Management');
+    expect(markup).not.toContain('Knowledge Base');
     expect(markup).not.toContain('Trader Desk');
     expect(markup).not.toContain('Portfolio');
     expect(markup).toContain('Signal Intelligence');
@@ -23,6 +26,9 @@ describe('Sidebar', () => {
     const markup = renderSidebar(true);
     expect(markup).toContain('Admin Panel');
     expect(markup).toContain('AI Learning');
+    expect(markup).not.toContain('Alerts');
+    expect(markup).not.toContain('Risk Management');
+    expect(markup).not.toContain('Knowledge Base');
     expect(markup).toContain('aria-current="page"');
   });
 });

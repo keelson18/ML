@@ -1,5 +1,14 @@
+import { ArrowLeftRight, BarChart3, Bitcoin, Pickaxe, TrendingUp, type LucideIcon } from 'lucide-react';
 import type { MarketType, Timeframe } from '../../lib/types';
 import { MARKET_TYPES, TIMEFRAMES } from '../../lib/types';
+
+const MARKET_ICONS: Record<MarketType, LucideIcon> = {
+  crypto: Bitcoin,
+  forex: ArrowLeftRight,
+  commodity: Pickaxe,
+  index: BarChart3,
+  stock: TrendingUp,
+};
 
 interface CommonProps {
   id?: string;
@@ -12,10 +21,14 @@ export function MarketTypeSelect({ id, className, ariaLabel, value, onChange, sh
   onChange: (value: MarketType) => void;
   showIcon?: boolean;
 }) {
+  const Icon = MARKET_ICONS[value];
   return (
-    <select id={id} aria-label={ariaLabel} value={value} onChange={(event) => onChange(event.target.value as MarketType)} className={className}>
-      {MARKET_TYPES.map((item) => <option key={item.value} value={item.value}>{showIcon ? `${item.icon} ${item.label}` : item.label}</option>)}
-    </select>
+    <span className={showIcon ? 'market-type-select-wrap has-icon' : 'market-type-select-wrap'}>
+      {showIcon && <Icon className="market-type-select-icon" aria-hidden="true" />}
+      <select id={id} aria-label={ariaLabel} value={value} onChange={(event) => onChange(event.target.value as MarketType)} className={className}>
+        {MARKET_TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+      </select>
+    </span>
   );
 }
 

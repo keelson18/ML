@@ -100,7 +100,7 @@ export default function AIAnalysis({ symbol, timeframe, serverDecision, signals,
               const expanded = selectedSignal === key;
               return <div key={key} className="rounded-lg bg-bg/50">
                 <button type="button" aria-expanded={expanded} onClick={() => setSelectedSignal(expanded ? null : key)} className="flex min-h-11 w-full items-center gap-2 rounded-lg p-2 text-left text-xs hover:bg-bg">
-                  <span className={`w-1.5 h-1.5 rounded-full ${signal.side === 'buy' ? 'bg-success' : signal.side === 'sell' ? 'bg-danger' : 'bg-muted'}`} />
+                  <span className={`w-1.5 h-1.5 rounded-full ${signal.side === 'buy' ? 'bg-success' : signal.side === 'sell' ? 'bg-danger' : 'bg-muted-surface'}`} />
                   <span className="text-muted flex-1 truncate">{signal.strategy}</span>
                   <span className={`tabular-nums ${confidenceColor(confidencePercent(signal.confidence))}`}>{confidencePercent(signal.confidence).toFixed(1)}%</span>
                   <span className="text-xs uppercase text-muted">{expanded ? 'Hide' : 'Details'}</span>

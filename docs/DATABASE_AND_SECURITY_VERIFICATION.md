@@ -2,7 +2,7 @@
 
 ## Architecture
 
-The application uses Supabase Auth/PostgREST and PostgreSQL RPCs through `backend/src/db.ts` and the Supabase migrations. SQL migrations define RLS, service-only functions, paper account version checks and research governance. The pre-existing untracked `backend/src/db/postgres.ts` defines a direct `pg` pool using `DATABASE_URL`; repository search found no `postgresPool` import in `backend/src`, so it is not evidenced as an active application path. `.env.example` documents that variable but no database connection was made.
+The application uses Supabase Auth/PostgREST and PostgreSQL RPCs through `backend/src/db.ts` and the Supabase migrations. SQL migrations define RLS, service-only functions, paper account version checks and research governance. There is no direct `pg` pool or local PostgreSQL connection in the application. Hosted database access is through the configured Supabase project.
 
 ## Source-level safeguards
 
@@ -13,7 +13,7 @@ Migrations include owner-scoped policies and service-only RPC grants. Paper acco
 - `npm run check:migration-versions`: passed; 46 migration versions unique.
 - `npm run backend:typecheck`: passed.
 - `npm test`: 374 passed, 1 timed out in `backend/src/routes/market.test.ts` during parallel worker startup.
-- `npm run test:research-holdout-concurrency`: prior implementation report records `ECONNREFUSED 127.0.0.1:54322`.
+- The local-only PostgreSQL concurrency runner was removed because this project uses hosted Supabase and no local database. Database concurrency behavior remains unverified here.
 - No migration was applied; no database, RLS, effective privilege, cross-user, concurrent account update, holdout race or backup/restore test was run in this checkout.
 
 ## Required database verification
