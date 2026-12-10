@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import {
   addExchangeSchema, addFrameSchema, addStrategySchema, Backtest, commitBreakeven, commitClosePending,
   commitTrailingStopCost, getTimestamp, setConfig, stopStrategy,
-  type ICandleData, type IPublicSignalRow,
+  type ICandleData, type IPublicSignalRow, type IStrategyTickResultClosed,
 } from 'backtest-kit';
 import type { Candle, Timeframe } from '../../../src/lib/types';
 import { analyzeMarketStructure } from '../../../src/lib/market-structure';
@@ -48,7 +48,9 @@ function validCandle(candle: Candle): boolean {
     && candle.high >= Math.max(candle.open, candle.close) && candle.volume >= 0;
 }
 
-function buildResult(input: Input, closedEvents: Array<{ event: any; signal: IPublicSignalRow }>, opened: Map<string, IPublicSignalRow>, plans: Map<string, ReturnType<typeof createTradePlan>['plan']>, progress: number) {
+type ClosedEvent = Omit<IStrategyTickResultClosed, 'closeReason'> & { closeReason: IStrategyTickResultClosed['closeReason'] | 'time-stop' };
+
+function buildResult(input: Input, closedEvents: Array<{ event: ClosedEvent; signal: IPublicSignalRow }>, opened: Map<string, IPublicSignalRow>, plans: Map<string, ReturnType<typeof createTradePlan>['plan']>, progress: number) {
   const closed = closedEvents.map(({ event, signal }) => {
     const entry = signal.pendingAt / 1000;
     const exit = event.closeTimestamp / 1000;
@@ -173,7 +175,7 @@ export async function runBacktestKit(input: Input, shouldCancel: Cancellation, o
     startDate: new Date(input.startTime * 1000), endDate: new Date(input.endTime * 1000 - 1) });
 
   const plans = new Map<string, ReturnType<typeof createTradePlan>['plan']>();
-  const closedEvents: Array<{ event: any; signal: IPublicSignalRow }> = [];
+  const closedEvents: Array<{ event: ClosedEvent; signal: IPublicSignalRow }> = [];
   const opened = new Map<string, IPublicSignalRow>();
   const timeStoppedSignals = new Set<string>();
   const breakEvenSignals = new Set<string>();
@@ -280,7 +282,7 @@ export async function runBacktestKit(input: Input, shouldCancel: Cancellation, o
       if (event.action === 'opened') opened.set(event.signal.id, event.signal);
       else if (event.action === 'closed') {
         opened.delete(event.signal.id);
-        closedEvents.push({ event: timeStoppedSignals.has(event.signal.id) ? { ...event, closeReason: 'time-stop' } : event,
+        closedEvents.push({ event: timeStoppedSignals.has(event.signal.id) ? { ...event, closeReason: 'time-stop' as const } : event,
           signal: event.signal });
       } else if (event.action === 'cancelled') opened.delete(event.signal.id);
       if (shouldCancel()) await stopStrategy(input.symbol);

@@ -21,7 +21,6 @@ import { Button } from './ui';
 
 
 const AdminPanel = lazy(() => import('./AdminPanel'));
-const CMSManager = lazy(() => import('./CMS/CMSManager'));
 const MultiTimeframeTerminal = lazy(() => import('./MultiTimeframeTerminal'));
 const MarketsPage = lazy(() => import('./pages/MarketsPage'));
 const SignalIntelligence = lazy(() => import('./pages/SignalIntelligence'));
