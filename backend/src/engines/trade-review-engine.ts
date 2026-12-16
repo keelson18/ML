@@ -13,7 +13,7 @@ export type TradeOutcomeClass =
 
 export interface TradeReviewContext extends EngineContext {
   trade: PaperTrade;
-  decision: TradeDecision;
+  decision: Pick<TradeDecision, 'decision'>;
   riskApproved: boolean;
   dataQualityValid: boolean;
   strategyMatched: boolean;
@@ -31,7 +31,7 @@ export interface TradeReview {
 const ENGINE_NAME = 'trade-review';
 const ENGINE_VERSION = '1.0.0';
 
-function thesisDirection(decision: TradeDecision): TradeReview['thesisDirection'] {
+function thesisDirection(decision: Pick<TradeDecision, 'decision'>): TradeReview['thesisDirection'] {
   if (decision.decision === 'BUY') return 'long';
   if (decision.decision === 'SELL') return 'short';
   return 'none';

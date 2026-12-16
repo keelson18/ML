@@ -53,19 +53,19 @@ export interface PaperTrade {
   entryPrice: number;
   requestedEntryPrice?: number;
   confidenceAtEntry?: number;
-  engineVersions?: Record<string, string>;
+  engineVersions: Record<string, string>;
   exitPrice: number;
   fees: number;
-  entryFee?: number;
-  exitFee?: number;
+  entryFee: number;
+  exitFee: number;
   slippage: number;
-  entrySlippage?: number;
-  exitSlippage?: number;
+  entrySlippage: number;
+  exitSlippage: number;
   realizedPnl: number;
   executionVersion: string;
   openedAt: string;
   closedAt: string;
-  exitReason?: string;
+  exitReason: string;
   maeR: number | null;
   mfeR: number | null;
 }
@@ -107,15 +107,9 @@ export interface PaperOrderRequest {
   timestamp?: string;
 }
 
-export interface PaperOrderResult {
-  accepted: boolean;
-  orderId: string;
-  status: 'filled' | 'rejected';
-  reason?: string;
-  fillPrice?: number;
-  fee?: number;
-  account: PaperAccountState;
-}
+export type PaperOrderResult =
+  | { accepted: false; orderId: string; status: 'rejected'; reason: string; account: PaperAccountState }
+  | { accepted: true; orderId: string; status: 'filled'; fillPrice: number; fee: number; account: PaperAccountState };
 
 function validPositive(value: number): boolean {
   return Number.isFinite(value) && value > 0;

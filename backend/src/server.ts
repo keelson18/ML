@@ -69,7 +69,9 @@ export async function readSchemaHealth(): Promise<SchemaHealth> {
 }
 
 function schemaFailureMessage(schema: SchemaHealth): string {
-  if (schema.failure === 'schema') return `Database migrations not applied: ${schema.missing.join(', ')}`;
+  if (schema.failure === 'schema') {
+    return `Database schema is incomplete or the PostgREST schema cache is stale: ${schema.missing.join(', ')}`;
+  }
   return `Database readiness blocked (${schema.failure ?? 'unknown'}): ${schema.missing.join(', ')}`;
 }
 

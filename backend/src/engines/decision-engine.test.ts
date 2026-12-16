@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Candle } from '../../../src/lib/types';
 import { masterDecisionEngine, confidencePercentage, type DecisionEngineContext } from './decision-engine';
 import { selectBestStrategy, STRATEGY_REGISTRY } from '../../../src/lib/strategies/index';
+import { DECISION_ASSUMPTIONS } from './decision-assumptions';
 
 const candles: Candle[] = Array.from({ length: 240 }, (_, index) => {
   const close = 100 + index * 0.4;
@@ -13,6 +14,7 @@ const originals = STRATEGY_REGISTRY.map((strategy) => strategy.detect);
 function context(overrides: Partial<DecisionEngineContext> = {}): DecisionEngineContext {
   return {
     inputContextId: 'decision-engine-test', symbol: 'BTCUSD', timeframe: '1h', candles,
+    assumptions: DECISION_ASSUMPTIONS,
     observedAt: Date.now() / 1000, candleClosure: 'verified_closed', dataState: 'ready',
     dataSource: { provider: 'fixture', fetchedAt: Date.now(), datasetId: 'fixture-dataset' },
     risk: { state: { currentDailyPnL: 0, currentWeeklyPnL: 0, currentDrawdown: 0, currentExposure: 0, currentLeverage: 0 },

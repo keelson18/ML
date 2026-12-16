@@ -23,7 +23,7 @@ The local checkout's `.git` metadata is read-only in this environment. A fresh `
 
 The authenticated shell routes Dashboard, Markets, Terminal, Signal Intelligence, Strategy Lab, Backtesting, Watchlists, Alerts, News, Risk, AI Learning, Admin, Knowledge Base, and Settings. Landing, login, and signup are separate flows. Existing admin-only routing and capability checks were preserved.
 
-Shared tokens and the theme bridge apply platform-wide. The most direct page-level component migrations are Markets, Signal Intelligence, Strategy Lab, Backtesting trades, and AuthScreen. Other routed pages continue to use their existing page-specific components and CSS, now inheriting the shared theme tokens. They were not rewritten wholesale. `AIAnalysis.tsx`, `TraderDesk.tsx`, `PortfolioPage.tsx`, and `ExplainableTrade.tsx` are present in the source tree but are not currently part of the observed top-level route map; they were retained.
+Shared tokens and the theme bridge apply platform-wide. The most direct page-level component migrations are Markets, Signal Intelligence, Strategy Lab, Backtesting trades, and AuthScreen. Other routed pages continue to use their existing page-specific components and CSS, now inheriting the shared theme tokens. They were not rewritten wholesale. Orphaned `AIAnalysis.tsx`, `TraderDesk.tsx`, `PortfolioPage.tsx`, and `ExplainableTrade.tsx` components that were unreferenced from the application source have since been removed.
 
 | Page/workflow | Current status |
 | --- | --- |

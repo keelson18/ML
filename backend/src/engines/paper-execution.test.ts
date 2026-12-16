@@ -45,6 +45,7 @@ describe('paper order execution validation', () => {
   ])('rejects %s without mutating account state', (_case, request, state, reason) => {
     const result = simulatePaperOrder(state, request);
     expect(result.accepted).toBe(false);
+    if (result.accepted) throw new Error('Expected paper order rejection.');
     expect(result.reason).toContain(reason);
     expect(result.account).toBe(state);
   });

@@ -91,6 +91,7 @@ Fill in `.env`:
 | `GEMINI_API_KEY` | Google AI Studio (server-only) |
 | `CORS_ORIGIN` | `http://localhost:5173` for local dev |
 | `VITE_BACKEND_URL` | `http://localhost:8787` for local backend |
+| `TREND_STRATEGY_MIN_STRENGTH` | Optional server setting: `weak` (default) or `moderate` minimum trend strength for informational trend/momentum eligibility |
 
 For the local Supabase Edge Function runtime, set `BACKEND_URL` to a URL reachable from its container (for example `http://host.docker.internal:8787` on Docker Desktop) and set `ML_FUNCTION_ENV=development`. Hosted Edge Functions require `BACKEND_URL` to be an HTTPS URL; configure `BACKEND_URL`, `ML_FUNCTION_ENV=production`, and `ML_SERVICE_API_KEY` as server-side function secrets. Set the same `ML_SERVICE_API_KEY` on the backend: it protects the internal ML market-data route used for maintenance retraining, so retraining does not need a long-lived user access token. ML prediction and the optional `decision-analyze` compatibility proxy use this backend; decision requests are revalidated and analyzed by Fastify, never by browser-supplied candle data. If `BACKEND_URL` is missing, Edge requests return a generic 503 rather than inventing a local analysis. Set `CORS_ORIGIN` on the Edge Function to the frontend origin(s), comma-separated. Local development mode permits localhost preview ports; production only echoes origins explicitly listed in `CORS_ORIGIN`.
 
@@ -194,6 +195,8 @@ supabase functions deploy decision-analyze
 ### Autonomous market intelligence
 
 The backend can monitor adapter-supported, probe-verified instruments on fresh closed candles, persist auditable analysis runs and signals, and evaluate later closed-candle outcomes. Configure `MARKET_INTELLIGENCE_ENABLED`, `MARKET_INTELLIGENCE_CONCURRENCY`, `MARKET_INTELLIGENCE_POLL_MS`, and `MARKET_INTELLIGENCE_TIMEFRAMES` in the backend environment. Worker startup requires the intelligence schema migration and valid provider configuration. See [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md) and [docs/VERIFICATION.md](docs/VERIFICATION.md).
+
+The authenticated `POST /api/v1/decisions/analyze` request accepts the chart `candles` series and optional `candlesByTimeframe` arrays keyed by `1h`, `4h`, and `1d`. The decision trace reports `aggregateDirection`, `higherTimeframe`, `chartRead`, and the shared minimum-confidence/minimum-risk-reward/candle-closure assumptions; `chartRead` summarizes directional bias, structure location, and the suggested setup for informative `NO_TRADE` results. The dashboard defaults to `4h`. `TREND_STRATEGY_MIN_STRENGTH` defaults to `weak` and accepts `moderate` to tighten trend/momentum eligibility. Decisions remain informational; the API does not execute trades.
 
 ---
 

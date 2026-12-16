@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Activity, RefreshCw, Search, TrendingDown, TrendingUp } from 'lucide-react';
 import type { Timeframe } from '../../lib/types';
+import type { BackendDecision } from '../../lib/backend-api';
 import { confidenceColor, confidencePercent } from '../../lib/confidence-presentation';
 import { fetchTradingSignal, fetchTradingSignals, type SignalLifecycleEvent, type SignalOutcomeObservation, type TradingSignalRecord } from '../../lib/backend-api';
 import PageFrame from '../PageFrame';
@@ -13,10 +14,11 @@ const money = (value: number | null) => value === null ? 'Not available' : value
 interface Props {
   symbol: string;
   timeframe: Timeframe;
+  decision: BackendDecision | null;
   onOpenChart: (symbol: string, timeframe: Timeframe) => void;
 }
 
-export default function SignalIntelligence({ symbol, timeframe, onOpenChart }: Props) {
+export default function SignalIntelligence({ symbol, timeframe, decision, onOpenChart }: Props) {
   const [filter, setFilter] = useState<Filter>('active');
   const [signals, setSignals] = useState<TradingSignalRecord[]>([]);
   const [count, setCount] = useState(0);
@@ -75,6 +77,12 @@ export default function SignalIntelligence({ symbol, timeframe, onOpenChart }: P
       </div>
     </section>
 
+    {decision?.decisionTrace && <section className="grid gap-3 rounded-xl border border-primary/20 bg-primary/5 p-4 md:grid-cols-2" aria-label="Canonical decision trace">
+      <div><p className="text-xs font-semibold uppercase tracking-wide text-primary">Canonical analysis · {decision.decision}</p><p className="mt-1 text-sm">{decision.decisionTrace.chartRead?.summary ?? decision.explanation}</p>
+        {decision.decisionTrace.aggregateDirection && <p className="mt-2 text-xs text-muted">Directional confluence: {decision.decisionTrace.aggregateDirection.direction} ({decision.decisionTrace.aggregateDirection.score.toFixed(2)}) · support {decision.decisionTrace.aggregateDirection.supporting.join(', ') || 'none'} · opposition {decision.decisionTrace.aggregateDirection.opposing.join(', ') || 'none'}</p>}
+      </div><div><p className="text-xs font-semibold">Decision gates</p><ul className="mt-1 space-y-1 text-xs text-muted">{decision.decisionTrace.gates.map((gate) => <li key={gate.name}><strong className={gate.passed ? 'text-success' : 'text-warning'}>{gate.passed ? 'Passed' : 'Blocked'} · {gate.name}:</strong> {gate.reason}</li>)}</ul></div>
+    </section>}
+
     {error && <div role="alert" className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm text-warning">{error}</div>}
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,.8fr)]">
       <section className="overflow-hidden rounded-xl border border-border bg-surface" aria-label="Persisted signal records">
@@ -84,7 +92,7 @@ export default function SignalIntelligence({ symbol, timeframe, onOpenChart }: P
             <table className="w-full min-w-[650px] text-left text-xs">
               <thead className="sticky top-0 bg-surface text-muted"><tr className="border-b border-border"><th className="px-3 py-2">Instrument</th><th className="px-3 py-2">Direction</th><th className="px-3 py-2">Timeframe</th><th className="px-3 py-2">Reference</th><th className="px-3 py-2">Confidence score</th><th className="px-3 py-2">Observed</th></tr></thead>
               <tbody>{signals.map((signal) => <tr key={signal.id} aria-selected={selected === signal.id} className={`cursor-pointer border-b border-border/50 hover:bg-bg/70 ${selected === signal.id ? 'bg-primary/5' : ''}`} onClick={() => setSelected(signal.id)}>
-                <td className="px-3 py-3 font-medium">{signal.symbol}<span className="mt-0.5 block text-[10px] capitalize text-muted">{signal.asset_class}</span></td>
+                <td className="px-3 py-3 font-medium">{signal.symbol}<span className="mt-0.5 block text-xs capitalize text-muted">{signal.asset_class}</span></td>
                 <td className={`px-3 py-3 font-semibold ${signal.direction === 'BUY' ? 'text-success' : 'text-danger'}`}>{signal.direction === 'BUY' ? <TrendingUp className="mr-1 inline h-3.5 w-3.5" /> : <TrendingDown className="mr-1 inline h-3.5 w-3.5" />}{signal.direction}</td>
                 <td className="px-3 py-3">{signal.timeframe}</td><td className="px-3 py-3 tabular-nums">{money(signal.reference_price)}</td>
                 <td className={`px-3 py-3 tabular-nums ${confidenceColor(confidencePercent(signal.confidence_score))}`}>{confidencePercent(signal.confidence_score).toFixed(1)}%</td>
@@ -109,5 +117,5 @@ export default function SignalIntelligence({ symbol, timeframe, onOpenChart }: P
 }
 
 function Metric({ label, value }: { label: string; value: string }) {
-  return <div className="rounded-lg bg-bg/60 p-2.5"><dt className="text-[10px] text-muted">{label}</dt><dd className="mt-1 break-words font-medium tabular-nums">{value}</dd></div>;
+  return <div className="rounded-lg bg-bg/60 p-2.5"><dt className="text-xs text-muted">{label}</dt><dd className="mt-1 break-words font-medium tabular-nums">{value}</dd></div>;
 }

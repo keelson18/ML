@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { BackendDecision } from '../lib/backend-api';
+import type { TrendSnapshot } from '../lib/trend';
+import { DECISION_ASSUMPTIONS } from '../../backend/src/engines/decision-assumptions';
 import AutonomousCommandCenter from './AutonomousCommandCenter';
 
 function markup(options: { decision?: BackendDecision | null; error?: string | null; loading?: boolean; hasCandles?: boolean } = {}) {
@@ -22,10 +24,30 @@ describe('AutonomousCommandCenter authoritative decision display', () => {
   });
 
   it('shows the backend decision and its reason as the main recommendation', () => {
+    const trendSnapshot: TrendSnapshot = {
+      schemaVersion: '1.0.0', configVersion: 'trend-ensemble-1.0.1', symbol: 'BTCUSD', timeframe: '1h', inputContextId: 'test',
+      dataState: 'ready', candleClosure: 'verified_closed', direction: 'neutral', strength: 'weak', regime: 'ranging', volatility: 'normal',
+      phase: 'developing', directionScore: 0, confidence: 0.2, confidenceSemantics: 'evidence_score_not_calibrated_probability',
+      components: Object.fromEntries(['structure', 'directionalMovement', 'movingAverage', 'momentum', 'persistence', 'dataQuality'].map((key) => [key, { score: null, weight: 0, explanation: 'Fixture.' }])) as TrendSnapshot['components'],
+      indicators: {}, candleTime: 1_700_000_000, asOf: new Date().toISOString(), reasons: [],
+      higherTimeframe: { status: 'unavailable', reason: 'Fixture has no higher-timeframe context.' },
+    };
     const decision = {
-      decision: 'NO_TRADE', confidence: 0.2, strategy: 'Trend pullback', supportingEvidence: [], contradictions: [],
+      decision: 'NO_TRADE', marketBias: 'neutral', confidence: 0.2, confidencePct: 20,
+      confidenceBreakdown: { factors: [], contradictionPenalty: 0, riskBlocked: false, dataQualityBlocked: false, contradictionBlocked: false },
+      strategy: 'Trend pullback', supportingEvidence: [], contradictions: [], engineVersions: { 'master-decision': '1.1.0' },
       reasoning: 'Trigger candle did not close.', explanation: 'Trigger candle did not close.', timestamp: new Date().toISOString(),
       stages: { setupDetection: { status: 'evaluated', reason: 'A setup was detected.' }, entryConfirmation: { status: 'not_confirmed', reason: 'No close.' }, riskApproval: { status: 'not_applicable', reasons: [] }, finalDecision: { action: 'NO_TRADE', reason: 'Trigger candle did not close.' } },
+      decisionTrace: {
+        marketContext: { trend: 'neutral', volatility: 'normal', momentum: 'neutral', session: 'unknown', regime: 'ranging' }, trendSnapshot,
+        chartRead: { bias: 'neutral', location: 'mid-range', suggestedSetup: null, summary: 'Neutral range.' },
+        aggregateDirection: { direction: 'neutral', score: 0, supporting: [], opposing: [], trendCarry: false, reason: 'No strategy signals.' },
+        detectedPatterns: [], selectedStrategy: { id: 'trend-following', name: 'Trend pullback', version: '1.0.0' }, evaluatedStrategies: [], strategyFailures: [],
+        directionalSupport: { buy: [], sell: [] }, countedEvidence: [], higherTimeframe: { available: false, reason: 'Unavailable.' }, conflicts: [], gates: [],
+        assumptions: DECISION_ASSUMPTIONS, finalAction: { action: 'NO_TRADE', reason: 'Trigger candle did not close.' },
+      },
+      seriesRevision: 1, candleTime: 1_700_000_000,
+      researchContext: { status: 'not_applicable', authoritative: false, note: 'Fixture.', items: [] }, journalStatus: 'recorded',
     } as BackendDecision;
     const html = markup({ decision, hasCandles: true });
     expect(html).toContain('NO_TRADE');

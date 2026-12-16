@@ -17,7 +17,7 @@ type PanelState = { timeframe: Timeframe; size: 'compact' | 'normal' | 'expanded
 const DEFAULT_PANELS: PanelState[] = MULTI_TIMEFRAME_ANALYSIS_PANELS.map(({ timeframe }) => ({ timeframe, size: 'normal' }));
 const LIMITS: Record<Timeframe, number> = { '1m': 500, '3m': 500, '5m': 500, '15m': 500, '30m': 500, '1h': 300, '4h': 240, '1d': 180, '1w': 120, '1M': 120 };
 
-export default function MultiTimeframeTerminal({ symbol, theme, signals = [], signalTimeframe = '1h', signalTime = null }: Props) {
+export default function MultiTimeframeTerminal({ symbol, theme, signals = [], signalTimeframe = '4h', signalTime = null }: Props) {
   const [panels, setPanels] = useState<PanelState[]>(DEFAULT_PANELS);
   const [series, setSeries] = useState<Partial<Record<Timeframe, MultiTimeframeSeriesResult>>>({});
   const [loading, setLoading] = useState(true);

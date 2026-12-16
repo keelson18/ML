@@ -120,8 +120,8 @@ describe('Trader Desk risk calculations', () => {
 
   it('starts a cooldown after the configured consecutive closed-position losses', () => {
     const trades = [
-      { id: 't1', positionId: 'p1', symbol: 'BTCUSD', side: 'buy' as const, quantity: 1, entryPrice: 100, exitPrice: 99, fees: 0, slippage: 0, realizedPnl: -1, executionVersion: 'test', openedAt: '2026-01-01T00:00:00Z', closedAt: '2026-01-01T00:00:00Z', maeR: null, mfeR: null },
-      { id: 't2', positionId: 'p2', symbol: 'BTCUSD', side: 'buy' as const, quantity: 1, entryPrice: 100, exitPrice: 99, fees: 0, slippage: 0, realizedPnl: -1, executionVersion: 'test', openedAt: '2026-01-01T00:15:00Z', closedAt: '2026-01-01T00:15:00Z', maeR: null, mfeR: null },
+      { id: 't1', positionId: 'p1', symbol: 'BTCUSD', side: 'buy' as const, quantity: 1, entryPrice: 100, exitPrice: 99, fees: 0, entryFee: 0, exitFee: 0, slippage: 0, entrySlippage: 0, exitSlippage: 0, realizedPnl: -1, executionVersion: 'test', engineVersions: {}, exitReason: 'stop', openedAt: '2026-01-01T00:00:00Z', closedAt: '2026-01-01T00:00:00Z', maeR: null, mfeR: null },
+      { id: 't2', positionId: 'p2', symbol: 'BTCUSD', side: 'buy' as const, quantity: 1, entryPrice: 100, exitPrice: 99, fees: 0, entryFee: 0, exitFee: 0, slippage: 0, entrySlippage: 0, exitSlippage: 0, realizedPnl: -1, executionVersion: 'test', engineVersions: {}, exitReason: 'stop', openedAt: '2026-01-01T00:15:00Z', closedAt: '2026-01-01T00:15:00Z', maeR: null, mfeR: null },
     ];
     const input = { trades, closedPositionIds: new Set(['p1', 'p2']), asOfMs: Date.parse('2026-01-01T00:30:00Z'), timeframe: '15m' as const, limit: 2, cooldownBars: 2 };
     expect(isLossStreakCooldownActive(input)).toBe(true);
@@ -131,7 +131,7 @@ describe('Trader Desk risk calculations', () => {
   it('does not count partial, future, or wins preceding the current losing streak', () => {
     const trade = (id: string, positionId: string, realizedPnl: number, closedAt: string) => ({
       id, positionId, symbol: 'BTCUSD', side: 'buy' as const, quantity: 1, entryPrice: 100, exitPrice: 99,
-      fees: 0, slippage: 0, realizedPnl, executionVersion: 'test', openedAt: closedAt, closedAt, maeR: null, mfeR: null,
+      fees: 0, entryFee: 0, exitFee: 0, slippage: 0, entrySlippage: 0, exitSlippage: 0, realizedPnl, executionVersion: 'test', engineVersions: {}, exitReason: 'stop', openedAt: closedAt, closedAt, maeR: null, mfeR: null,
     });
     const trades = [
       trade('old-loss', 'p1', -1, '2026-01-01T00:00:00Z'),

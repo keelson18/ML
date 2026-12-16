@@ -34,6 +34,13 @@ describe('trend and regime ensemble', () => {
     expect(up.higherTimeframe.status).toBe('unavailable');
   });
 
+  it('computes higher-timeframe trend context when completed series are supplied', () => {
+    const primary = wave(140, 0.18);
+    const higher = wave(140, 0.3).map((candle, index) => ({ ...candle, time: index * 14_400 }));
+    const trend = marketContextEngine.analyze({ ...context(primary), candlesByTimeframe: { '4h': higher } }).result.trend;
+    expect(trend.higherTimeframe).toMatchObject({ status: 'available', direction: 'up', alignmentWithPrimary: 'aligned' });
+  });
+
   it('preserves a directional trend classification during a relative volatility spike', () => {
     const candles = wave(140, 0.18);
     const last = candles.at(-1)!;

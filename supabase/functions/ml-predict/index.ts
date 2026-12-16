@@ -503,7 +503,7 @@ Deno.serve(async (req: Request) => {
       }
       const requestBody = parsedRequest.value;
       const pair = requestBody.pair;
-      const timeframe = requestBody.timeframe ?? '1h';
+      const timeframe = requestBody.timeframe ?? '4h';
       if (typeof pair !== 'string' || !/^[A-Z0-9]{2,20}$/.test(pair)
         || typeof timeframe !== 'string' || !['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'].includes(timeframe)) {
         return jsonResponse({ error: 'A valid pair and timeframe are required' }, 400, headers);

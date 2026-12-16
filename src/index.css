@@ -177,7 +177,7 @@ body {
   box-shadow: 0 0 42px rgb(var(--primary) / 0.12);
 }
 .app-splash-mark svg { width: 27px; height: 27px; stroke-width: 1.8; }
-.app-splash-eyebrow { margin: 26px 0 9px; color: rgb(var(--muted)); font-size: 10px; font-weight: 700; letter-spacing: 0.2em; }
+.app-splash-eyebrow { margin: 26px 0 9px; color: rgb(var(--muted)); font-size: 12px; font-weight: 700; letter-spacing: 0.2em; }
 .app-splash h1 { margin: 0; color: rgb(var(--text)); font-size: clamp(23px, 5vw, 29px); font-weight: 650; letter-spacing: -0.045em; }
 .app-splash h1 span { color: rgb(var(--muted)); font-weight: 450; }
 .app-splash-progress { width: 150px; height: 2px; margin-top: 34px; overflow: hidden; border-radius: 999px; background: rgb(var(--border)); }
@@ -382,6 +382,8 @@ small { font-size: var(--fs-xs); }
 .chart-caption { min-height: 39px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 13px; border-bottom: 1px solid rgb(var(--border)); color: rgb(var(--muted)); font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.1em; }
 .chart-caption > span:last-child { color: rgb(var(--text)); font-size: var(--fs-xs); font-weight: 650; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .command-chart-canvas { min-height: 0; height: 380px; flex: 1 1 auto; padding: 6px; }
+.chart-drawing-toolbar { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.chart-tool-button { min-width: max-content; min-height: 30px; flex: 0 0 auto; font-size: var(--fs-xs); white-space: nowrap; }
 .evidence-panel { gap: 0; }
 .evidence-meter { padding: 12px 0; border-bottom: 1px solid rgb(var(--border) / 0.65); }
 .evidence-meter > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
@@ -586,7 +588,7 @@ small { font-size: var(--fs-xs); }
 }
 
 @media (max-width: 767px) {
-  .command-center-grid { grid-template-columns: minmax(0, 1fr); }
+  .command-center-grid { grid-auto-rows: auto; grid-template-columns: minmax(0, 1fr); }
   .command-chart { grid-column: auto; grid-row: auto; order: 0; }
   .context-panel { grid-column: auto; order: 1; }
   .evidence-panel { grid-column: auto; order: 2; }
@@ -611,8 +613,14 @@ small { font-size: var(--fs-xs); }
   .dashboard-timeframes button { min-width: var(--tap); min-height: var(--tap); flex: 1; padding-inline: 6px; font-size: var(--fs-sm); }
   .command-center-header { align-items: flex-start; }
   .command-center-grid { grid-template-columns: minmax(0, 1fr); }
+  .command-center-grid { grid-auto-rows: auto; }
   .command-chart { grid-column: auto; grid-row: auto; order: 0; height: clamp(300px, calc(100dvh - 390px), 640px); min-height: 0; }
   .command-chart-canvas { height: auto; min-height: 0; flex: 1 1 auto; }
+  .chart-caption { min-width: 0; gap: 6px; padding-inline: 9px; }
+  .chart-caption > span:first-child { min-width: 0; overflow: hidden; font-size: var(--fs-xs); letter-spacing: 0.05em; text-overflow: ellipsis; white-space: nowrap; }
+  .chart-caption > span:last-child { flex: 0 0 auto; }
+  .chart-drawing-toolbar { min-height: 42px; padding-inline: 5px; }
+  .chart-tool-button { min-width: 44px; min-height: 34px; padding-inline: 7px; font-size: 12px; }
   .context-panel { grid-column: auto; order: 1; min-height: 0; }
   .evidence-panel { grid-column: auto; order: 2; min-height: 0; }
   .command-watchlist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -634,7 +642,9 @@ small { font-size: var(--fs-xs); }
   .mobile-tab { min-height: 46px; flex-direction: row; gap: 6px; }
   .app-main { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
   .terminal-chart-frame { height: calc(100dvh - 190px); min-height: 220px; }
-  .command-chart { height: clamp(260px, calc(100dvh - 245px), 420px); }
+  .command-chart { height: clamp(240px, calc(100dvh - 185px), 360px); }
+  .chart-drawing-toolbar { min-height: 36px; }
+  .chart-tool-button { min-height: 30px; }
 }
 
 .landing-page { min-height: 100svh; color: rgb(var(--text)); background: rgb(var(--bg)); }

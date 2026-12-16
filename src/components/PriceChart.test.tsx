@@ -71,6 +71,7 @@ describe('PriceChart', () => {
     expect(markup).toContain('Price chart with 1 bar. Latest close: 101.');
     expect(markup).toContain('Latest chart values');
     expect(markup).toContain('<td>99</td><td>102</td><td>98</td><td>101</td>');
+    expect(markup).not.toContain('Chart drawing tools');
     expect(markup).not.toContain('Chart layers');
     expect(markup).not.toContain('Structure');
     expect(markup).not.toContain('Zones');

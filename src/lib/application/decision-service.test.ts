@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeDecision } from './decision-service';
 import type { Candle } from '../types';
+import { DECISION_ASSUMPTIONS } from '../../../backend/src/engines/decision-assumptions';
 
 function candles(count: number): Candle[] {
   return Array.from({ length: count }, (_, index) => {
@@ -16,6 +17,7 @@ describe('decision application service', () => {
       symbol: 'BTCUSDT',
       timeframe: '1h',
       candles: candles(80),
+      assumptions: DECISION_ASSUMPTIONS,
       risk: {
         trade: { size: 1, entryPrice: 100, stopLossPrice: 99, takeProfitPrice: 102, portfolioValue: 1000 },
         state: { currentDailyPnL: -0.06, currentDrawdown: 0, currentExposure: 0, currentLeverage: 0 },

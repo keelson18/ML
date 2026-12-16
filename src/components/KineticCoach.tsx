@@ -32,7 +32,7 @@ export default function KineticCoach({ symbol, timeframe, decision }: Props) {
     const next = [...messages, { role: 'user' as const, content: text }];
     setMessages(next); setInput(''); setLoading(true); setError(null);
     try {
-      const response = await coachApi.ask(next.slice(-MAX_COACH_TURNS), { symbol, timeframe });
+      const response = await coachApi.ask(next.slice(-MAX_COACH_TURNS), { symbol, timeframe, currentDecision: decision });
       setServiceStatus('online');
       setMessages((current) => [...current, { role: 'assistant', content: response.reply }]);
     } catch (cause) {

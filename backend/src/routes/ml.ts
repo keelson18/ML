@@ -26,7 +26,7 @@ export async function mlRoutes(app: FastifyInstance) {
       return reply.code(expectedValue.length >= 32 ? 401 : 503).send({ error: 'ML service authentication failed.' });
     }
     const symbol = request.params.symbol;
-    const timeframe = request.query.timeframe ?? '1h';
+    const timeframe = request.query.timeframe ?? '4h';
     const limit = request.query.limit === undefined ? 1000 : Number(request.query.limit);
     if (!getMarket(symbol) || !/^[A-Z0-9]{2,20}$/.test(symbol) || !isTimeframe(timeframe)
       || !Number.isInteger(limit) || limit < 210 || limit > 1000) {

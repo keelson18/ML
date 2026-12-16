@@ -68,6 +68,7 @@ interface DecisionRequest {
   symbol?: unknown;
   timeframe?: unknown;
   candles?: unknown;
+  candlesByTimeframe?: unknown;
   seriesRevision?: unknown;
 }
 
@@ -82,7 +83,7 @@ function decisionFeatureSnapshot(candles: Candle[]): Record<string, number> | un
   }
 }
 
-function validateDecisionRequest(body: DecisionRequest | undefined): { symbol: string; timeframe: Timeframe; candles: Candle[]; seriesRevision: number } | string {
+function validateDecisionRequest(body: DecisionRequest | undefined): { symbol: string; timeframe: Timeframe; candles: Candle[]; candlesByTimeframe?: Partial<Record<'1h' | '4h' | '1d', Candle[]>>; seriesRevision: number } | string {
   if (!body || typeof body !== 'object') return 'Request body is required.';
   if (typeof body.symbol !== 'string' || !SYMBOL_PATTERN.test(body.symbol)) return 'Invalid symbol.';
   if (typeof body.timeframe !== 'string' || !VALID_TIMEFRAMES.has(body.timeframe)) return 'Invalid timeframe.';
@@ -110,7 +111,28 @@ function validateDecisionRequest(body: DecisionRequest | undefined): { symbol: s
   const availability = getMarketAvailability().find((candidate) => candidate.symbol === body.symbol);
   if (!availability) return 'Market is not configured for verification.';
   if (availability.status === 'unavailable') return 'Market is unavailable from the configured provider.';
-  return { symbol: body.symbol, timeframe: body.timeframe as Timeframe, candles: body.candles as Candle[], seriesRevision: body.seriesRevision as number };
+  let candlesByTimeframe: Partial<Record<'1h' | '4h' | '1d', Candle[]>> | undefined;
+  if (body.candlesByTimeframe !== undefined) {
+    if (!body.candlesByTimeframe || typeof body.candlesByTimeframe !== 'object' || Array.isArray(body.candlesByTimeframe)) return 'Invalid higher-timeframe candle series.';
+    candlesByTimeframe = {};
+    for (const timeframe of ['1h', '4h', '1d'] as const) {
+      const series = (body.candlesByTimeframe as Record<string, unknown>)[timeframe];
+      if (series === undefined) continue;
+      if (!Array.isArray(series) || series.length < 50 || series.length > ANALYSIS_CANDLES) return `Invalid ${timeframe} candle series.`;
+      let previousHtfTime = -Infinity;
+      for (const item of series) {
+        if (!item || typeof item !== 'object') return `Invalid ${timeframe} candle series.`;
+        const candle = item as Candle;
+        if (![candle.time, candle.open, candle.high, candle.low, candle.close, candle.volume].every(Number.isFinite)
+          || !Number.isSafeInteger(candle.time) || candle.time <= previousHtfTime
+          || [candle.open, candle.high, candle.low, candle.close].some((price) => price <= 0) || candle.volume < 0
+          || candle.high < Math.max(candle.open, candle.close, candle.low) || candle.low > Math.min(candle.open, candle.close, candle.high)) return `Invalid ${timeframe} candle series.`;
+        previousHtfTime = candle.time;
+      }
+      candlesByTimeframe[timeframe] = series as Candle[];
+    }
+  }
+  return { symbol: body.symbol, timeframe: body.timeframe as Timeframe, candles: body.candles as Candle[], candlesByTimeframe, seriesRevision: body.seriesRevision as number };
 }
 
 export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnapshot: () => unknown }) {
@@ -153,6 +175,7 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
         symbol,
         timeframe,
         candles,
+        candlesByTimeframe: parsed.candlesByTimeframe,
         candleClosure: 'verified_closed',
         dataState: 'ready',
         dataSource: {

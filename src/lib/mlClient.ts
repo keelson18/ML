@@ -1,5 +1,5 @@
 import type { MLPrediction, Timeframe } from './types';
-import { mlApi, coachApi, type CoachMessage } from '../api';
+import { mlApi, coachApi, type CoachDecisionContext, type CoachMessage } from '../api';
 import { requestMLPrediction } from './backend-api';
 
 // Fetch a fresh ML prediction from the backend.
@@ -24,7 +24,7 @@ export async function fetchCachedMLPrediction(symbol: string, timeframe: Timefra
 
 export type { CoachMessage };
 
-export async function askCoach(messages: CoachMessage[]): Promise<string> {
-  const { reply } = await coachApi.ask(messages);
+export async function askCoach(messages: CoachMessage[], decision: CoachDecisionContext): Promise<string> {
+  const { reply } = await coachApi.ask(messages, decision);
   return reply;
 }

@@ -1,7 +1,8 @@
 import { supabase } from './supabase';
 import { readJsonSafe } from '../../shared/http';
-import type { Candle, MarketDataProvider, MarketType, MLPrediction, Timeframe } from './types';
+import type { Candle, MarketDataIdentity, MarketDataProvider, MarketType, MLPrediction, Timeframe } from './types';
 import type { TrendSnapshot } from './trend';
+import type { TradeDecision } from '../../backend/src/engines/decision-engine';
 
 export async function authenticatedBackendRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const { data: { session } } = await supabase.auth.getSession();
@@ -27,56 +28,17 @@ export async function authenticatedBackendRequest<T>(path: string, init: Request
   return payload;
 }
 
-export interface BackendDecision {
-  decision: 'BUY' | 'SELL' | 'NO_TRADE';
-  marketBias?: 'Bullish_trend' | 'Bearish_trend' | 'consolidation';
-  stages?: {
-    setupDetection: { status: 'evaluated' | 'not_evaluated'; reason: string };
-    entryConfirmation: { status: 'confirmed' | 'not_confirmed'; reason: string };
-    riskApproval: { status: 'approved' | 'rejected' | 'not_applicable'; reasons: string[] };
-    finalDecision: { action: 'BUY' | 'SELL' | 'NO_TRADE'; reason: string };
-  };
-  confidence: number;
-  confidencePct?: number;
-  confidenceBreakdown?: {
-    factors: Array<{ factor: string; score: number; weight: number; explanation: string }>;
-    contradictionPenalty: number;
-    riskBlocked: boolean;
-    dataQualityBlocked: boolean;
-    contradictionBlocked?: boolean;
-  };
-  decisionTrace?: {
-    marketContext: { trend: string; volatility: string; momentum: string; session: string; regime: string };
-    trendSnapshot?: TrendSnapshot;
-    detectedPatterns: Array<{ name: string; direction: string; reason: string }>;
-    selectedStrategy: { id: string; name: string; version: string };
-    evaluatedStrategies: Array<{ id: string; name: string; version: string; contributed: boolean; status: 'eligible_and_contributed' | 'eligible_no_setup' | 'ineligible_with_reason' | 'failed_with_diagnostic'; reason: string }>;
-    strategyFailures: Array<{ id: string; name: string; reason: string }>;
-    directionalSupport: { buy: string[]; sell: string[] };
-    higherTimeframe: { available: false; reason: string };
-    conflicts: string[];
-    gates: Array<{ name: string; passed: boolean; reason: string }>;
-    finalAction: { action: BackendDecision['decision']; reason: string };
-  };
-  entry?: number;
-  invalidation?: number;
-  targets?: { price: number }[];
-  strategy: string;
-  supportingEvidence: { source: string; explanation: string; score?: number }[];
-  contradictions: string[];
-  reasoning: string;
-  explanation: string;
-  timestamp: string;
-  seriesRevision?: number;
-  candleTime?: number;
-  researchContext?: {
+export type BackendDecision = TradeDecision & {
+  seriesRevision: number;
+  candleTime: number;
+  researchContext: {
     status: 'used' | 'not_applicable' | 'unavailable';
     authoritative: false;
     note: string;
     items: Array<{ id: string; version: string; title: string; content: string; tags: string[]; confidence: number }>;
   };
-  journalStatus?: 'recorded' | 'failed';
-}
+  journalStatus: 'recorded' | 'failed';
+};
 
 export interface AutonomyStatus {
   state: 'disabled' | 'starting' | 'monitoring' | 'degraded' | 'stopped';
@@ -97,25 +59,26 @@ export async function fetchAutonomyStatus(): Promise<AutonomyStatus> {
   return authenticatedBackendRequest<AutonomyStatus>('/api/v1/autonomy/status');
 }
 
-export async function requestBackendDecision(symbol: string, timeframe: Timeframe, candles: Candle[], seriesRevision: number): Promise<BackendDecision | null> {
+export async function requestBackendDecision(symbol: string, timeframe: Timeframe, candles: Candle[], seriesRevision: number, candlesByTimeframe?: Partial<Record<'1h' | '4h' | '1d', Candle[]>>): Promise<BackendDecision> {
   const payload = await authenticatedBackendRequest<{
-    decision?: { result?: BackendDecision };
-    seriesRevision?: number;
-    candleTime?: number;
-    researchContext?: BackendDecision['researchContext'];
-    journalStatus?: BackendDecision['journalStatus'];
+    decision: { result: TradeDecision };
+    seriesRevision: number;
+    candleTime: number;
+    researchContext: BackendDecision['researchContext'];
+    journalStatus: BackendDecision['journalStatus'];
   }>('/api/v1/decisions/analyze', {
     method: 'POST',
-    body: JSON.stringify({ symbol, timeframe, candles, seriesRevision }),
+    body: JSON.stringify({ symbol, timeframe, candles, seriesRevision, candlesByTimeframe }),
   });
-  const decision = payload.decision?.result;
-  return decision ? {
+  const decision = payload.decision.result;
+  if (!decision) throw new Error('The decision service returned an incomplete decision result.');
+  return {
     ...decision,
     seriesRevision: payload.seriesRevision,
     candleTime: payload.candleTime,
-    ...(payload.researchContext ? { researchContext: payload.researchContext } : {}),
-    ...(payload.journalStatus ? { journalStatus: payload.journalStatus } : {}),
-  } : null;
+    researchContext: payload.researchContext,
+    journalStatus: payload.journalStatus,
+  };
 }
 
 export type TradingSignalStatus = 'detected' | 'confirmed' | 'active' | 'invalidated' | 'expired' | 'outcome_recorded';
@@ -213,14 +176,16 @@ export interface PaperTrade {
   mfeR: number | null;
   openedAt: string;
   closedAt: string;
-  positionId?: string;
-  fees?: number;
-  slippage?: number;
-  entrySlippage?: number;
-  exitSlippage?: number;
-  exitReason?: string;
-  executionVersion?: string;
-  engineVersions?: Record<string, string>;
+  positionId: string;
+  fees: number;
+  entryFee: number;
+  exitFee: number;
+  slippage: number;
+  entrySlippage: number;
+  exitSlippage: number;
+  exitReason: string;
+  executionVersion: string;
+  engineVersions: Record<string, string>;
 }
 
 export interface ChartPaperTrade extends PaperTrade {
@@ -235,7 +200,7 @@ export interface ChartPaperTrade extends PaperTrade {
   requestedEntryPrice?: number;
   confidenceAtEntry?: number;
   realizedPnl: number;
-  exitReason?: string;
+  exitReason: string;
   executionVersion: string;
 }
 
@@ -252,7 +217,9 @@ export interface MarketDataResponse {
   candles: Candle[];
   fetchedAt: number;
   stale: boolean;
-  trendSnapshot?: TrendSnapshot;
+  trendSnapshot: TrendSnapshot;
+  identity: MarketDataIdentity;
+  dataset: { id: string; provider: MarketDataProvider; sourceInstrument: string; quoteCurrency: string; timeframe: Timeframe; startTimestamp: number | null; endTimestamp: number | null; dataVersion: string };
   marketDataStatus: 'LIVE' | 'DELAYED' | 'MARKET CLOSED' | 'OFFLINE';
   lastUpdateAt: number | null;
 }
@@ -441,12 +408,12 @@ export interface BacktestTrade {
 }
 export interface BacktestResult {
   datasetId: string; configHash: string; engineVersions: Record<string, string>; barsProcessed: number;
-  assumptions?: { decisionTimeframe: '15m'; executionTimeframe: '1m'; entryPriceMethod: string; feeRate: number; slippageRate: number;
+  assumptions: { decisionTimeframe: '15m'; executionTimeframe: '1m'; minimumConfidence: number; minimumRiskReward: number; verifiedCandleClosureRequired: true; entryPriceMethod: string; feeRate: number; slippageRate: number;
     initialEquity: number; riskPercent: number; sizingRule: string; stopAtrMultiple: number; targetR: number;
     trailingStopEnabled: boolean; breakEvenR: number; trailStartR: number; trailingAtrMultiple: number;
     timeStopBars: number; minimumTimeStopProgressR: number };
-  trades: BacktestTrade[]; openPositions: Array<{ position: { id: string; planId?: string; symbol: string; side: string; entryPrice: number;
-    quantity: number; stopLoss?: number; takeProfit?: number; entryFee?: number; entrySlippage?: number; openedAt: string }; exits: BacktestTrade['exits'] }>;
+  trades: BacktestTrade[]; openPositions: Array<{ position: { id: string; planId: string; symbol: string; side: string; entryPrice: number;
+    quantity: number; stopLoss: number; takeProfit: number; entryFee: number; entrySlippage: number; openedAt: string }; exits: BacktestTrade['exits'] }>;
   equityCurve: Array<{ barIndex: number; time: number; balance: number; equity: number | null; unrealizedPnl: number | null; missingMarkSymbols: string[] }>;
   finalPlans: Array<{ id: string; status: string; invalidation: number; targets: Array<{ price: number; fractionOfPosition: number }>;
     lastReason?: string; thesis: string }>;
@@ -530,11 +497,13 @@ export interface TraderAutopilotSettings {
   symbols: string[];
   pausedReason: string | null;
   lastRunAt: string | null;
-  availableSymbols?: string[];
-  maxSymbolsPerUser?: number;
-  marketReadiness?: Array<{ symbol: string; state: 'Ready' | 'Not ready'; reason: string | null; checkedAt: number | null }>;
-  diagnostics?: { lastCycleAt: string | null; lastError: string | null; activeLeaseCount: number; leaseContentionCount: number; gateBlockedCounts: Record<string, number>; lastGateBlocks: Record<string, { reason: string; cycleAt: string }> };
+  availableSymbols: string[];
+  maxSymbolsPerUser: number;
+  marketReadiness: Array<{ symbol: string; state: 'Ready' | 'Not ready'; reason: string | null; checkedAt: number | null }>;
+  diagnostics: { lastCycleAt: string | null; lastError: string | null; activeLeaseCount: number; leaseContentionCount: number; gateBlockedCounts: Record<string, number>; lastGateBlocks: Record<string, { reason: string; cycleAt: string }> };
 }
+
+export type TraderAutopilotUpdateResult = Pick<TraderAutopilotSettings, 'enabled' | 'symbols' | 'pausedReason' | 'lastRunAt' | 'marketReadiness'>;
 
 export interface BackendHealth {
   schema: { ok: boolean; missing: string[]; failure?: 'configuration' | 'access' | 'schema' | 'connection' };
@@ -618,8 +587,8 @@ export async function fetchTraderAutopilot(): Promise<TraderAutopilotSettings> {
   return authenticatedBackendRequest('/api/v1/trader/autopilot');
 }
 
-export async function updateTraderAutopilot(settings: Pick<TraderAutopilotSettings, 'enabled' | 'symbols'>): Promise<TraderAutopilotSettings> {
-  return authenticatedBackendRequest('/api/v1/trader/autopilot', { method: 'PUT', body: JSON.stringify(settings) });
+export async function updateTraderAutopilot(settings: Pick<TraderAutopilotSettings, 'enabled' | 'symbols'>): Promise<TraderAutopilotUpdateResult> {
+  return authenticatedBackendRequest<TraderAutopilotUpdateResult>('/api/v1/trader/autopilot', { method: 'PUT', body: JSON.stringify(settings) });
 }
 
 export async function resumeTraderAutopilot(): Promise<{ pausedReason: string | null }> {

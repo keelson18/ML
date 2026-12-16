@@ -46,14 +46,7 @@ Deno.serve(createCoachHandler({
       const contextResponse = await fetch(`${backendUrl}/api/v1/coach/context`, { headers, signal: AbortSignal.timeout(recordsTimeoutMs) });
       const records = contextResponse.ok ? await contextResponse.json() : null;
       if (!decision) return records;
-      const decisionResponse = await fetch(`${backendUrl}/api/v1/decisions/analyze`, {
-        method: "POST",
-        headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify(decision),
-        signal: AbortSignal.timeout(recordsTimeoutMs),
-      });
-      const analysis = decisionResponse.ok ? await decisionResponse.json() : { status: "unavailable" };
-      return { records, currentDecision: analysis.decision?.result ?? analysis };
+      return { records, symbol: decision.symbol, timeframe: decision.timeframe, currentDecision: decision.currentDecision };
     } catch {
       return null;
     }

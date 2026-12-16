@@ -30,6 +30,7 @@ export interface EngineContext {
     marketType?: MarketType;
   };
   trendSnapshot?: TrendSnapshot;
+  candlesByTimeframe?: Partial<Record<'1h' | '4h' | '1d', Candle[]>>;
 }
 
 export interface EngineResult<TResult> {

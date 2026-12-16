@@ -23,6 +23,7 @@ import { marketRegimeEngine } from './regime-engine';
 import { mlIntelligenceEngine } from './ml-engine';
 import { patternIntelligenceEngine } from './pattern-engine';
 import { LIVE_STRATEGY_IDS, selectBestStrategy, STRATEGY_REGISTRY } from '../../../src/lib/strategies/index';
+import { DECISION_ASSUMPTIONS } from './decision-assumptions';
 
 function candles(count: number): Candle[] {
   return Array.from({ length: count }, (_, index) => {
@@ -46,6 +47,7 @@ function closedDecisionInput(inputContextId: string) {
   });
   return {
     inputContextId, symbol: 'BTCUSD', timeframe: '1h' as const, candles: inputCandles,
+    assumptions: DECISION_ASSUMPTIONS,
     observedAt: Math.floor(Date.now() / 1000), candleClosure: 'verified_closed' as const,
     dataState: 'ready' as const, dataSource: { provider: 'fixture', fetchedAt: Date.now(), datasetId: 'synthetic-test-fixture' },
     risk: {
@@ -74,6 +76,7 @@ describe('marketStructureEngine', () => {
           : () => [];
       });
       const result = masterDecisionEngine.analyze({
+        assumptions: DECISION_ASSUMPTIONS,
         inputContextId: 'unknown-candle-state', symbol: 'BTCUSDT', timeframe: '1h', candles: input,
         risk: {
           trade: { size: 1, entryPrice: 180, stopLossPrice: 170, takeProfitPrice: 200, portfolioValue: 10_000 },
@@ -231,7 +234,7 @@ describe('marketStructureEngine', () => {
     expect(Array.isArray(result.result.evaluatedStrategies)).toBe(true);
     expect(result.result.evaluatedStrategies.every((strategy) => strategy.id && strategy.version && typeof strategy.contributed === 'boolean')).toBe(true);
     expect(result.result.signals).toEqual(expect.any(Array));
-    expect(result.evidence.length).toBe(result.result.signals.length);
+    expect(result.evidence.length).toBe(result.result.signals.length + 1);
   });
 
   it('aggregates independent market intelligence engines without making a decision', () => {
@@ -349,6 +352,7 @@ describe('marketStructureEngine', () => {
 
   it('produces NO_TRADE when the independent risk gate rejects the proposal', () => {
     const result = masterDecisionEngine.analyze({
+      assumptions: DECISION_ASSUMPTIONS,
       inputContextId: 'decision-context',
       symbol: 'BTCUSDT',
       timeframe: '1h',
@@ -392,6 +396,7 @@ describe('marketStructureEngine', () => {
 
   it('explains the decision from persisted evidence without inventing invalidation data', () => {
     const decision = masterDecisionEngine.analyze({
+      assumptions: DECISION_ASSUMPTIONS,
       inputContextId: 'explanation-context',
       symbol: 'BTCUSDT',
       timeframe: '1h',
@@ -454,6 +459,7 @@ describe('marketStructureEngine', () => {
     });
 
     expect(order.accepted).toBe(true);
+    if (!order.accepted) throw new Error(order.reason);
     expect(order.fillPrice).toBe(101);
     expect(order.account.cash).toBeCloseTo(795.98, 2);
 
@@ -493,6 +499,7 @@ describe('marketStructureEngine', () => {
     });
 
     expect(result.accepted).toBe(false);
+    if (result.accepted) throw new Error('Expected paper order rejection.');
     expect(result.reason).toContain('approved risk and portfolio gates');
   });
 
@@ -511,39 +518,21 @@ describe('marketStructureEngine', () => {
         entryPrice: 100,
         exitPrice: 110,
         fees: 0.2,
+        entryFee: 0.1,
+        exitFee: 0.1,
         slippage: 0.1,
+        entrySlippage: 0.05,
+        exitSlippage: 0.05,
         realizedPnl: 9.8,
+        engineVersions: { strategy: 'test' },
         executionVersion: 'paper-1',
+        exitReason: 'manual',
         openedAt: '2026-08-09T00:00:00.000Z',
         closedAt: '2026-08-09T01:00:00.000Z',
         maeR: -0.2,
         mfeR: 2,
       },
-      decision: {
-        decision: 'BUY',
-        marketBias: 'buy',
-        stages: {
-          setupDetection: { status: 'not_evaluated', reason: 'Recorded historic trade fixture.' },
-          entryConfirmation: { status: 'not_confirmed', reason: 'Recorded historic trade fixture.' },
-          riskApproval: { status: 'approved', reasons: [] },
-          finalDecision: { action: 'NO_TRADE', reason: 'Recorded historic trade fixture.' },
-        },
-        confidence: 0.8,
-        confidencePct: 80,
-        strategy: 'test',
-        supportingEvidence: [],
-        contradictions: [],
-        reasoning: 'Recorded test decision',
-        explanation: 'Recorded test decision',
-        engineVersions: { 'master-decision': '1.0.0' },
-        decisionTrace: {
-          marketContext: { trend: 'unknown', volatility: 'unknown', momentum: 'unknown', session: 'unknown', regime: 'uncertain' },
-          detectedPatterns: [], selectedStrategy: { id: 'test', name: 'test', version: '1.0.0' }, evaluatedStrategies: [], strategyFailures: [],
-          directionalSupport: { buy: [], sell: [] }, countedEvidence: [], higherTimeframe: { available: false, reason: 'Fixture has no higher-timeframe context.' },
-          conflicts: [], gates: [], finalAction: { action: 'NO_TRADE', reason: 'Recorded historic trade fixture.' },
-        },
-        timestamp: '2026-08-09T00:00:00.000Z',
-      },
+        decision: { decision: 'BUY' },
       riskApproved: true,
       dataQualityValid: true,
       strategyMatched: true,
@@ -620,6 +609,7 @@ describe('marketStructureEngine', () => {
     const invalidCandles = candles(80);
     invalidCandles[10] = { ...invalidCandles[10], low: invalidCandles[10].close + 1 };
     const result = masterDecisionEngine.analyze({
+      assumptions: DECISION_ASSUMPTIONS,
       inputContextId: 'invalid-decision-context',
       symbol: 'BTCUSDT',
       timeframe: '1h',
@@ -801,6 +791,7 @@ describe('marketStructureEngine', () => {
 
   it('records optional ML, history, and knowledge evidence without bypassing risk', () => {
     const result = masterDecisionEngine.analyze({
+      assumptions: DECISION_ASSUMPTIONS,
       inputContextId: 'optional-evidence-context',
       symbol: 'BTCUSDT',
       timeframe: '1h',

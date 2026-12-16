@@ -1,6 +1,6 @@
 # Migration inventory and duplicate candidates
 
-Production-applied migration IDs were not available in this repository session. This change renames the pending `restrict_research_result_access` filename from a duplicate numeric version to `20261004000003_restrict_research_result_access.sql`; confirm production history before applying it.
+The hosted migration list supplied during reconciliation shows `20261024000000` is applied. Its original `fenced_paper_autopilot_leases` migration was later renumbered and extended in the local repository; the original version is restored unchanged, and the later changes are isolated in `20261027000000_fenced_paper_autopilot_lease_followup.sql`. Other entries in the inventory still require target-specific history checks. This file also records the earlier `restrict_research_result_access` version rename; confirm that version against the target before applying it.
 
 | Earlier file | Duplicate candidate | Provisional canonical source for a clean install | Evidence / caveat |
 | --- | --- | --- | --- |
@@ -33,7 +33,7 @@ Until that evidence is supplied, duplicates remain in place. Applying files thro
 
 `supabase/migrations/20261020000000_research_holdout_registration_window.sql` locks each draft's research split to a future test start recorded at experiment creation.
 
-`supabase/migrations/20261023000001_fenced_paper_autopilot_leases.sql` follows `20261023000000_persist_ml_model_artifacts.sql`. It fences scheduler mutations with expiring service-only leases and monotonically increasing tokens. The account update RPC validates supplied fences inside the same transaction that writes account/ledger state; autopilot source passes the fence for management, entry replay, and plan creation. Non-scheduler paper-account mutations remain governed by the service-only RPC, ledger idempotency, and optimistic account version. Apply it only after confirming the target project's prior migration history; the schema verifier requires `paper_autopilot_leases` and its lease RPCs. The pgTAP contract is `supabase/tests/paper_autopilot_lease.test.sql`.
+`supabase/migrations/20261024000000_fenced_paper_autopilot_leases.sql` is the original applied migration version. Keep its SQL unchanged when reconciling a target that records this version; do not mark it reverted to make the CLI proceed. Follow-up behavior and schema-verifier changes are isolated in `20261027000000_fenced_paper_autopilot_lease_followup.sql`, which keeps lease processing available for open positions after autopilot is disabled and checks ML/research tables and triggers. The lease contract is `supabase/tests/paper_autopilot_lease.test.sql`.
 
 `supabase/migrations/20261021000000_accumulate_research_holdout_candles.sql` adds the append-only bounded forward candle store and service-only batch RPC. Its migration contract is `supabase/tests/research_collection.test.sql`; run it only after applying earlier versions in order and inspecting the target project's history. The SQL has not been executed against local PostgreSQL or the hosted project in this session.
 

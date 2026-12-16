@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createChart,
+  createSeriesMarkers,
+  CandlestickSeries,
+  LineSeries,
   ColorType,
   CrosshairMode,
   type IChartApi,
   type IPriceLine,
+  type ISeriesMarkersPluginApi,
   type ISeriesApi,
   type Time,
   LineStyle,
@@ -40,6 +44,7 @@ export default function PriceChart({ candles, theme, overlays = [] }: Props) {
   const chartRef = useRef<IChartApi | null>(null);
   const overlaySeriesRef = useRef<ISeriesApi<'Line'>[]>([]);
   const priceLinesRef = useRef<IPriceLine[]>([]);
+  const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const appliedCandlesRef = useRef<Candle[]>([]);
 
   const safeCandles = useMemo(() => normalizeCandles(candles), [candles]);
@@ -71,7 +76,7 @@ export default function PriceChart({ candles, theme, overlays = [] }: Props) {
       timeScale: { borderColor: colors.border, timeVisible: true },
     });
     chartRef.current = chart;
-    const candleSeries = chart.addCandlestickSeries({
+    const candleSeries = chart.addSeries(CandlestickSeries, {
       upColor: colors.success,
       downColor: colors.danger,
       borderVisible: false,
@@ -79,6 +84,7 @@ export default function PriceChart({ candles, theme, overlays = [] }: Props) {
       wickDownColor: colors.danger,
     });
     candleSeriesRef.current = candleSeries;
+    markersRef.current = createSeriesMarkers(candleSeries, []);
     appliedCandlesRef.current = [];
 
     const updateSize = () => {
@@ -95,6 +101,8 @@ export default function PriceChart({ candles, theme, overlays = [] }: Props) {
 
     return () => {
       observer?.disconnect();
+      markersRef.current?.detach();
+      markersRef.current = null;
       chart.remove();
       chartRef.current = null;
       overlaySeriesRef.current = [];
@@ -111,12 +119,12 @@ export default function PriceChart({ candles, theme, overlays = [] }: Props) {
     overlaySeriesRef.current = [];
     for (const line of priceLinesRef.current) candleSeries.removePriceLine(line);
     priceLinesRef.current = [];
-    candleSeries.setMarkers([]);
+    markersRef.current?.setMarkers([]);
 
     const colors = resolveThemeColors(theme);
     const plan = planOverlays(overlays, colors);
     for (const line of plan.lines) {
-      const series = chart.addLineSeries({
+      const series = chart.addSeries(LineSeries, {
         color: line.color,
         lineWidth: line.width,
         lineStyle: LineStyle.Solid,
@@ -126,7 +134,7 @@ export default function PriceChart({ candles, theme, overlays = [] }: Props) {
       series.setData(line.data);
       overlaySeriesRef.current.push(series);
     }
-    if (plan.markers.length) candleSeries.setMarkers(plan.markers);
+    if (plan.markers.length) markersRef.current?.setMarkers(plan.markers);
     priceLinesRef.current = plan.priceLines.map((line) => candleSeries.createPriceLine({
       price: line.price,
       color: line.color,
@@ -168,8 +176,8 @@ export default function PriceChart({ candles, theme, overlays = [] }: Props) {
     : `Price chart with ${announced.length} bar${announced.length === 1 ? '' : 's'}. Latest close: ${latestClose}.`;
 
   return (
-    <div className="relative w-full h-full">
-      <div ref={containerRef} role="img" aria-label={chartDescription} className="w-full h-full" />
+    <div className="relative flex h-full w-full flex-col">
+      <div ref={containerRef} role="img" aria-label={chartDescription} className="min-h-0 w-full flex-1" />
       <table className="sr-only">
         <caption>Latest chart values</caption>
         <thead><tr><th scope="col">Time</th><th scope="col">Open</th><th scope="col">High</th><th scope="col">Low</th><th scope="col">Close</th></tr></thead>

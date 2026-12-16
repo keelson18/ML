@@ -13,8 +13,8 @@ interface Props {
 }
 
 export default function AutonomousCommandCenter({ symbol, timeframe, candles, candlesStale, serverDecision, serverDecisionError, markets, onSymbolChange, theme, livePrice, loading }: Props) {
-  const direction = serverDecision?.marketBias === 'Bullish_trend' || serverDecision?.decision === 'BUY' ? 'bullish'
-    : serverDecision?.marketBias === 'Bearish_trend' || serverDecision?.decision === 'SELL' ? 'bearish' : 'consolidation';
+  const direction = serverDecision?.marketBias === 'buy' || serverDecision?.decision === 'BUY' ? 'bullish'
+    : serverDecision?.marketBias === 'sell' || serverDecision?.decision === 'SELL' ? 'bearish' : 'consolidation';
   const directionLabel = direction === 'bullish' ? 'BULLISH BIAS' : direction === 'bearish' ? 'BEARISH BIAS' : 'NO DIRECTIONAL BIAS';
   const confidence = serverDecision ? confidencePercent(serverDecision.confidence, serverDecision.confidencePct) : null;
   const decision = serverDecision?.decision ?? (serverDecisionError || !loading && candles.length === 0 ? 'DATA UNAVAILABLE' : 'ANALYSING');
@@ -22,6 +22,9 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, ca
   const decisionReason = serverDecision?.stages?.finalDecision.reason
     ?? serverDecision?.reasoning
     ?? (serverDecisionError ? `Analysis unavailable: ${serverDecisionError.replace(/[.!?]+$/, '')}.` : 'Waiting for the canonical decision analysis.');
+  const decisionPlan = serverDecision && (serverDecision.decision === 'BUY' || serverDecision.decision === 'SELL')
+    ? { side: serverDecision.decision, entry: serverDecision.entry, invalidation: serverDecision.invalidation, targets: serverDecision.targets.map(({ price }) => price) }
+    : null;
 
   return <section className="command-center" aria-label="Market intelligence command center">
     <div className="command-center-header"><div><h2>{symbol} <span>{timeframe} signal analysis</span></h2></div><div className="command-health"><span className={`health-dot ${serverDecision && !candlesStale ? 'live' : ''}`} />{serverDecisionError ? 'ANALYSIS UNAVAILABLE' : serverDecision ? candlesStale ? 'DATA STALE' : 'ANALYSIS READY' : loading ? 'LOADING' : 'AWAITING ANALYSIS'}</div></div>
@@ -34,7 +37,7 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, ca
         <ContextRow label="Market data" value={candlesStale ? 'Stale' : loading ? 'Loading' : candles.length ? 'Historical candles available' : 'Unavailable'} />
         <ContextRow label="Current price" value={formatMarketPrice(symbol, livePrice)} />
       </aside>
-      <div className="command-chart"><div className="chart-caption"><span>PRICE ACTION</span><span className="flex items-center gap-2">{candlesStale && <span role="status" className="rounded border border-warning/30 px-1.5 py-0.5 text-warning">STALE</span>}{formatMarketPrice(symbol, livePrice)}</span></div><div className="command-chart-canvas">{candles.length > 0 ? <TradingTerminal candles={candles} theme={theme} /> : <div className="command-empty">{loading ? 'Loading market data' : 'No market data available'}</div>}</div></div>
+      <div className="command-chart"><div className="chart-caption"><span>PRICE ACTION · DETECTED PATTERNS</span><span className="flex items-center gap-2">{candlesStale && <span role="status" className="rounded border border-warning/30 px-1.5 py-0.5 text-warning">STALE</span>}{formatMarketPrice(symbol, livePrice)}</span></div><div className="command-chart-canvas">{candles.length > 0 ? <TradingTerminal candles={candles} theme={theme} detectedPatterns={serverDecision?.decisionTrace.detectedPatterns ?? []} patternTime={serverDecision?.candleTime ?? null} decisionPlan={decisionPlan} /> : <div className="command-empty">{loading ? 'Loading market data' : 'No market data available'}</div>}</div></div>
       <aside className="command-panel evidence-panel">
         <PanelTitle label="DECISION EVIDENCE" icon={<ShieldCheck className="h-3.5 w-3.5" />} />
         <div className="evidence-meter"><div><span>CONFIDENCE SCORE</span><strong className={confidence === null ? 'text-muted' : confidenceColor(confidence)}>{confidence === null ? 'UNAVAILABLE' : `${confidence.toFixed(1)}% · ${confidenceTier(confidence).toUpperCase()}`}</strong></div><small>{serverDecision ? 'Backend decision-engine score; not a calibrated probability.' : 'Waiting for authoritative backend analysis.'}</small></div>
@@ -50,7 +53,7 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, ca
               <p className="mt-1">{serverDecision.decisionTrace.trendSnapshot.timeframe} · evidence score {Math.round(serverDecision.decisionTrace.trendSnapshot.confidence * 100)}% (not a calibrated probability) · as of {new Date(serverDecision.decisionTrace.trendSnapshot.asOf).toLocaleString()}</p>
               <ul className="mt-1 list-disc space-y-1 pl-4">{Object.entries(serverDecision.decisionTrace.trendSnapshot.components).map(([key, value]) => <li key={key}>{key}: {value.score === null ? 'unavailable' : value.score.toFixed(2)} · {value.explanation}</li>)}</ul>
               {serverDecision.decisionTrace.trendSnapshot.lastConfirmedStructureEvent && <p className="mt-1">Last confirmed event: {serverDecision.decisionTrace.trendSnapshot.lastConfirmedStructureEvent.type} at {new Date(serverDecision.decisionTrace.trendSnapshot.lastConfirmedStructureEvent.confirmationTime * 1000).toLocaleString()}{serverDecision.decisionTrace.trendSnapshot.lastConfirmedStructureEvent.invalidation === undefined ? '' : ` · invalidation ${serverDecision.decisionTrace.trendSnapshot.lastConfirmedStructureEvent.invalidation}`}</p>}
-              <p className="mt-1">{serverDecision.decisionTrace.trendSnapshot.higherTimeframe.reason}</p>
+              <p className="mt-1">{'reason' in serverDecision.decisionTrace.trendSnapshot.higherTimeframe ? serverDecision.decisionTrace.trendSnapshot.higherTimeframe.reason : `Higher timeframe: ${serverDecision.decisionTrace.trendSnapshot.higherTimeframe.direction} · ${serverDecision.decisionTrace.trendSnapshot.higherTimeframe.strength} · ${serverDecision.decisionTrace.trendSnapshot.higherTimeframe.alignmentWithPrimary}`}</p>
             </div>}
             <p>Selected strategy: {serverDecision.decisionTrace.selectedStrategy.name} ({serverDecision.decisionTrace.selectedStrategy.version}).</p>
             <p>Higher-timeframe context: {serverDecision.decisionTrace.higherTimeframe.reason}</p>

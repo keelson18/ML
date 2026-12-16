@@ -18,7 +18,8 @@ function trade(index: number): PaperTrade {
   return {
     id: `trade-${index}`, positionId: `pos-${index}`, symbol: 'ETHUSD', side: 'buy', quantity: 1,
     entryPrice: 100, exitPrice: index % 2 === 0 ? 105 : 97, fees: 0.1, slippage: 0, realizedPnl: index % 2 === 0 ? 5 : -3,
-    executionVersion: 'v1', openedAt: '2026-02-01T00:00:00.000Z',
+    executionVersion: 'v1', entryFee: 0.05, exitFee: 0.05, entrySlippage: 0, exitSlippage: 0,
+    engineVersions: { execution: 'v1' }, openedAt: '2026-02-01T00:00:00.000Z',
     closedAt: new Date(Date.UTC(2026, 1, 1 + index)).toISOString(), exitReason: 'stop', maeR: -0.4, mfeR: 1.2,
   };
 }

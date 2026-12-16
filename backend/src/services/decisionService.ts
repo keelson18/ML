@@ -1,5 +1,6 @@
 // Builds decision-engine risk context from actual plans and marked account state.
 import { masterDecisionEngine, type DecisionEngineContext } from '../engines/decision-engine';
+import { resolveDecisionAssumptions } from '../engines/decision-assumptions';
 import type { Candle, Timeframe } from '../../../src/lib/types';
 import type { MarketType } from '../../../src/lib/types';
 import type { MLPrediction } from '../../../src/lib/types';
@@ -11,6 +12,7 @@ export interface AnalyzeInput {
   symbol: string;
   timeframe: Timeframe;
   candles: Candle[];
+  candlesByTimeframe?: Partial<Record<'1h' | '4h' | '1d', Candle[]>>;
   inputContextId?: string;
   plan?: TradePlan;
   candleClosure?: 'verified_closed' | 'forming' | 'unknown';
@@ -28,6 +30,8 @@ async function buildContext(input: AnalyzeInput): Promise<DecisionEngineContext>
     symbol: input.symbol,
     timeframe: input.timeframe,
     candles: input.candles,
+    assumptions: resolveDecisionAssumptions(traderConfig.MIN_RR),
+    candlesByTimeframe: input.candlesByTimeframe,
     observedAt: Math.floor(Date.now() / 1000),
     analysisOnly: true,
     entryZone: input.plan?.zone,

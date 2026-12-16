@@ -4,14 +4,20 @@ import { describe, expect, it } from 'vitest';
 import type { Candle } from '../../../src/lib/types';
 
 function runWorker() {
-  const candle: Candle = { time: 1_700_000_000, open: 100, high: 102, low: 99, close: 101, volume: 10 };
+  const startTime = 1_699_999_200;
+  const minute = Array.from({ length: 70 }, (_, index): Candle => ({ time: startTime - 600 + index * 60, open: 100, high: 102, low: 99, close: 101, volume: 10 }));
+  const candle: Candle = { time: startTime, open: 100, high: 102, low: 99, close: 101, volume: 10 };
+  const candles = Array.from({ length: 4 }, (_, index): Candle => ({ ...candle, time: startTime + index * 900 }));
+  const setup = Array.from({ length: 2 }, (_, index): Candle => ({ ...candle, time: startTime + index * 3600 }));
   return new Promise<unknown>((resolve, reject) => {
     const worker = new Worker(new URL('./backtest-worker.ts', import.meta.url), { execArgv: ['--import', 'tsx'],
-      workerData: { symbol: 'BTCUSD', timeframe: '15m', startTime: 0, endTime: 1_700_100_000,
-        datasetId: 'worker-fixture', candles: [candle], setup: [], fourHour: [], daily: [], feeRate: 0,
-        slippageRate: 0, cancelBuffer: new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT), provider: 'fixture',
+      workerData: { jobId: 'worker-fixture', symbol: 'BTCUSD', timeframe: '15m', startTime, endTime: startTime + 3600,
+        datasetId: 'worker-fixture', minute, candles, setup, fourHour: [candle], daily: [candle], feeRate: 0,
+        slippageRate: 0, initialEquity: 10_000, riskPercent: 0.01, stopAtrMultiple: 1.5, targetR: 2,
+        trailingStopEnabled: false, timeStopBars: 48,
+        cancelBuffer: new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT), provider: 'fixture',
         sourceInstrument: 'BTC/USD', dataHash: 'fixed-data-hash', codeRevision: 'fixed-revision',
-        coverage: { '15m': { start: candle.time, end: candle.time + 900, bars: 1, warmupBars: 0 } } } });
+        coverage: Object.fromEntries(['1m', '15m', '1h', '4h', '1d'].map((frame) => [frame, { start: candle.time, end: candle.time + 900, bars: 1, warmupBars: 0, gaps: 0, flatBars: 0, volumeProvided: true }])) } });
     worker.on('message', (message: { type: string; result?: unknown }) => {
       if (message.type === 'completed') resolve(message.result);
       else if (message.type === 'failed') reject(new Error('Worker rejected the deterministic fixture.'));

@@ -1,6 +1,6 @@
 import type {
   LineWidth,
-  SeriesMarkerPosition,
+  SeriesMarkerBarPosition,
   SeriesMarkerShape,
   Time,
 } from 'lightweight-charts';
@@ -17,7 +17,7 @@ export interface OverlayMarkers {
   type: 'markers';
   data: Array<{
     time: number;
-    position: SeriesMarkerPosition;
+    position: SeriesMarkerBarPosition;
     shape?: SeriesMarkerShape;
     color?: string;
     text?: string;
@@ -30,6 +30,57 @@ export interface OverlayPriceLines {
 }
 
 export type ChartOverlay = OverlayLine | OverlayMarkers | OverlayPriceLines;
+
+export interface PatternAnnotation {
+  name: string;
+  direction: string;
+  reason: string;
+}
+
+export interface DecisionPlanAnnotation {
+  side: 'BUY' | 'SELL';
+  entry: number;
+  invalidation: number;
+  targets: number[];
+}
+
+/** Mark canonical detector results on their evaluated candle; never guess a different bar. */
+export function detectedPatternsOverlay(
+  patterns: PatternAnnotation[],
+  time: number | null,
+  candles: Candle[],
+  colors: { primary: string; success: string; danger: string },
+): OverlayMarkers | null {
+  if (time === null || !Number.isFinite(time) || !candles.some((candle) => candle.time === time) || patterns.length === 0) return null;
+  const markers: OverlayMarkers['data'] = [];
+  for (const direction of ['bullish', 'bearish', 'neutral'] as const) {
+    const matches = patterns.filter((pattern) => pattern.direction.toLowerCase() === direction);
+    if (!matches.length) continue;
+    markers.push({
+      time,
+      position: direction === 'bullish' ? 'belowBar' : direction === 'bearish' ? 'aboveBar' : 'inBar',
+      shape: direction === 'bullish' ? 'arrowUp' : direction === 'bearish' ? 'arrowDown' : 'circle',
+      color: direction === 'bullish' ? colors.success : direction === 'bearish' ? colors.danger : colors.primary,
+      text: `Pattern: ${matches.map(({ name }) => name).join(', ')}`,
+    });
+  }
+  return markers.length ? { type: 'markers', data: markers } : null;
+}
+
+export function decisionPlanOverlay(
+  plan: DecisionPlanAnnotation | null,
+  colors: { success: string; danger: string; primary: string },
+): OverlayPriceLines | null {
+  if (!plan || ![plan.entry, plan.invalidation, ...plan.targets].every(Number.isFinite)) return null;
+  return {
+    type: 'priceLines',
+    data: [
+      { price: plan.entry, color: colors.primary, title: `${plan.side} plan · Entry` },
+      { price: plan.invalidation, color: colors.danger, title: 'Plan invalidation' },
+      ...plan.targets.map((price, index) => ({ price, color: colors.success, title: `Target ${index + 1}` })),
+    ],
+  };
+}
 
 // Group signals at their evaluated closed-bar time; no candle or signal time is synthesized.
 export function signalMarkersOverlay(
@@ -63,7 +114,7 @@ export interface PlannedLine {
 
 export interface PlannedMarker {
   time: Time;
-  position: SeriesMarkerPosition;
+  position: SeriesMarkerBarPosition;
   shape: SeriesMarkerShape;
   color: string;
   text?: string;

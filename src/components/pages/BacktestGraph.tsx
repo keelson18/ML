@@ -1,6 +1,6 @@
 // Balance, marked equity, buy-and-hold, and drawdown use separate line charts rather than price candles.
 import { useEffect, useRef } from 'react';
-import { ColorType, createChart, type IChartApi, type Time } from 'lightweight-charts';
+import { ColorType, createChart, LineSeries, type IChartApi, type Time } from 'lightweight-charts';
 import type { BacktestReport } from './backtest-report';
 
 export default function BacktestGraph({ report, theme }: { report: BacktestReport; theme: 'light' | 'dark' }) {
@@ -22,11 +22,11 @@ export default function BacktestGraph({ report, theme }: { report: BacktestRepor
     const equityChart = makeChart(equityElement, 250); const drawdownChart = makeChart(drawdownElement, 120);
     const colors = { balance: '#6b9cff', equity: '#50c8a6', buyHold: '#d6a94e' };
     for (const [key, label] of [['balance', 'Balance'], ['equity', 'Equity'], ['buyHold', 'Buy and hold']] as const) {
-      const line = equityChart.addLineSeries({ color: colors[key], lineWidth: key === 'equity' ? 2 : 1,
+      const line = equityChart.addSeries(LineSeries, { color: colors[key], lineWidth: key === 'equity' ? 2 : 1,
         title: label, priceLineVisible: false, lastValueVisible: true });
       line.setData(report.equity.flatMap((point) => point[key] === null ? [] : [{ time: point.time as Time, value: point[key]! }]));
     }
-    const drawdown = drawdownChart.addLineSeries({ color: '#e46c78', lineWidth: 2, title: 'Drawdown',
+    const drawdown = drawdownChart.addSeries(LineSeries, { color: '#e46c78', lineWidth: 2, title: 'Drawdown',
       priceLineVisible: false, lastValueVisible: true, priceFormat: { type: 'custom', formatter: (value: number) => `${(value * 100).toFixed(1)}%` } });
     drawdown.setData(report.equity.flatMap((point) => point.drawdown === null ? [] : [{ time: point.time as Time, value: point.drawdown }]));
     equityChart.timeScale().fitContent(); drawdownChart.timeScale().fitContent();

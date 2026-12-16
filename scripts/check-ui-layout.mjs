@@ -37,7 +37,7 @@ for (const token of ['--fs-2xs', '--fs-xs']) {
 }
 
 const chart = readFileSync(join(sourceRoot, 'components', 'PriceChart.tsx'), 'utf8');
-if (!/addCandlestickSeries/.test(chart)) problems.push('PriceChart.tsx: candlestick rendering is required');
+if (!/addCandlestickSeries/.test(chart) && !/addSeries\(CandlestickSeries/.test(chart)) problems.push('PriceChart.tsx: candlestick rendering is required');
 for (const label of ['Structure', 'Zones', 'Trade levels', 'Signals', 'Trades']) {
   if (chart.includes(label)) problems.push(`PriceChart.tsx: removed chart layer "${label}" must not be rendered`);
 }

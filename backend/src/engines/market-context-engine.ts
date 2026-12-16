@@ -6,6 +6,7 @@ import { analyzeMarketStructure, MARKET_STRUCTURE_CONFIG, type StructureState } 
 import type { EngineContext, EngineEvidence, EngineResult, IntelligenceEngine } from './contracts';
 
 export interface MarketContextAnalysis {
+  chartRead: { bias: 'bullish' | 'bearish' | 'neutral'; location: 'at_support' | 'at_resistance' | 'mid-range' | 'breaking_out'; suggestedSetup: 'pullback-continuation' | 'breakout' | 'mean-reversion' | null; summary: string };
   trendState: StructureState;
   volatilityState: VolatilityLevel;
   momentumState: 'bullish' | 'bearish' | 'neutral' | 'unknown';
@@ -172,12 +173,33 @@ export const marketContextEngine: IntelligenceEngine<MarketContextAnalysis> = {
     const startedAt = performance.now();
     const asOf = new Date().toISOString();
     const { snapshot, structure, atrValue, rsiValue } = makeTrend(context, asOf);
+    const htfSeries = context.candlesByTimeframe;
+    const htfCandles = htfSeries?.['1h'] ?? htfSeries?.['4h'] ?? htfSeries?.['1d'];
+    if (htfCandles?.length) {
+      const htf = makeTrend({ ...context, candles: htfCandles, timeframe: htfSeries?.['1h'] ? '1h' : htfSeries?.['4h'] ? '4h' : '1d', candlesByTimeframe: undefined }, asOf).snapshot;
+      snapshot.higherTimeframe = { status: 'available', direction: htf.direction, strength: htf.strength, regime: htf.regime,
+        alignmentWithPrimary: htf.direction === snapshot.direction ? 'aligned' : htf.direction === 'neutral' || snapshot.direction === 'neutral' ? 'neutral' : 'opposed' };
+    }
     const latest = context.candles.at(-1);
     const volatilityState = snapshot.volatility;
     const momentumState = rsiValue === undefined ? 'unknown'
       : rsiValue >= 55 ? 'bullish' : rsiValue <= 45 ? 'bearish' : 'neutral';
     const regimeCandidates = [structure.state, snapshot.regime, `${snapshot.volatility}-volatility`];
+    const price = latest?.close;
+    const support = structure.lows.filter((point) => point.value <= (price ?? -Infinity)).sort((a,b) => b.value-a.value)[0];
+    const resistance = structure.highs.filter((point) => point.value >= (price ?? Infinity)).sort((a,b) => a.value-b.value)[0];
+    const breaking = structure.lastBreakout?.lifecycle === 'confirmed_break';
+    const location: MarketContextAnalysis['chartRead']['location'] = breaking ? 'breaking_out'
+      : support && price && (price-support.value)/price < 0.01 ? 'at_support'
+        : resistance && price && (resistance.value-price)/price < 0.01 ? 'at_resistance' : 'mid-range';
+    const bias = snapshot.direction === 'up' ? 'bullish' : snapshot.direction === 'down' ? 'bearish' : 'neutral';
+    const suggestedSetup: MarketContextAnalysis['chartRead']['suggestedSetup'] = breaking ? 'breakout'
+      : snapshot.regime === 'trending' && location === 'at_support' && bias === 'bullish' || snapshot.regime === 'trending' && location === 'at_resistance' && bias === 'bearish' ? 'pullback-continuation'
+        : ['ranging', 'compression'].includes(snapshot.regime) ? 'mean-reversion' : null;
+    const level = location === 'at_support' ? support?.value : location === 'at_resistance' ? resistance?.value : undefined;
+    const chartRead = { bias, location, suggestedSetup, summary: `${snapshot.direction === 'up' ? 'Uptrend' : snapshot.direction === 'down' ? 'Downtrend' : 'Neutral trend'} on ${context.timeframe}; price ${location.replaceAll('_', ' ')}${level ? ` near ${level}` : ''}${suggestedSetup ? `; watching for ${suggestedSetup.replaceAll('-', ' ')} confirmation` : '; waiting for a directional trigger'}.` } as const;
     const result: MarketContextAnalysis = {
+      chartRead,
       trendState: structure.state, volatilityState, momentumState, sessionContext: 'unknown', regimeCandidates,
       latestPrice: latest?.close, atr: atrValue, atrPct: atrValue !== undefined && latest && latest.close > 0 ? atrValue / latest.close : undefined,
       rsi: rsiValue, contextVersion: ENGINE_VERSION, trend: snapshot,

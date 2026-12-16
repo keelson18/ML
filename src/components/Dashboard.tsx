@@ -21,7 +21,6 @@ import { Button } from './ui';
 
 
 const AdminPanel = lazy(() => import('./AdminPanel'));
-const CMSManager = lazy(() => import('./CMS/CMSManager'));
 const MultiTimeframeTerminal = lazy(() => import('./MultiTimeframeTerminal'));
 const MarketsPage = lazy(() => import('./pages/MarketsPage'));
 const SignalIntelligence = lazy(() => import('./pages/SignalIntelligence'));
@@ -51,7 +50,7 @@ export default function Dashboard() {
   const [marketType, setMarketType] = useState<MarketType>('crypto');
   const [symbol, setSymbol] = useState<string>(getDefaultMarketSymbol());
   const [availabilityRevision, setAvailabilityRevision] = useState(0);
-  const [timeframe, setTimeframe] = useState<Timeframe>('1h');
+  const [timeframe, setTimeframe] = useState<Timeframe>('4h');
   const [candles, setCandles] = useState<Candle[]>([]);
   const [decisionCandles, setDecisionCandles] = useState<Candle[]>([]);
   const [serverDecisionContext, setServerDecisionContext] = useState<{ symbol: string; timeframe: Timeframe; candleTime: number; decision: BackendDecision } | null>(null);
@@ -268,11 +267,15 @@ export default function Dashboard() {
     setServerDecisionError(null);
     if (loading || decisionCandles.length < 60) return () => { cancelled = true; };
     const revision = seriesRevision;
-    requestBackendDecision(symbol, timeframe, decisionCandles.slice(-1000), revision)
+    Promise.all((['1h', '4h', '1d'] as const).map(async (htf) => {
+      const series = await dataProvider.fetchKlines(symbol, htf, 240).catch(() => []);
+      return [htf, selectClosedCandles(series, htf, Date.now())] as const;
+    }))
+      .then((entries) => requestBackendDecision(symbol, timeframe, decisionCandles.slice(-1000), revision, Object.fromEntries(entries.filter(([, series]) => series.length >= 50))))
       .then((decision) => { if (!cancelled && revision === seriesRevisionRef.current) { setServerDecisionContext(decision ? { symbol, timeframe, candleTime: decision.candleTime ?? decisionCandles.at(-1)!.time, decision } : null); setServerDecisionError(decision ? null : 'Decision service returned no result.'); } })
       .catch((error) => { if (!cancelled) { setServerDecisionContext(null); setServerDecisionError(error instanceof Error ? error.message : 'Decision analysis failed.'); } });
     return () => { cancelled = true; };
-  }, [decisionCandles, symbol, timeframe, loading, seriesRevision]);
+  }, [decisionCandles, symbol, timeframe, loading, seriesRevision, dataProvider]);
 
   const signals = useMemo(() => {
     if (decisionCandles.length < 60) return [] as Signal[];
@@ -299,7 +302,7 @@ export default function Dashboard() {
     if (sidebarTab === 'settings') return <SettingsPage />;
 
     if (sidebarTab === 'markets') return <MarketsPage />;
-    if (sidebarTab === 'ai-analysis') return <SignalIntelligence symbol={symbol} timeframe={timeframe} onOpenChart={(nextSymbol, nextTimeframe) => { setSymbol(nextSymbol); setTimeframe(nextTimeframe); navigateToTab('terminal'); }} />;
+    if (sidebarTab === 'ai-analysis') return <SignalIntelligence symbol={symbol} timeframe={timeframe} decision={serverDecision} onOpenChart={(nextSymbol, nextTimeframe) => { setSymbol(nextSymbol); setTimeframe(nextTimeframe); navigateToTab('terminal'); }} />;
     if (sidebarTab === 'strategies') return <StrategyLab signals={signals} candles={decisionCandles} timeframe={timeframe} />;
     if (sidebarTab === 'backtesting') return <BacktestingCenter candles={decisionCandles} timeframe={timeframe} symbol={symbol} theme={theme} marketLoading={loading} marketError={dataError} onRetryMarketData={() => setReloadKey((key) => key + 1)} />;
     if (sidebarTab === 'watchlists') return <WatchlistsPage key={user?.id ?? 'local'} userId={user?.id} />;

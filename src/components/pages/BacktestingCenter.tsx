@@ -1,7 +1,7 @@
 // Server-backed tester layout; unsupported test modes are not shown as runnable controls.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, History, Loader2, Play } from 'lucide-react';
-import { DataGrid, type GridColDef } from '@mui/x-data-grid';
+import type { DataGridProps, GridColDef } from '@mui/x-data-grid';
 import type { Candle, MarketType } from '../../lib/types';
 import { ALL_MARKET_TYPES, getTrackedMarkets, getMarketTypeLabel, isSupportedProductMarket } from '../../lib/markets';
 import PriceChart from '../PriceChart';
@@ -15,6 +15,10 @@ import {
   type BacktestRequest, type BacktestResult, type BacktestRun, type BacktestSettings, type BacktestTrade,
 } from '../../lib/backend-api';
 import { Button } from '../ui';
+
+const DataGrid = lazy(() => import('@mui/x-data-grid').then(({ DataGrid: Grid }) => ({
+  default: (props: DataGridProps<TradeGridRow>) => <Grid {...props} />,
+})));
 
 interface Props {
   candles: Candle[]; timeframe: string; symbol: string; theme: 'light' | 'dark'; marketLoading: boolean;
@@ -293,38 +297,38 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
   return <main className="page-frame space-y-3 pb-5">
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
       <div className="min-w-0">
-        <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted"><History className="h-3.5 w-3.5 text-primary" /> Research terminal <span className="rounded border border-border px-1.5 py-0.5 tracking-normal">ADMIN</span></div>
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-muted"><History className="h-3.5 w-3.5 text-primary" /> Research terminal <span className="rounded border border-border px-1.5 py-0.5 tracking-normal">ADMIN</span></div>
         <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1"><h1 className="text-xl font-semibold tracking-tight">Backtesting Centre</h1><span className="font-mono text-sm text-muted">{selectedSymbol} / 15m</span><span className="text-xs text-muted">Trend pullback · long only</span></div>
-        <p className="mt-1 text-[11px] text-muted">Historical paper replay · provider candles · research only</p>
+        <p className="mt-1 text-xs text-muted">Historical paper replay · provider candles · research only</p>
       </div>
       <div className="flex items-center gap-2">
-        <span className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-medium uppercase tracking-wide ${status === 'completed' ? 'border-success/40 text-success' : status === 'failed' || status === 'cancelled' ? 'border-danger/40 text-danger' : status === 'running' || status === 'queued' ? 'border-primary/40 text-primary' : 'border-border text-muted'}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{status}</span>
-        <button type="button" disabled={isBusy || !formRequest || !settings} onClick={() => void startRun()} className="inline-flex min-h-8 items-center gap-1.5 rounded bg-primary px-3 text-[11px] font-semibold text-black disabled:opacity-50">{isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}{isSubmitting ? 'Submitting' : isRunning ? 'Running' : walkForwardBusy ? 'Walk-forward running' : costSensitivityBusy ? 'Cost study running' : 'Run backtest'}</button>
+        <span className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs font-medium uppercase tracking-wide ${status === 'completed' ? 'border-success/40 text-success' : status === 'failed' || status === 'cancelled' ? 'border-danger/40 text-danger' : status === 'running' || status === 'queued' ? 'border-primary/40 text-primary' : 'border-border text-muted'}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{status}</span>
+        <button type="button" disabled={isBusy || !formRequest || !settings} onClick={() => void startRun()} className="inline-flex min-h-8 items-center gap-1.5 rounded bg-primary px-3 text-xs font-semibold text-black disabled:opacity-50">{isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}{isSubmitting ? 'Submitting' : isRunning ? 'Running' : walkForwardBusy ? 'Walk-forward running' : costSensitivityBusy ? 'Cost study running' : 'Run backtest'}</button>
       </div>
     </header>
 
     <section className="overflow-hidden border border-border bg-surface">
       <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b border-border px-3">
         <div className="flex items-center gap-2 text-xs"><span className="font-semibold text-text">{markets.find((item) => item.symbol === selectedSymbol)?.label ?? selectedSymbol}</span><span className="text-muted">{getMarketTypeLabel(markets.find((item) => item.symbol === selectedSymbol)?.marketType ?? 'crypto')}</span><span className="border-l border-border pl-2 font-mono text-muted">15m · OHLC</span>{result && <span className="border-l border-border pl-2 font-mono text-muted">{result.source.provider} · {result.barsProcessed.toLocaleString()} bars</span>}</div>
-        {selectedTrade && <div className="text-[10px] text-primary">Focused trade {selectedTrade.positionId.slice(0, 10)} · {formatUtc(selectedTrade.entryTime)} → {formatUtc(selectedTrade.exitTime)}</div>}
+        {selectedTrade && <div className="text-xs text-primary">Focused trade {selectedTrade.positionId.slice(0, 10)} · {formatUtc(selectedTrade.entryTime)} → {formatUtc(selectedTrade.exitTime)}</div>}
       </div>
       <div className="h-[300px] md:h-[min(48vh,560px)]">
         {result?.source.priceCandles.length ? <PriceChart candles={chartCandles} theme={theme} overlays={chartOverlays} />
-          : <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center"><span className="text-xs font-medium text-muted">Historical chart appears after a completed replay</span><span className="max-w-md text-[10px] text-muted">No candles are synthesized. Run a test to inspect the exact provider bars used by the engine.</span></div>}
+          : <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center"><span className="text-xs font-medium text-muted">Historical chart appears after a completed replay</span><span className="max-w-md text-xs text-muted">No candles are synthesized. Run a test to inspect the exact provider bars used by the engine.</span></div>}
       </div>
       {report && <div className="grid grid-cols-2 border-t border-border sm:grid-cols-3 lg:grid-cols-6">{[
         ['Net return', percent(report.netReturn), report.netReturn === null ? '' : report.netReturn >= 0 ? 'text-success' : 'text-danger'],
         ['Ending equity', money(report.endingEquity), 'text-text'], ['Max drawdown', percent(report.maxDrawdown), 'text-danger'],
         ['Win rate', percent(report.winRate), 'text-text'], ['Profit factor', report.profitFactor?.toFixed(2) ?? 'N/A', 'text-text'], ['Trades', String(report.tradeCount), 'text-text'],
-      ].map(([label, value, color]) => <div key={label} className="border-r border-border px-3 py-2 last:border-r-0"><div className="text-[9px] uppercase tracking-wider text-muted">{label}</div><div className={`mt-0.5 text-sm font-semibold tabular-nums ${color}`}>{value}</div></div>)}</div>}
+      ].map(([label, value, color]) => <div key={label} className="border-r border-border px-3 py-2 last:border-r-0"><div className="text-xs uppercase tracking-wider text-muted">{label}</div><div className={`mt-0.5 text-sm font-semibold tabular-nums ${color}`}>{value}</div></div>)}</div>}
     </section>
 
-    {(isBusy || runError || outdated) && <section className="border border-border bg-surface px-3 py-2"><div className="flex flex-wrap items-center gap-3 text-[11px]"><span className="font-semibold uppercase tracking-wider">Execution</span><span className="font-mono text-muted">Job {runId ?? '—'}</span><span className="capitalize">{run?.status ?? (isSubmitting ? 'submitting' : 'research running')}</span>{run?.started_at && <span className="text-muted">{formatElapsed(run.started_at)}</span>}{isRunning && <><progress aria-label="Backtest progress" max={100} value={run?.progress ?? 0} className="h-1.5 min-w-28 flex-1 accent-primary" /><span className="text-muted">{run?.progress ?? 0}%</span><button type="button" onClick={() => void stopRun()} className="rounded border border-border px-2 py-1">Cancel</button></>}{outdated && <span role="status" className="text-warning">Displayed result uses an earlier configuration</span>}{runError && <span role="alert" className="basis-full text-danger">{runError}</span>}</div></section>}
+    {(isBusy || runError || outdated) && <section className="border border-border bg-surface px-3 py-2"><div className="flex flex-wrap items-center gap-3 text-xs"><span className="font-semibold uppercase tracking-wider">Execution</span><span className="font-mono text-muted">Job {runId ?? '—'}</span><span className="capitalize">{run?.status ?? (isSubmitting ? 'submitting' : 'research running')}</span>{run?.started_at && <span className="text-muted">{formatElapsed(run.started_at)}</span>}{isRunning && <><progress aria-label="Backtest progress" max={100} value={run?.progress ?? 0} className="h-1.5 min-w-28 flex-1 accent-primary" /><span className="text-muted">{run?.progress ?? 0}%</span><button type="button" onClick={() => void stopRun()} className="rounded border border-border px-2 py-1">Cancel</button></>}{outdated && <span role="status" className="text-warning">Displayed result uses an earlier configuration</span>}{runError && <span role="alert" className="basis-full text-danger">{runError}</span>}</div></section>}
 
     <section className="overflow-hidden border border-border bg-surface">
       <nav aria-label="Backtest tabs" className="flex overflow-x-auto border-b border-border bg-surface-2/30 px-1">
         {tabs.map((item) => <button key={item} type="button" role="tab" aria-selected={tab === item} onClick={() => setTab(item)}
-          className={`min-h-9 shrink-0 border-b-2 px-3 text-[11px] font-medium ${tab === item ? 'border-primary text-text' : 'border-transparent text-muted hover:text-text'}`}>{item}</button>)}
+          className={`min-h-9 shrink-0 border-b-2 px-3 text-xs font-medium ${tab === item ? 'border-primary text-text' : 'border-transparent text-muted hover:text-text'}`}>{item}</button>)}
       </nav>
       <div role="tabpanel" aria-label={`${tab} tab`} className="min-h-[230px] max-h-[56vh] overflow-y-auto p-3 md:p-4">
         {tab === 'Settings' && <SettingsPanel
@@ -359,8 +363,8 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
 
 // Layout helpers keep the dense tester controls accessible at desktop and mobile widths.
 function Field({ id, label, children, error }: { id: string; label: string; children: React.ReactNode; error?: string }) {
-  return <div><label htmlFor={id} className="mb-1 block text-[11px] text-muted">{label}</label>{children}
-    {error && <p className="mt-1 text-[10px] text-danger">{error}</p>}</div>;
+  return <div><label htmlFor={id} className="mb-1 block text-xs text-muted">{label}</label>{children}
+    {error && <p className="mt-1 text-xs text-danger">{error}</p>}</div>;
 }
 function inputClass(error = false) { return `control-input min-h-9 w-full ${error ? 'border-danger' : ''}`; }
 
@@ -394,18 +398,18 @@ function SettingsPanel(props: {
       <Field id="bt-slippage" label="Slippage per fill (%)"><input id="bt-slippage" className={inputClass()} type="number" min="0" max="5" step="0.01" value={props.slippagePercent} onChange={(event) => props.setSlippagePercent(event.target.value)} /></Field>
     </div>
     <div className="flex flex-wrap items-center gap-2">
-      <span className="mr-1 text-[11px] text-muted">Presets</span>
-      {(['Quick', 'Realistic', 'Stress'] as const).map((item) => <button key={item} type="button" aria-pressed={props.preset === item} onClick={() => props.applyPreset(item)} className={`rounded border px-2.5 py-1.5 text-[11px] ${props.preset === item ? 'border-primary text-primary' : 'border-border text-muted'}`}>{item}</button>)}
-      <span className="text-[10px] text-muted">Quick uses 30 days; Realistic uses configured costs; Stress doubles configured costs.</span>
+      <span className="mr-1 text-xs text-muted">Presets</span>
+      {(['Quick', 'Realistic', 'Stress'] as const).map((item) => <button key={item} type="button" aria-pressed={props.preset === item} onClick={() => props.applyPreset(item)} className={`rounded border px-2.5 py-1.5 text-xs ${props.preset === item ? 'border-primary text-primary' : 'border-border text-muted'}`}>{item}</button>)}
+      <span className="text-xs text-muted">Quick uses 30 days; Realistic uses configured costs; Stress doubles configured costs.</span>
     </div>
-    <div className="grid grid-cols-1 gap-2 border-t border-border pt-3 text-[11px] text-muted sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-1 gap-2 border-t border-border pt-3 text-xs text-muted sm:grid-cols-2 xl:grid-cols-4">
       <div><b className="text-text">Modelling:</b> closed 15m bars generate signals; 1m OHLC bars monitor fills and exits.</div>
       <div><b className="text-text">Fill timing:</b> qualified signals open at Backtest Kit’s current 1m VWAP.</div>
       <div><b className="text-text">Direction:</b> long-only spot model for historical research.</div>
       <div><b className="text-text">Spread:</b> provider-defined; fee and slippage are separate assumptions.</div>
     </div>
     {props.settingsError && <p role="alert" className="text-xs text-danger">{props.settingsError}</p>}
-    {props.settings && <p className="text-[10px] text-muted">Server defaults for {market?.label ?? props.selectedSymbol}: deposit {money(props.settings.initialEquity)}, risk {props.settings.riskPercent}%, fee {(props.settings.feeRate * 100).toFixed(3)}%, slippage {(props.settings.slippageRate * 100).toFixed(3)}%. Costs are configurable assumptions, not broker quotes.</p>}
+    {props.settings && <p className="text-xs text-muted">Server defaults for {market?.label ?? props.selectedSymbol}: deposit {money(props.settings.initialEquity)}, risk {props.settings.riskPercent}%, fee {(props.settings.feeRate * 100).toFixed(3)}%, slippage {(props.settings.slippageRate * 100).toFixed(3)}%. Costs are configurable assumptions, not broker quotes.</p>}
   </div>;
 }
 
@@ -420,8 +424,8 @@ function InputsPanel(props: { stopAtrMultiple: string; setStopAtrMultiple: (valu
       <Field id="bt-time-stop" label="Time exit · 15m bars"><input id="bt-time-stop" className={inputClass()} type="number" min="1" max="2000" step="1" value={props.timeStopBars} onChange={(event) => props.setTimeStopBars(event.target.value)} /></Field>
       <div className="flex items-end"><label className="flex min-h-9 items-center gap-2 text-xs"><input type="checkbox" checked={props.trailingStopEnabled} onChange={(event) => props.setTrailingStopEnabled(event.target.checked)} /> Enable trailing stop</label></div>
     </div>
-    <p className="text-[10px] text-muted">Position notional is the risk budget divided by planned entry-to-stop distance, capped at the initial deposit. Target is at least the selected R multiple and may use the next qualifying resistance.</p>
-    <p className="text-[10px] text-muted">Forward split, open-prices-only modelling, execution delay overrides, and shorts are not available in this replay version.</p>
+    <p className="text-xs text-muted">Position notional is the risk budget divided by planned entry-to-stop distance, capped at the initial deposit. Target is at least the selected R multiple and may use the next qualifying resistance.</p>
+    <p className="text-xs text-muted">Forward split, open-prices-only modelling, execution delay overrides, and shorts are not available in this replay version.</p>
   </div>;
 }
 
@@ -457,38 +461,27 @@ function ResultsPanel(props: { result: BacktestResult | null; report: ReturnType
       {verdict?.reasons.map((reason) => <p key={reason} className="mt-1 text-xs text-muted">{reason}</p>)}
     </div>
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">{rows.map(([label, value]) => <div key={label} className="rounded border border-border p-2.5">
-      <div className="text-[10px] text-muted">{label}</div><div className="mt-1 break-words text-sm font-medium tabular-nums text-text">{value}</div>
+      <div className="text-xs text-muted">{label}</div><div className="mt-1 break-words text-sm font-medium tabular-nums text-text">{value}</div>
     </div>)}</div>
     <section aria-label="Simulation assumptions" className="rounded border border-border bg-surface-2/30 p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-xs font-semibold text-text">How this backtest ran</h3>
-        <span className="font-mono text-[10px] text-muted">{result.engineVersions.execution ?? result.engineVersions.replay ?? 'Engine version unavailable'}</span>
+        <span className="font-mono text-xs text-muted">{result.engineVersions.execution ?? result.engineVersions.replay ?? 'Engine version unavailable'}</span>
       </div>
-      <div className="grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-2 xl:grid-cols-3">
-        <Assumption label="Decision and execution bars" value={assumptions
-          ? `${assumptions.decisionTimeframe} closed bars generate signals · ${assumptions.executionTimeframe} candles monitor fills and exits.`
-          : 'Granularity was not recorded for this historical run.'} />
-        <Assumption label="Entry price" value={assumptions?.entryPriceMethod ?? 'Fill method was not recorded for this historical run.'} />
-        <Assumption label="Costs per fill" value={assumptions
-          ? `${percent(assumptions.feeRate)} fee · ${percent(assumptions.slippageRate)} slippage, charged on entry and exit.`
-          : props.request ? `${percent(props.request.feeRate)} fee · ${percent(props.request.slippageRate)} slippage; fill behavior is unavailable for this older run.`
-            : 'Cost settings unavailable.'} />
-        <Assumption label="Position sizing" value={assumptions
-          ? `${assumptions.riskPercent}% risk target on ${money(assumptions.initialEquity)}; ${assumptions.sizingRule}.`
-          : 'Sizing rules were not recorded for this historical run.'} />
-        <Assumption label="Stops and targets" value={assumptions
-          ? `Stop ${assumptions.stopAtrMultiple}× ATR · target ≥ ${assumptions.targetR}R; exits watched on 1m candles.`
-          : 'Exit rules were not recorded for this historical run.'} />
-        <Assumption label="Trade management" value={assumptions
-          ? `${assumptions.trailingStopEnabled ? `Break-even at ${assumptions.breakEvenR}R; ATR/structure trail from ${assumptions.trailStartR}R (${assumptions.trailingAtrMultiple}× ATR).` : 'Trailing stop disabled.'} Time stop after ${assumptions.timeStopBars} 15m bars if progress is below ${assumptions.minimumTimeStopProgressR}R.`
-          : 'Management rules were not recorded for this historical run.'} />
+      <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2 xl:grid-cols-3">
+        <Assumption label="Decision and execution bars" value={`${assumptions.decisionTimeframe} closed bars generate signals · ${assumptions.executionTimeframe} candles monitor fills and exits.`} />
+        <Assumption label="Entry price" value={assumptions.entryPriceMethod} />
+        <Assumption label="Costs per fill" value={`${percent(assumptions.feeRate)} fee · ${percent(assumptions.slippageRate)} slippage, charged on entry and exit.`} />
+        <Assumption label="Position sizing" value={`${assumptions.riskPercent}% risk target on ${money(assumptions.initialEquity)}; ${assumptions.sizingRule}.`} />
+        <Assumption label="Stops and targets" value={`Stop ${assumptions.stopAtrMultiple}× ATR · target ≥ ${assumptions.targetR}R; exits watched on 1m candles.`} />
+        <Assumption label="Trade management" value={`${assumptions.trailingStopEnabled ? `Break-even at ${assumptions.breakEvenR}R; ATR/structure trail from ${assumptions.trailStartR}R (${assumptions.trailingAtrMultiple}× ATR).` : 'Trailing stop disabled.'} Time stop after ${assumptions.timeStopBars} 15m bars if progress is below ${assumptions.minimumTimeStopProgressR}R.`} />
         <Assumption label="Market data" value={`${result.source.provider} · ${result.source.sourceInstrument}`} />
         <Assumption label="Fetched candle coverage" value={executionQuality
           ? `1m ${executionQuality.bars.toLocaleString()} bars / ${executionQuality.gaps} gaps · 15m ${quality?.bars.toLocaleString() ?? 'N/A'} bars / ${quality?.gaps ?? 'N/A'} gaps`
           : `15m ${quality?.bars.toLocaleString() ?? 'N/A'} bars / ${quality?.gaps ?? 'N/A'} gaps · 1m execution coverage unavailable`} />
       </div>
     </section>
-    <div className="grid grid-cols-1 gap-3 text-[11px] sm:grid-cols-2">
+    <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
       <div className="rounded border border-border p-3"><b>Data quality</b><p className="mt-1 text-muted">{result.barsProcessed} bars tested · {quality?.gaps ?? 'N/A'} fetched-series gaps · {quality?.flatBars ?? 'N/A'} flat bars · {quality?.warmupBars ?? 'N/A'} warmup bars</p><p className="mt-1 text-muted">Fetched coverage, including warmup: {quality ? `${formatUtc(quality.start)} – ${formatUtc(quality.end)}` : 'N/A'}</p></div>
       <div className="rounded border border-border p-3"><b>Run identity</b><p className="mt-1 break-all text-muted">{result.source.provider} · {result.source.sourceInstrument} · data {result.source.dataHash.slice(0, 16)} · config {result.configHash.slice(0, 16)} · code {result.source.codeRevision}</p></div>
     </div>
@@ -499,13 +492,13 @@ function ResultsPanel(props: { result: BacktestResult | null; report: ReturnType
     <Breakdown title="Results by entry hour (UTC)" rows={report.byHour} />
     <Breakdown title="Results by weekday (UTC)" rows={report.byWeekday} />
     <Breakdown title="Results by month (UTC)" rows={report.byMonth} />
-    <details className="text-[10px] text-muted"><summary className="cursor-pointer">Metric definitions</summary><p className="mt-2">Net return = final marked equity ÷ initial deposit − 1. Drawdown = largest peak-to-trough decline from bar-level marked equity. Win rate counts completed positions. Expectancy is mean net R. Profit factor = net winning P&amp;L ÷ absolute net losing P&amp;L. Recovery factor = net profit ÷ maximum drawdown in currency. Costs include entry and exit fees and slippage. Buy-and-hold invests the initial deposit at the first in-range close, pays the same configured round-trip fee and slippage, and exits at the last close. Exposure is the share of replay bars with an open position. Stats verdict threshold: {props.settings?.minimumTradesForStats ?? 'server configured'} completed positions.</p></details>
+    <details className="text-xs text-muted"><summary className="cursor-pointer">Metric definitions</summary><p className="mt-2">Net return = final marked equity ÷ initial deposit − 1. Drawdown = largest peak-to-trough decline from bar-level marked equity. Win rate counts completed positions. Expectancy is mean net R. Profit factor = net winning P&amp;L ÷ absolute net losing P&amp;L. Recovery factor = net profit ÷ maximum drawdown in currency. Costs include entry and exit fees and slippage. Buy-and-hold invests the initial deposit at the first in-range close, pays the same configured round-trip fee and slippage, and exits at the last close. Exposure is the share of replay bars with an open position. Stats verdict threshold: {props.settings?.minimumTradesForStats ?? 'server configured'} completed positions.</p></details>
   </div>;
 }
 
 function Assumption({ label, value }: { label: string; value: string }) {
   return <div className="rounded border border-border/70 p-2">
-    <div className="text-[10px] font-medium text-text">{label}</div>
+    <div className="text-xs font-medium text-text">{label}</div>
     <p className="mt-1 break-words text-muted">{value}</p>
   </div>;
 }
@@ -521,13 +514,13 @@ function TradesPanel(props: { trades: BacktestTrade[]; allTrades: BacktestTrade[
   exitFilter: string; setExitFilter: (value: string) => void; sideFilter: 'all' | 'long';
   setSideFilter: (value: 'all' | 'long') => void; exportTrades: () => void }) {
   const reasons = [...new Set(props.allTrades.flatMap((trade) => trade.exitReason.split(' + ')))].sort();
-  const entryReason = (trade: BacktestTrade) => props.plans.find((plan) => plan.id === trade.planId)?.thesis ?? 'Plan rationale unavailable';
+  const planTheses = useMemo(() => new Map(props.plans.map((plan) => [plan.id, plan.thesis])), [props.plans]);
   const rows = useMemo<TradeGridRow[]>(() => props.trades.map((trade) => ({
     ...trade,
-    entryReasonLabel: entryReason(trade),
+    entryReasonLabel: planTheses.get(trade.planId) ?? 'Plan rationale unavailable',
     sideLabel: 'Long',
     mfeMaeLabel: `${trade.mfeR?.toFixed(2) ?? 'N/A'} / ${trade.maeR?.toFixed(2) ?? 'N/A'}R`,
-  })), [props.trades, props.plans]);
+  })), [props.trades, planTheses]);
   const setTradeSelected = props.setSelectedTradeId;
   const columns = useMemo<GridColDef<TradeGridRow>[]>(() => [
     { field: 'entryTime', headerName: 'Entry UTC', minWidth: 130, flex: 1, renderCell: ({ row }) => <button type="button" aria-label={`Focus ${row.symbol} trade, ${row.exitReason}, ${money(row.pnlAfterCosts)}`} onClick={() => setTradeSelected(row.positionId)} className="underline decoration-border underline-offset-2">{formatUtc(row.entryTime)}</button> },
@@ -547,19 +540,21 @@ function TradesPanel(props: { trades: BacktestTrade[]; allTrades: BacktestTrade[
   ], [setTradeSelected]);
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center gap-2">
-      <label className="text-[10px] text-muted" htmlFor="bt-trade-filter">Outcome</label><select id="bt-trade-filter" className="control-input min-h-8 w-auto" value={props.tradeFilter} onChange={(event) => props.setTradeFilter(event.target.value as TradeFilter)}><option value="all">All</option><option value="winners">Winners</option><option value="losers">Losers</option></select>
-      <label className="text-[10px] text-muted" htmlFor="bt-side-filter">Side</label><select id="bt-side-filter" className="control-input min-h-8 w-auto" value={props.sideFilter} onChange={(event) => props.setSideFilter(event.target.value as 'all' | 'long')}><option value="all">All</option><option value="long">Long only · engine</option></select>
-      <label className="text-[10px] text-muted" htmlFor="bt-exit-filter">Exit reason</label><select id="bt-exit-filter" className="control-input min-h-8 w-auto" value={props.exitFilter} onChange={(event) => props.setExitFilter(event.target.value)}><option value="all">All reasons</option>{reasons.map((reason) => <option key={reason}>{reason}</option>)}</select>
-      <Button type="button" variant="outline" size="sm" disabled={!props.trades.length} onClick={props.exportTrades} className="ml-auto inline-flex min-h-8 items-center gap-1.5 rounded border border-border bg-transparent px-2 text-[11px] disabled:opacity-50"><Download aria-hidden="true" className="h-3 w-3" />Export CSV</Button>
+      <label className="text-xs text-muted" htmlFor="bt-trade-filter">Outcome</label><select id="bt-trade-filter" className="control-input min-h-8 w-auto" value={props.tradeFilter} onChange={(event) => props.setTradeFilter(event.target.value as TradeFilter)}><option value="all">All</option><option value="winners">Winners</option><option value="losers">Losers</option></select>
+      <label className="text-xs text-muted" htmlFor="bt-side-filter">Side</label><select id="bt-side-filter" className="control-input min-h-8 w-auto" value={props.sideFilter} onChange={(event) => props.setSideFilter(event.target.value as 'all' | 'long')}><option value="all">All</option><option value="long">Long only · engine</option></select>
+      <label className="text-xs text-muted" htmlFor="bt-exit-filter">Exit reason</label><select id="bt-exit-filter" className="control-input min-h-8 w-auto" value={props.exitFilter} onChange={(event) => props.setExitFilter(event.target.value)}><option value="all">All reasons</option>{reasons.map((reason) => <option key={reason}>{reason}</option>)}</select>
+      <Button type="button" variant="outline" size="sm" disabled={!props.trades.length} onClick={props.exportTrades} className="ml-auto inline-flex min-h-8 items-center gap-1.5 rounded border border-border bg-transparent px-2 text-xs disabled:opacity-50"><Download aria-hidden="true" className="h-3 w-3" />Export CSV</Button>
     </div>
     {!props.allTrades.length ? <EmptyResult message="No completed trades in this run. The Results tab shows why the sample may be empty." /> : !props.trades.length ? <EmptyResult message="No trades match these filters." /> :
       <div className="h-[min(460px,52vh)] min-h-[320px] min-w-[1100px] overflow-hidden rounded border border-border bg-surface" aria-label="Completed backtest trades">
-        <DataGrid rows={rows} columns={columns} getRowId={(row) => row.positionId} onRowClick={(params) => props.setSelectedTradeId(String(params.id))}
-          getRowClassName={(params) => String(params.id) === props.selectedTradeId ? 'selected-trade-row' : ''}
-          disableRowSelectionOnClick density="compact" rowHeight={32} columnHeaderHeight={34} pageSizeOptions={[10, 25, 50, 100]}
-          initialState={{ pagination: { paginationModel: { pageSize: 25, page: 0 } } }} />
+        <Suspense fallback={<div className="grid h-full place-items-center text-xs text-muted" role="status">Loading trade grid…</div>}>
+          <DataGrid rows={rows} columns={columns} getRowId={(row) => row.positionId} onRowClick={(params) => props.setSelectedTradeId(String(params.id))}
+            getRowClassName={(params) => String(params.id) === props.selectedTradeId ? 'selected-trade-row' : ''}
+            disableRowSelectionOnClick density="compact" rowHeight={32} columnHeaderHeight={34} pageSizeOptions={[10, 25, 50, 100]}
+            initialState={{ pagination: { paginationModel: { pageSize: 25, page: 0 } } }} />
+        </Suspense>
       </div>}
-    <p className="text-[10px] text-muted">Click a row to focus the price chart above. Partial exits are combined into one position row; open positions are reported separately.</p>
+    <p className="text-xs text-muted">Click a row to focus the price chart above. Partial exits are combined into one position row; open positions are reported separately.</p>
   </div>;
 }
 
@@ -567,7 +562,7 @@ function TradesPanel(props: { trades: BacktestTrade[]; allTrades: BacktestTrade[
 function SavedRunsPanel({ runs, error, onOpen }: { runs: BacktestRun[]; error: string | null; onOpen: (run: BacktestRun) => void }) {
   if (error) return <p role="alert" className="text-xs text-danger">{error}</p>;
   if (!runs.length) return <EmptyResult message="No persisted backtest runs are available for this account." />;
-  return <div className="overflow-auto"><table className="w-full min-w-[780px] text-left text-[11px]"><thead className="sticky top-0 bg-surface text-muted"><tr>{['Run', 'Instrument', 'Strategy', 'Period', 'Created', 'State', 'Return', 'Drawdown', 'Trades', ''].map((title) => <th key={title} className="border-b border-border px-2 py-2 font-medium">{title}</th>)}</tr></thead><tbody>
+  return <div className="overflow-auto"><table className="w-full min-w-[780px] text-left text-xs"><thead className="sticky top-0 bg-surface text-muted"><tr>{['Run', 'Instrument', 'Strategy', 'Period', 'Created', 'State', 'Return', 'Drawdown', 'Trades', ''].map((title) => <th key={title} className="border-b border-border px-2 py-2 font-medium">{title}</th>)}</tr></thead><tbody>
     {runs.map((item) => { const summary = item.result ? buildBacktestReport(item.result, item.request) : null; return <tr key={item.id} className="border-b border-border/60 hover:bg-surface-2/30">
       <td className="px-2 py-2 font-mono">{item.id.slice(0, 10)}</td><td className="px-2 py-2">{item.request.symbol} · {item.request.timeframe}</td><td className="px-2 py-2">Trend pullback</td>
       <td className="px-2 py-2">{formatUtc(Date.parse(item.request.start) / 1000)} – {formatUtc(Date.parse(item.request.end) / 1000)}</td><td className="px-2 py-2">{new Date(item.created_at).toLocaleString()}</td>
@@ -578,7 +573,7 @@ function SavedRunsPanel({ runs, error, onOpen }: { runs: BacktestRun[]; error: s
 
 function JournalPanel({ entries, run }: { entries: JournalEntry[]; run: BacktestRun | null }) {
   if (!entries.length) return <EmptyResult message="Start a run to record its queue, progress, completion, or sanitized error status here." />;
-  return <div className="space-y-2 font-mono text-[10px]">
+  return <div className="space-y-2 font-mono text-xs">
     {run?.result && <div className="rounded border border-border bg-surface-2/30 p-2 text-muted">Source {run.result.source.provider} · {run.result.source.sourceInstrument} · {run.result.source.dataHash} · engine {run.result.engineVersions.execution ?? run.result.engineVersions.replay ?? 'version unavailable'}.</div>}
     {entries.map((entry, index) => <div key={`${entry.time}-${index}`} className="grid grid-cols-[150px_1fr] gap-3 border-b border-border/50 py-1.5"><time className="text-muted">{new Date(entry.time).toISOString()}</time><span>{entry.message}</span></div>)}
     {run?.status === 'completed' && <p className="pt-2 text-muted">Per-bar planner diagnostics and order rejection events are not yet persisted by the replay API.</p>}
@@ -605,12 +600,12 @@ function RobustnessPanel(props: { summary: ReturnType<typeof buildRobustnessSumm
         <h3 className="font-medium">Seeded bootstrap · trade expectancy</h3>
         {summary.bootstrap ? <p className="mt-2 text-muted">95% resampling interval: {summary.bootstrap.lower.toFixed(2)}R to {summary.bootstrap.upper.toFixed(2)}R; median {summary.bootstrap.median.toFixed(2)}R, {summary.bootstrap.samples} completed trades.</p>
           : <p className="mt-2 text-muted">No completed trades to resample.</p>}
-        <p className="mt-1 text-[10px] text-muted">Resampling estimate only; it is not a forecast and does not model trade ordering or market dependence.</p>
+        <p className="mt-1 text-xs text-muted">Resampling estimate only; it is not a forecast and does not model trade ordering or market dependence.</p>
       </div>
       <div className="rounded border border-border p-3">
         <h3 className="font-medium">Retrospective first half / second half</h3>
         <p className="mt-2 text-muted">First half: {percent(summary.split.inSampleReturn)} · {summary.split.inSampleTrades} entries. Second half: {percent(summary.split.outOfSampleReturn)} · {summary.split.outOfSampleTrades} entries.</p>
-        <p className="mt-1 text-[10px] text-muted">The strategy was not tuned on the first half by this report. This split is not a pre-registered or untouched out-of-sample test.</p>
+        <p className="mt-1 text-xs text-muted">The strategy was not tuned on the first half by this report. This split is not a pre-registered or untouched out-of-sample test.</p>
       </div>
     </section>
     <section className="rounded border border-border p-3">
@@ -618,17 +613,17 @@ function RobustnessPanel(props: { summary: ReturnType<typeof buildRobustnessSumm
       {summary.randomBaseline?.returnPct !== null && summary.randomBaseline ? <p className="mt-2 text-muted">Mean net return {percent(summary.randomBaseline.returnPct / 100)} · mean max drawdown {percent(summary.randomBaseline.maxDrawdownPct === null ? null : summary.randomBaseline.maxDrawdownPct / 100)} · {summary.randomBaseline.runs} seeded runs · {summary.randomBaseline.positionsPerRun?.toFixed(1) ?? 'N/A'} positions per run.</p>
         : <><p className="mt-2 text-muted">Unavailable: {summary.randomBaseline?.unavailableReason ?? 'Not calculated for this run.'}</p>
           <button type="button" disabled={props.baselineBusy || !props.canRunBaseline} onClick={props.startBaseline}
-            className="mt-2 min-h-8 rounded bg-primary px-3 text-[11px] font-semibold text-black disabled:opacity-50">Run 20 seeded random-entry runs</button>
+            className="mt-2 min-h-8 rounded bg-primary px-3 text-xs font-semibold text-black disabled:opacity-50">Run 20 seeded random-entry runs</button>
           {props.baselineBusy && <span role="status" className="ml-2 text-muted">Baseline replay is running with the server job.</span>}</>}
-      <p className="mt-1 text-[10px] text-muted">Randomized entry timing uses the server paper replay and configured costs. This resampling baseline is exploratory, not a forecast or promotion result.</p>
+      <p className="mt-1 text-xs text-muted">Randomized entry timing uses the server paper replay and configured costs. This resampling baseline is exploratory, not a forecast or promotion result.</p>
     </section>
     <section className="rounded border border-border p-3">
       <h3 className="font-medium">Cost sensitivity · full replays</h3>
-      <p className="mt-1 text-[10px] text-muted">Runs the same historical range through the server engine at half and double fee/slippage rates. A comparison is shown only when provider, source instrument, data hash and code revision match the current run.</p>
+      <p className="mt-1 text-xs text-muted">Runs the same historical range through the server engine at half and double fee/slippage rates. A comparison is shown only when provider, source instrument, data hash and code revision match the current run.</p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button type="button" disabled={!props.canRunCostSensitivity || props.costSensitivityBusy} onClick={props.startCostSensitivity}
-          className="min-h-8 rounded bg-primary px-3 text-[11px] font-semibold text-black disabled:opacity-50">Run cost scenarios</button>
-        {props.costSensitivityBusy && <button type="button" onClick={props.stopCostSensitivity} className="min-h-8 rounded border border-border px-3 text-[11px]">Stop after current replay</button>}
+          className="min-h-8 rounded bg-primary px-3 text-xs font-semibold text-black disabled:opacity-50">Run cost scenarios</button>
+        {props.costSensitivityBusy && <button type="button" onClick={props.stopCostSensitivity} className="min-h-8 rounded border border-border px-3 text-xs">Stop after current replay</button>}
         {props.costSensitivityBusy && <span role="status" className="text-muted">{props.costSensitivityStage}</span>}
       </div>
       {props.costSensitivityError && <p role="alert" className="mt-2 text-danger">{props.costSensitivityError}</p>}
@@ -640,11 +635,11 @@ function RobustnessPanel(props: { summary: ReturnType<typeof buildRobustnessSumm
     </section>
     <section className="rounded border border-border p-3">
       <h3 className="font-medium">Single-split walk-forward</h3>
-      <p className="mt-1 text-[10px] text-muted">Up to three stop-distance variants are ranked on the first half only. The best setting is replayed on the later half. This is one historical split, not a multi-window walk-forward study or live forward validation. Server jobs are queued sequentially.</p>
+      <p className="mt-1 text-xs text-muted">Up to three stop-distance variants are ranked on the first half only. The best setting is replayed on the later half. This is one historical split, not a multi-window walk-forward study or live forward validation. Server jobs are queued sequentially.</p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button type="button" disabled={!props.canStart || props.walkForwardBusy} onClick={props.startWalkForward}
-          className="min-h-8 rounded bg-primary px-3 text-[11px] font-semibold text-black disabled:opacity-50">Run walk-forward study</button>
-        {props.walkForwardBusy && <button type="button" onClick={props.stopWalkForward} className="min-h-8 rounded border border-border px-3 text-[11px]">Stop after current replay</button>}
+          className="min-h-8 rounded bg-primary px-3 text-xs font-semibold text-black disabled:opacity-50">Run walk-forward study</button>
+        {props.walkForwardBusy && <button type="button" onClick={props.stopWalkForward} className="min-h-8 rounded border border-border px-3 text-xs">Stop after current replay</button>}
         {props.walkForwardBusy && <span role="status" className="text-muted">{props.walkForwardStage}</span>}
       </div>
       {props.walkForwardError && <p role="alert" className="mt-2 text-danger">{props.walkForwardError}</p>}
@@ -653,14 +648,14 @@ function RobustnessPanel(props: { summary: ReturnType<typeof buildRobustnessSumm
         <Metric label="Selected stop" value={`${props.walkForward.selectedStopAtrMultiple.toFixed(2)} ATR`} />
         <Metric label="Training return" value={percent(props.walkForward.trainingReturn)} />
         <Metric label="Later-period return" value={percent(props.walkForward.testReturn)} />
-        <p className="col-span-full text-[10px] text-muted">{props.walkForward.testTrades} later-period trades · {props.walkForward.provider} / {props.walkForward.sourceInstrument} · code {props.walkForward.codeRevision}. The historical later period is exploratory, not untouched forward evidence.</p>
+        <p className="col-span-full text-xs text-muted">{props.walkForward.testTrades} later-period trades · {props.walkForward.provider} / {props.walkForward.sourceInstrument} · code {props.walkForward.codeRevision}. The historical later period is exploratory, not untouched forward evidence.</p>
       </div>}
     </section>
     <section className="rounded border border-border p-3">
       <h3 className="font-medium">Saved run comparison</h3>
       {error ? <p role="alert" className="mt-2 text-danger">{error}</p> : comparable.length ? <div className="mt-2 overflow-x-auto"><table className="w-full text-left"><thead><tr className="text-muted"><th className="p-1">Run</th><th className="p-1">Market</th><th className="p-1">Dates</th><th className="p-1">Provider</th><th className="p-1">State</th><th className="p-1">Net return</th><th className="p-1">Trades</th></tr></thead><tbody>{comparable.map((item) => <tr key={item.id} className="border-t border-border/60"><td className="p-1 font-mono">{item.id.slice(0, 8)}</td><td className="p-1">{item.symbol} · {item.timeframe}</td><td className="p-1">{item.range}</td><td className="p-1">{item.provider}</td><td className="p-1">{item.status}</td><td className="p-1">{percent(item.netReturn)}</td><td className="p-1">{item.trades}</td></tr>)}</tbody></table></div>
         : <p className="mt-2 text-muted">No saved completed runs are available to compare.</p>}
-      <p className="mt-1 text-[10px] text-muted">Comparisons retain each run’s own market, dates, source and settings; review those details before comparing returns.</p>
+      <p className="mt-1 text-xs text-muted">Comparisons retain each run’s own market, dates, source and settings; review those details before comparing returns.</p>
     </section>
   </div>;
 }
@@ -674,7 +669,7 @@ function EmptyResult({ message = 'Run a backtest to populate this tab.' }: { mes
 }
 function Breakdown({ title, rows }: { title: string; rows: Array<{ label: string; trades: number; netPnl: number }> }) {
   if (!rows.length) return null;
-  return <details className="text-[11px]"><summary className="cursor-pointer font-medium text-muted">{title}</summary>
+  return <details className="text-xs"><summary className="cursor-pointer font-medium text-muted">{title}</summary>
     <div className="mt-2 flex flex-wrap gap-2">{rows.map((row) => <div key={row.label} className="min-w-28 rounded border border-border px-2 py-1.5"><b>{row.label}</b><div className="text-muted">{row.trades} trades · {money(row.netPnl)}</div></div>)}</div></details>;
 }
 function formatUtc(seconds: number): string { return new Date(seconds * 1000).toISOString().replace('T', ' ').slice(0, 16); }

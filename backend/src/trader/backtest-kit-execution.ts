@@ -12,6 +12,7 @@ import { atr } from '../../../src/lib/indicators';
 import { createTradePlan } from './planner';
 import { candleSeconds } from './candle-math';
 import { traderConfig } from './config';
+import { resolveDecisionAssumptions } from '../engines/decision-assumptions';
 
 type Input = {
   jobId: string; symbol: string; startTime: number; endTime: number; datasetId: string;
@@ -25,6 +26,8 @@ type Input = {
 
 type Progress = (value: number) => void;
 type Cancellation = () => boolean;
+type BacktestClosedEvent = Extract<Awaited<ReturnType<ReturnType<typeof Backtest.run>['next']>>['value'], { action: 'closed' }>;
+type ClosedReplayEvent = Omit<BacktestClosedEvent, 'closeReason'> & { closeReason: string };
 
 const INTERVALS: Record<string, Timeframe> = { '1m': '1m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
 const STRATEGY_INTERVAL_SECONDS = 15 * 60;
@@ -48,7 +51,7 @@ function validCandle(candle: Candle): boolean {
     && candle.high >= Math.max(candle.open, candle.close) && candle.volume >= 0;
 }
 
-function buildResult(input: Input, closedEvents: Array<{ event: any; signal: IPublicSignalRow }>, opened: Map<string, IPublicSignalRow>, plans: Map<string, ReturnType<typeof createTradePlan>['plan']>, progress: number) {
+function buildResult(input: Input, closedEvents: Array<{ event: ClosedReplayEvent; signal: IPublicSignalRow }>, opened: Map<string, IPublicSignalRow>, plans: Map<string, ReturnType<typeof createTradePlan>['plan']>, progress: number) {
   const closed = closedEvents.map(({ event, signal }) => {
     const entry = signal.pendingAt / 1000;
     const exit = event.closeTimestamp / 1000;
@@ -121,11 +124,11 @@ function buildResult(input: Input, closedEvents: Array<{ event: any; signal: IPu
   return {
     datasetId: input.datasetId, configHash: hash,
     engineVersions: { execution: 'backtest-kit@23.7.0', planner: 'trend-pullback-v1', codeRevision: input.codeRevision },
-    assumptions: { decisionTimeframe: '15m', executionTimeframe: '1m',
+    assumptions: { ...resolveDecisionAssumptions(traderConfig.MIN_RR), decisionTimeframe: '15m' as const, executionTimeframe: '1m' as const,
       entryPriceMethod: 'Backtest Kit VWAP from its default five recent closed 1m candles',
       feeRate: input.feeRate, slippageRate: input.slippageRate, initialEquity: input.initialEquity,
       riskPercent: input.riskPercent, sizingRule: 'risk budget divided by planned entry-to-stop distance, capped at initial deposit',
-      stopAtrMultiple: input.stopAtrMultiple, targetR: input.targetR, trailingStopEnabled: input.trailingStopEnabled,
+      stopAtrMultiple: input.stopAtrMultiple, targetR: Math.max(input.targetR, traderConfig.MIN_RR), trailingStopEnabled: input.trailingStopEnabled,
       breakEvenR: traderConfig.BREAK_EVEN_R, trailStartR: traderConfig.TRAIL_START_R,
       trailingAtrMultiple: traderConfig.TRAILING_ATR_MULTIPLE, timeStopBars: input.timeStopBars,
       minimumTimeStopProgressR: traderConfig.TIME_STOP_MIN_PROGRESS_R },
@@ -173,7 +176,7 @@ export async function runBacktestKit(input: Input, shouldCancel: Cancellation, o
     startDate: new Date(input.startTime * 1000), endDate: new Date(input.endTime * 1000 - 1) });
 
   const plans = new Map<string, ReturnType<typeof createTradePlan>['plan']>();
-  const closedEvents: Array<{ event: any; signal: IPublicSignalRow }> = [];
+  const closedEvents: Array<{ event: ClosedReplayEvent; signal: IPublicSignalRow }> = [];
   const opened = new Map<string, IPublicSignalRow>();
   const timeStoppedSignals = new Set<string>();
   const breakEvenSignals = new Set<string>();
@@ -196,7 +199,7 @@ export async function runBacktestKit(input: Input, shouldCancel: Cancellation, o
       const planned = createTradePlan({ accountId: `backtest:${input.jobId}`, symbol,
         htfCandles: { '4h': fourHour, '1d': daily }, setupCandles: setup, triggerCandles: trigger,
         triggerTimeframe: '15m', datasetId: input.datasetId, asOf,
-        stopAtrMultiple: input.stopAtrMultiple, targetR: input.targetR });
+        stopAtrMultiple: input.stopAtrMultiple, targetR: Math.max(input.targetR, traderConfig.MIN_RR) });
       const plan = planned.plan;
       if (!plan) return null;
       plans.set(plan.id, plan);

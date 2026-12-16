@@ -7,6 +7,8 @@ supabase start
 supabase test db
 ```
 
+`intelligence_schema.test.sql` verifies that the intelligence schema RPC exists, checks its service-only execute grant, and confirms the required intelligence/backtest tables are present.
+
 `ledger_health.test.sql` runs in a transaction and rolls back its synthetic account and ledger rows. It checks empty chains, repeated event idempotency, optimistic-version retry rejection, empty-account health status, and privileged row-hash tampering detection. It does not touch a hosted project.
 
 `research_collection.test.sql` checks the service-only candle collection table/RPC, append-only triggers, an initial bounded four-timeframe baseline, and an idempotent retry. It runs in a transaction and rolls back its fixture. The local DB suite must be run after applying the forward-only `20261021000000_accumulate_research_holdout_candles.sql` migration.

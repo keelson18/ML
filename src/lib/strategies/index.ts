@@ -9,6 +9,7 @@ import { adx } from '../indicators/adx';
 
 export type StrategyCategory = 'Trend' | 'Momentum' | 'Breakout' | 'Mean Reversion' | 'Market Structure' | 'Liquidity' | 'Price Action' | 'Volume' | 'Divergence' | 'Volatility' | 'Multi-factor / Confluence' | 'Additional';
 export type StrategyParameters = Readonly<Record<string, number>>;
+export type AttributedSignal = Signal & { strategyId: string; strategyVersion: string };
 
 export interface Strategy {
   id: string;
@@ -53,7 +54,10 @@ export const bollingerStrategy: Strategy = {
   },
 };
 
-export const STRATEGY_REGISTRY: Strategy[] = [...STRATEGY_LIBRARY, bollingerStrategy];
+export const STRATEGY_REGISTRY: Strategy[] = [...STRATEGY_LIBRARY, bollingerStrategy, {
+  id: 'chart-pattern', version: '1.0.0', name: 'Chart Pattern', category: 'Additional', type: 'institutional',
+  description: 'Attributed candlestick and chart pattern evidence.', timeframes: ['5m', '15m', '1h', '4h', '1d'], minCandles: 30, defaultParameters: {}, detect: () => [],
+}];
 // Strategies available to the live intelligence evaluator. A strategy can be
 // registered for research/UI inspection without being eligible for decisions;
 // this allowlist is the explicit production promotion boundary.
@@ -70,7 +74,7 @@ export const LIVE_STRATEGY_IDS = new Set([
   'macd-divergence', 'price-volume-divergence', 'atr-expansion', 'atr-compression-breakout',
   'volatility-regime-transition', 'trend-momentum', 'trend-pullback-structure', 'breakout-volume',
   'liquidity-sweep-bos', 'multi-timeframe-confluence', 'regime-adaptive', 'bollinger-volatility',
-  'trend-following',
+  'trend-following', 'chart-pattern', 'engulfing-confirmation', 'break-and-retest',
 ]);
 
 export function getStrategy(strategyId: string): Strategy | undefined {
@@ -106,7 +110,7 @@ export function getStrategyAvailability(candles: Candle[], timeframe: Timeframe)
   });
 }
 
-export function runStrategy(candles: Candle[], timeframe: Timeframe, strategyId: string, overrides: StrategyParameters = {}): Signal[] {
+export function runStrategy(candles: Candle[], timeframe: Timeframe, strategyId: string, overrides: StrategyParameters = {}): AttributedSignal[] {
   const strategy = getStrategy(strategyId);
   if (!strategy) return [];
   const parameters = effectiveParameters(strategy, overrides);
@@ -120,13 +124,13 @@ export interface StrategyExecutionFailure {
   message: string;
 }
 
-function collectStrategySignals(candles: Candle[], timeframe: Timeframe, strategies: Strategy[]): { signals: Signal[]; failures: StrategyExecutionFailure[] } {
-  const signals: Signal[] = [];
+function collectStrategySignals(candles: Candle[], timeframe: Timeframe, strategies: Strategy[]): { signals: AttributedSignal[]; failures: StrategyExecutionFailure[] } {
+  const signals: AttributedSignal[] = [];
   const failures: StrategyExecutionFailure[] = [];
   for (const strategy of strategies) {
     if (getIneligibilityReason(strategy, candles, timeframe)) continue;
     try {
-      signals.push(...strategy.detect(candles, timeframe, strategy.defaultParameters).map((result) => ({ ...result, strategyId: strategy.id, strategyVersion: strategy.version })));
+      signals.push(...strategy.detect(candles, timeframe, strategy.defaultParameters).map((result): AttributedSignal => ({ ...result, strategyId: strategy.id, strategyVersion: strategy.version })));
     } catch {
       failures.push({
         strategyId: strategy.id,
@@ -138,15 +142,15 @@ function collectStrategySignals(candles: Candle[], timeframe: Timeframe, strateg
   return { signals, failures };
 }
 
-export function runAllLibraryStrategies(candles: Candle[], timeframe: Timeframe): Signal[] {
+export function runAllLibraryStrategies(candles: Candle[], timeframe: Timeframe): AttributedSignal[] {
   return runAllLibraryStrategiesWithDiagnostics(candles, timeframe).signals;
 }
 
-export function runAllLibraryStrategiesWithDiagnostics(candles: Candle[], timeframe: Timeframe): { signals: Signal[]; failures: StrategyExecutionFailure[] } {
+export function runAllLibraryStrategiesWithDiagnostics(candles: Candle[], timeframe: Timeframe): { signals: AttributedSignal[]; failures: StrategyExecutionFailure[] } {
   return collectStrategySignals(candles, timeframe, STRATEGY_REGISTRY);
 }
 
-export function runAllStrategiesWithDiagnostics(candles: Candle[], timeframe: Timeframe): { signals: Signal[]; failures: StrategyExecutionFailure[] } {
+export function runAllStrategiesWithDiagnostics(candles: Candle[], timeframe: Timeframe): { signals: AttributedSignal[]; failures: StrategyExecutionFailure[] } {
   const collection = collectStrategySignals(candles, timeframe, STRATEGY_REGISTRY.filter((strategy) => LIVE_STRATEGY_IDS.has(strategy.id)));
   const signals = collection.signals;
   const failures = collection.failures;
@@ -155,11 +159,20 @@ export function runAllStrategiesWithDiagnostics(candles: Candle[], timeframe: Ti
     ['extended-chart-patterns', () => detectExtendedChartPatterns(candles)],
     ...[detectHeadShoulders, detectDoubleTopBottom, detectTriangleFlag].map((detector, index): [string, () => Signal | null] => [`legacy-pattern-${index + 1}`, () => detector(candles)]),
   ];
+  const patternStrategyMap: Record<string, string> = {
+    'bullish engulfing': 'engulfing-confirmation', 'bearish engulfing': 'engulfing-confirmation',
+    'break-and-retest': 'break-and-retest', 'break and retest': 'break-and-retest',
+  };
+  const patternStrategy = (name: string) => patternStrategyMap[name.trim().toLowerCase()] ?? 'chart-pattern';
   for (const [strategyId, detect] of detectors) {
     try {
       const result = detect();
-      if (Array.isArray(result)) signals.push(...result);
-      else if (result) signals.push(result);
+      const attributed = (signal: Signal): AttributedSignal => {
+        const strategyId = patternStrategy(signal.strategy);
+        return { ...signal, strategyId, strategyVersion: getStrategy(strategyId)?.version ?? '1.0.0' };
+      };
+      if (Array.isArray(result)) signals.push(...result.map(attributed));
+      else if (result) signals.push(attributed(result));
     } catch {
       failures.push({ strategyId, strategy: strategyId, message: 'Strategy detector threw an error.' });
     }
@@ -167,7 +180,7 @@ export function runAllStrategiesWithDiagnostics(candles: Candle[], timeframe: Ti
   return { signals, failures };
 }
 
-export function runAllStrategies(candles: Candle[], timeframe: Timeframe): Signal[] {
+export function runAllStrategies(candles: Candle[], timeframe: Timeframe): AttributedSignal[] {
   return runAllStrategiesWithDiagnostics(candles, timeframe).signals;
 }
 

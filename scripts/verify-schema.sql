@@ -1,5 +1,6 @@
 -- Run in the Supabase SQL editor after applying migrations in docs/DB_APPLY.md.
 select public.verify_paper_schema() as paper_schema;
+select public.verify_intelligence_schema() as intelligence_schema;
 
 -- Required object inventory for operator review.
 select required.object_type, required.object_name,
@@ -23,7 +24,7 @@ from (values
   ('table','research_runs'), ('table','research_results'), ('table','research_approvals'),
   ('table','research_holdout_claims'), ('table','strategy_promotions'),
   ('table','research_collection_state'), ('table','research_collection_candles'), ('table','paper_autopilot_leases'),
-  ('table','market_access_restrictions'),
+  ('table','market_access_restrictions'), ('table','backtest_runs'), ('table','backtest_candle_cache'),
   ('rpc','record_paper_account_update'), ('rpc','set_paper_autopilot'),
   ('rpc','list_enabled_paper_autopilots'), ('rpc','pause_paper_autopilot'),
   ('rpc','resume_paper_autopilot'), ('rpc','touch_paper_autopilot_run'), ('rpc','get_paper_autopilot_limits'),
@@ -35,6 +36,9 @@ from (values
   ('rpc','admin_create_learning_event'),
   ('rpc','admin_set_market_access_restriction'),
   ('rpc','renew_paper_autopilot_lease'), ('rpc','release_paper_autopilot_lease'),
+  ('rpc','enqueue_backtest_run'), ('rpc','claim_backtest_run'),
+  ('rpc','update_backtest_run'), ('rpc','cancel_backtest_run'),
+  ('rpc','verify_intelligence_schema'),
   ('trigger','research_holdout_no_overlap'), ('trigger','research_experiment_holdout_registration'),
   ('trigger','research_collection_candles_immutable'), ('trigger','research_collection_candles_no_truncate')
 ) as required(object_type, object_name)
