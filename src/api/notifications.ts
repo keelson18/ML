@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 export interface InAppNotification {
   id: string;
@@ -11,6 +11,9 @@ export interface InAppNotification {
 }
 
 export async function fetchNotifications(userId: string): Promise<InAppNotification[]> {
+  // The client falls back to a placeholder URL when no Supabase env vars are set; skip the
+  // doomed request instead of surfacing a console fetch error for every signed-in visitor.
+  if (!isSupabaseConfigured) return [];
   const { data, error } = await supabase.from('in_app_notifications')
     .select('id,notification_type,title,body,href,created_at,read_at')
     .eq('user_id', userId).order('created_at', { ascending: false }).limit(25);
