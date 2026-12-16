@@ -515,6 +515,15 @@ function TradesPanel(props: { trades: BacktestTrade[]; allTrades: BacktestTrade[
   setSideFilter: (value: 'all' | 'long') => void; exportTrades: () => void }) {
   const reasons = [...new Set(props.allTrades.flatMap((trade) => trade.exitReason.split(' + ')))].sort();
   const setTradeSelected = props.setSelectedTradeId;
+  const rows = useMemo<TradeGridRow[]>(() => {
+    const entryReason = (trade: BacktestTrade) => props.plans.find((plan) => plan.id === trade.planId)?.thesis ?? 'Plan rationale unavailable';
+    return props.trades.map((trade) => ({
+      ...trade,
+      entryReasonLabel: entryReason(trade),
+      sideLabel: 'Long',
+      mfeMaeLabel: `${trade.mfeR?.toFixed(2) ?? 'N/A'} / ${trade.maeR?.toFixed(2) ?? 'N/A'}R`,
+    }));
+  }, [props.trades, props.plans]);
   const columns = useMemo<GridColDef<TradeGridRow>[]>(() => [
     { field: 'entryTime', headerName: 'Entry UTC', minWidth: 130, flex: 1, renderCell: ({ row }) => <button type="button" aria-label={`Focus ${row.symbol} trade, ${row.exitReason}, ${money(row.pnlAfterCosts)}`} onClick={() => setTradeSelected(row.positionId)} className="underline decoration-border underline-offset-2">{formatUtc(row.entryTime)}</button> },
     { field: 'exitTime', headerName: 'Exit UTC', minWidth: 130, flex: 1, renderCell: ({ row }) => formatUtc(row.exitTime) },
@@ -541,7 +550,7 @@ function TradesPanel(props: { trades: BacktestTrade[]; allTrades: BacktestTrade[
     {!props.allTrades.length ? <EmptyResult message="No completed trades in this run. The Results tab shows why the sample may be empty." /> : !props.trades.length ? <EmptyResult message="No trades match these filters." /> :
       <div className="h-[min(460px,52vh)] min-h-[320px] min-w-[1100px] overflow-hidden rounded border border-border bg-surface" aria-label="Completed backtest trades">
         <Suspense fallback={<div className="grid h-full place-items-center text-xs text-muted" role="status">Loading trade grid…</div>}>
-          <DataGrid rows={row} columns={columns} getRowId={(row) => row.positionId} onRowClick={(params) => props.setSelectedTradeId(String(params.id))}
+          <DataGrid rows={rows} columns={columns} getRowId={(row) => row.positionId} onRowClick={(params) => props.setSelectedTradeId(String(params.id))}
             getRowClassName={(params) => String(params.id) === props.selectedTradeId ? 'selected-trade-row' : ''}
             disableRowSelectionOnClick density="compact" rowHeight={32} columnHeaderHeight={34} pageSizeOptions={[10, 25, 50, 100]}
             initialState={{ pagination: { paginationModel: { pageSize: 25, page: 0 } } }} />
