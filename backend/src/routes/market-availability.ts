@@ -23,9 +23,15 @@ export async function marketAvailabilityRoutes(app: FastifyInstance) {
   app.get('/api/v1/market/availability', { preHandler: app.requireAuth }, async () => ({ markets: getMarketAvailability() }));
   app.get('/api/v1/admin/markets/availability', { preHandler: app.requireAdmin }, async () => ({ markets: getMarketAvailability() }));
   app.get('/api/v1/admin/markets/restrictions', { preHandler: app.requireAdmin, config: { rateLimit: { max: config.marketRateLimitMax, timeWindow: config.rateLimitWindowMs } } }, async (_request, reply) => {
-    const { data, error } = await getSupabaseClient().from('market_access_restrictions').select('symbol, blocked, reason, updated_at').eq('blocked', true).order('symbol');
-    if (error) return reply.code(503).send({ error: 'Market access restrictions are not available.' });
-    return { restrictions: data ?? [] };
+    // getSupabaseClient throws while the server key is missing; fail closed like the other
+    // database-backed routes instead of surfacing an unhandled 500.
+    try {
+      const { data, error } = await getSupabaseClient().from('market_access_restrictions').select('symbol, blocked, reason, updated_at').eq('blocked', true).order('symbol');
+      if (error) return reply.code(503).send({ error: 'Market access restrictions are not available.' });
+      return { restrictions: data ?? [] };
+    } catch {
+      return reply.code(503).send({ error: 'Market access restrictions are not available.' });
+    }
   });
   app.put('/api/v1/admin/markets/restrictions', { preHandler: app.requireAdmin, config: { rateLimit: { max: 10, timeWindow: config.rateLimitWindowMs } } }, async (request, reply) => {
     const parsed = restrictionSchema.safeParse(request.body);

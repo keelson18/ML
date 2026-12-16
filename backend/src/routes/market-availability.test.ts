@@ -3,10 +3,13 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { config } from '../config';
 import { hasConfiguredProbeProvider, marketAvailabilityRoutes } from './market-availability';
 
-const restrictions = vi.hoisted(() => ({ rows: [] as Array<{ symbol: string; blocked: boolean; reason: string; updated_at: string }>, rpcError: null as { code: string; message: string } | null, rpcCalls: [] as unknown[] }));
+const restrictions = vi.hoisted(() => ({ rows: [] as Array<{ symbol: string; blocked: boolean; reason: string; updated_at: string }>, rpcError: null as { code: string; message: string } | null, rpcCalls: [] as unknown[], clientThrows: false }));
 
 vi.mock('../db', () => ({
-  getSupabaseClient: () => ({ from: () => ({ select: () => ({ eq: () => ({ order: async () => ({ data: restrictions.rows, error: null }) }) }) }) }),
+  getSupabaseClient: () => {
+    if (restrictions.clientThrows) throw new Error('Supabase server key not configured. Set SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY in .env');
+    return { from: () => ({ select: () => ({ eq: () => ({ order: async () => ({ data: restrictions.rows, error: null }) }) }) }) };
+  },
   getSupabaseClientWithToken: () => ({ rpc: async (_name: string, args: unknown) => { restrictions.rpcCalls.push(args); return { error: restrictions.rpcError }; } }),
 }));
 
@@ -82,6 +85,7 @@ describe('market access restriction routes', () => {
     restrictions.rows = [];
     restrictions.rpcError = null;
     restrictions.rpcCalls = [];
+    restrictions.clientThrows = false;
   });
 
   it('requires an administrator to read or change restrictions', async () => {
@@ -120,6 +124,15 @@ describe('market access restriction routes', () => {
     const response = await app.inject({ method: 'PUT', url: '/api/v1/admin/markets/restrictions', headers: { authorization: 'Bearer admin', 'x-role': 'admin' }, payload: { symbol: 'XAUUSD', blocked: true, reason: 'Owner restriction' } });
     expect(response.statusCode).toBe(403);
     expect(response.json()).toEqual({ error: 'Market restriction changes require administrator access.' });
+    await app.close();
+  });
+
+  it('fails closed with 503 when the database client cannot be constructed', async () => {
+    restrictions.clientThrows = true;
+    const app = await createAdminApp();
+    const response = await app.inject({ url: '/api/v1/admin/markets/restrictions', headers: { authorization: 'Bearer admin', 'x-role': 'admin' } });
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toEqual({ error: 'Market access restrictions are not available.' });
     await app.close();
   });
 
