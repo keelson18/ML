@@ -231,7 +231,10 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
       return reply.code(500).send({ error: 'Analysis failed.' });
     }
   };
-  const analyzeOptions = { onRequest: app.requireAuth, bodyLimit: 256 * 1024 };
+  // The client legitimately sends up to 1000 chart candles plus three
+  // higher-timeframe series (each capped at ANALYSIS_CANDLES by the validator);
+  // 256 KB rejected valid payloads with 413 before validation ran.
+  const analyzeOptions = { onRequest: app.requireAuth, bodyLimit: 2 * 1024 * 1024 };
   app.post<{ Body: DecisionRequest }>('/api/v1/decisions/analyze', analyzeOptions, handler);
   app.post<{ Body: DecisionRequest }>('/api/v1/analyze', analyzeOptions, handler);
 

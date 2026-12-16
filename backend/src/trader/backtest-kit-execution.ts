@@ -26,8 +26,6 @@ type Input = {
 
 type Progress = (value: number) => void;
 type Cancellation = () => boolean;
-type BacktestClosedEvent = Extract<Awaited<ReturnType<ReturnType<typeof Backtest.run>['next']>>['value'], { action: 'closed' }>;
-type ClosedReplayEvent = Omit<BacktestClosedEvent, 'closeReason'> & { closeReason: string };
 
 const INTERVALS: Record<string, Timeframe> = { '1m': '1m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d' };
 const STRATEGY_INTERVAL_SECONDS = 15 * 60;
