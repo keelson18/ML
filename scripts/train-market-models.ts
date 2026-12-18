@@ -45,6 +45,7 @@ async function retrain(symbol: string, timeframe: Timeframe): Promise<{ ok: bool
         headers: {
           'Content-Type': 'application/json',
           apikey: config.supabaseAnonKey,
+          Authorization: `Bearer ${config.supabaseAnonKey}`, // Gateway JWT only; x-api-key authorizes retraining.
           'x-api-key': config.mlServiceApiKey.trim(),
         },
         body: JSON.stringify({ pair: symbol, timeframe }),
