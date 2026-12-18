@@ -480,6 +480,7 @@ Deno.serve(async (req: Request) => {
         if (Date.now() - Date.parse(modelState.trainedAt) > MODEL_MAX_AGE_MS) modelState.metrics.noEdge = true;
         modelStates.set(modelKey(pair, timeframe), modelState);
       }
+      if (!modelState) return jsonResponse({ error: 'A trained model is unavailable.' }, 503, headers);
       const { candles, provider, quoteCurrency, datasetId } = await fetchCandles(pair, timeframe, 1000, token);
       const { features, valid } = computeFeatures(candles, true);
       if (!valid || features.length === 0) return jsonResponse({ error: 'Insufficient data' }, 422, headers);
