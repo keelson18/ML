@@ -3,13 +3,14 @@ import type { Candle } from '../../../src/lib/types';
 import { marketContextEngine } from './market-context-engine';
 
 function directionalCandles(direction: 'up' | 'down'): Candle[] {
+  const latestClosedHour = Math.floor(Date.now() / 3_600_000) * 3_600 - 3_600;
   return Array.from({ length: 260 }, (_, index) => {
     const trend = direction === 'up' ? 100 + index * 0.2 : 200 - index * 0.2;
     const close = trend + Math.sin(index * 0.7) * 0.12;
     const previous = direction === 'up' ? 100 + Math.max(0, index - 1) * 0.2 : 200 - Math.max(0, index - 1) * 0.2;
     const open = previous + Math.sin(Math.max(0, index - 1) * 0.7) * 0.12;
     return {
-      time: 1_700_000_000 + index * 3_600,
+      time: latestClosedHour - (259 - index) * 3_600,
       open,
       high: Math.max(open, close) + 0.3,
       low: Math.min(open, close) - 0.3,
@@ -29,10 +30,10 @@ describe('crypto market trend ensemble', () => {
           symbol,
           timeframe: '1h',
           candles: directionalCandles(direction),
-          observedAt: 1_700_000_000,
+          observedAt: Math.floor(Date.now() / 1000),
           dataState: 'ready',
           candleClosure: 'verified_closed',
-          dataSource: { provider: 'binanceus', fetchedAt: 1_700_000_000_000, datasetId: `fixture:${symbol}`, marketType: 'crypto' },
+          dataSource: { provider: 'binanceus', fetchedAt: Date.now(), datasetId: `fixture:${symbol}`, marketType: 'crypto' },
         });
         expect(result.result.trend.direction).toBe(direction);
         expect(result.result.trend.directionScore).not.toBeNull();
@@ -42,8 +43,9 @@ describe('crypto market trend ensemble', () => {
   );
 
   it('does not label flat crypto candles as a directional trend', () => {
+    const latestClosedHour = Math.floor(Date.now() / 3_600_000) * 3_600 - 3_600;
     const candles = Array.from({ length: 260 }, (_, index) => ({
-      time: 1_700_000_000 + index * 3_600,
+      time: latestClosedHour - (259 - index) * 3_600,
       open: 100, high: 100.2, low: 99.8, close: 100, volume: 1_000,
     }));
     const result = marketContextEngine.analyze({
@@ -53,7 +55,7 @@ describe('crypto market trend ensemble', () => {
       candles,
       dataState: 'ready',
       candleClosure: 'verified_closed',
-      dataSource: { provider: 'binanceus', fetchedAt: 1_700_000_000_000, datasetId: 'flat-fixture', marketType: 'crypto' },
+      dataSource: { provider: 'binanceus', fetchedAt: Date.now(), datasetId: 'flat-fixture', marketType: 'crypto' },
     });
     expect(result.result.trend.direction).toBe('neutral');
   });
