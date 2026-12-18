@@ -448,27 +448,38 @@ Deno.serve(async (req: Request) => {
 
     if (path === 'predict' && req.method === 'POST') {
       const userId = await authenticatedUser(req);
-      if (!userId) {
+      const maintenanceAuthorized = authorized(req);
+      if (!userId && !maintenanceAuthorized) {
         console.warn(`[ml] unauthenticated prediction attempt from ${req.headers.get('x-forwarded-for') ?? 'unknown'}`);
         return jsonResponse({ error: 'Authentication required' }, 401, headers);
       }
-      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown }>(req, MAX_ML_REQUEST_BYTES);
+      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown; trainIfMissing?: unknown }>(req, MAX_ML_REQUEST_BYTES);
       if (!parsedRequest.ok) return jsonResponse({ error: parsedRequest.status === 413 ? 'Request body is too large.' : 'A valid JSON request body is required.' }, parsedRequest.status, headers);
       if (!parsedRequest.value || typeof parsedRequest.value !== 'object' || Array.isArray(parsedRequest.value)) {
         return jsonResponse({ error: 'A valid JSON object is required.' }, 400, headers);
       }
-      const { pair, timeframe } = parsedRequest.value;
+      const { pair, timeframe, trainIfMissing } = parsedRequest.value;
       if (typeof pair !== 'string' || !/^[A-Z0-9]{2,20}$/.test(pair)
-        || typeof timeframe !== 'string' || !['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'].includes(timeframe)) {
-        return jsonResponse({ error: 'A valid pair and timeframe are required' }, 400, headers);
+        || typeof timeframe !== 'string' || !['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'].includes(timeframe)
+        || (trainIfMissing !== undefined && typeof trainIfMissing !== 'boolean')) {
+        return jsonResponse({ error: 'A valid pair, timeframe and optional training flag are required' }, 400, headers);
       }
-      // Rate limit: 30 predicts/min.
-      if (!(await checkRate(supabase, `predict-${userId}`, 30))) {
+      const allowTraining = trainIfMissing !== false;
+      // Separate user and service buckets so autonomous inference cannot consume one user's quota.
+      if (!(await checkRate(supabase, userId ? `predict-${userId}` : 'predict-service', 30))) {
         return jsonResponse({ error: 'Rate limit exceeded' }, 429, headers);
       }
       const authHeader = req.headers.get('Authorization') ?? '';
-      const token = authHeader.slice('Bearer '.length);
-      const modelState = await ensureModel(supabase, pair, timeframe, token);
+      const token = userId ? authHeader.slice('Bearer '.length) : '';
+      let modelState: ModelState | undefined;
+      if (allowTraining) {
+        modelState = await ensureModel(supabase, pair, timeframe, token);
+      } else {
+        modelState = await loadPersistedModel(supabase, pair, timeframe);
+        if (!modelState) return jsonResponse({ error: 'No trained model is available for this instrument and timeframe.' }, 404, headers);
+        if (Date.now() - Date.parse(modelState.trainedAt) > MODEL_MAX_AGE_MS) modelState.metrics.noEdge = true;
+        modelStates.set(modelKey(pair, timeframe), modelState);
+      }
       const { candles, provider, quoteCurrency, datasetId } = await fetchCandles(pair, timeframe, 1000, token);
       const { features, valid } = computeFeatures(candles, true);
       if (!valid || features.length === 0) return jsonResponse({ error: 'Insufficient data' }, 422, headers);
