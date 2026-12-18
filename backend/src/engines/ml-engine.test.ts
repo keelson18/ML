@@ -18,6 +18,7 @@ function prediction(overrides: Record<string, unknown> = {}) {
     probability: 0.7,
     expected_move_pct: 1,
     model_version: 'model-1',
+    training_dataset_id: 'training-dataset-1',
     confidence: 'high' as const,
     edge_status: 'beats-momentum-baseline' as const,
     dataset_id: 'dataset-1',
@@ -34,6 +35,17 @@ describe('ML intelligence engine', () => {
     expect(result.status).toBe('ok');
     expect(result.result.usable).toBe(true);
     expect(result.confidence).toBe(0.7);
+  });
+
+  it('uses directional confidence for bearish predictions rather than raw P(up)', () => {
+    const result = mlIntelligenceEngine.analyze({
+      ...baseContext,
+      prediction: prediction({ prediction: 'down', probability: 0.3, directional_probability: 0.7 }),
+    });
+    expect(result.result.usable).toBe(true);
+    expect(result.confidence).toBe(0.7);
+    expect(result.evidence[0]?.direction).toBe('bearish');
+    expect(result.evidence[0]?.score).toBe(0.7);
   });
 
   it('downgrades mismatched lineage and no-edge predictions', () => {
