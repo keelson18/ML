@@ -137,14 +137,11 @@ export class MarketIntelligenceScheduler {
                 }
               }));
               const higherInput = Object.fromEntries(higherSeries) as HigherTimeframeCandles;
-              let mlPrediction;
-              try {
-                mlPrediction = await fetchExistingMLPrediction(job.symbol, job.timeframe);
-              } catch {
+              const mlPrediction = await fetchExistingMLPrediction(job.symbol, job.timeframe).catch(() => {
                 // ML is supplementary evidence. A model-service outage must not suppress
                 // otherwise valid deterministic market analysis or signal lifecycle updates.
-                mlPrediction = undefined;
-              }
+                return undefined;
+              });
               const result = await analyze({
                 symbol: job.symbol, timeframe: job.timeframe, candles: closed,
                 candlesByTimeframe: assembleHigherTimeframeCandles(higherInput, job.timeframe, config.marketIntelligenceTimeframes),
