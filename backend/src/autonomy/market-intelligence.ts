@@ -8,7 +8,7 @@ import { fetchMarketData, MarketDataProviderError } from '../services/marketData
 import { persistMarketAnalysis } from '../services/marketIntelligencePersistence';
 import { evaluateSignalOutcomes } from '../services/signalOutcomeEvaluator';
 import { hasFreshClosedCandleData } from '../trader/market-data-quality';
-import { selectClosedCandles } from '../trader/candle-math';
+import { candleSeconds, selectClosedCandles } from '../trader/candle-math';
 import { traderConfig } from '../trader/config';
 import { nextScheduledRunAt } from './candle-clock';
 import { assembleHigherTimeframeCandles, requiredHigherTimeframes, type HigherTimeframeCandles } from './analysis-context';
