@@ -237,8 +237,9 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
     });
     const htfAlignment = market.context.result.trend.higherTimeframe.status === 'available' ? market.context.result.trend.higherTimeframe.alignmentWithPrimary : undefined;
     const htfContexts = market.context.result.trend.multiTimeframe ?? [];
-    const hasHigherTimeframeConflict = htfContexts.some((item) =>
-      item.alignmentWithPrimary === 'opposed');
+    // Use the dominant available higher timeframe (1D, then 4H, then 1H) for the hard alignment gate.
+    // A single counter-trend intermediate frame must not veto a setup when the dominant frame agrees.
+    const hasHigherTimeframeConflict = htfAlignment === 'opposed';
     const hardConfidenceFloor = confidenceResult.result.riskBlocked || confidenceResult.result.dataQualityBlocked || confidenceResult.result.contradictionBlocked;
     const htfAdjustment = hardConfidenceFloor ? 0 : htfAlignment === 'aligned' ? 0.1 : htfAlignment === 'opposed' ? -0.1 : 0;
     const confidence = Math.max(0, Math.min(1, confidenceResult.result.overall + htfAdjustment));
@@ -254,7 +255,8 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       && (direction === 'buy' ? suppliedPlan.invalidation < suppliedPlan.zone.high && suppliedPlan.targets.every((target) => target.price > suppliedPlan.zone.high)
         : direction === 'sell' ? suppliedPlan.invalidation > suppliedPlan.zone.high && suppliedPlan.targets.every((target) => target.price < suppliedPlan.zone.high) : false));
     const entryConfirmed = validPlan && context.candleClosure === 'verified_closed';
-    const missingHigherTimeframeContext = htfContexts.length === 0 && hasDirectionalEvidence && validPlan && entryConfirmed;
+    const timeframeSupportsHigherContext = ['1m', '3m', '5m', '15m', '30m', '1h', '4h'].includes(context.timeframe);
+    const missingHigherTimeframeContext = timeframeSupportsHigherContext && htfContexts.length === 0 && hasDirectionalEvidence && validPlan && entryConfirmed;
     const setupReason = setupEvaluated ? `Eligible strategies produced ${direction} directional evidence; every eligible contribution is included in the trace.` : 'No trend/regime-eligible strategy produced directional setup evidence.';
     const confirmationReason = validPlan && context.candleClosure === 'verified_closed'
       ? 'A completed candle and a structurally supplied zone, invalidation, and target levels are available.'
