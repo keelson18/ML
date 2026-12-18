@@ -6,21 +6,90 @@ export class MLPredictionServiceError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-export async function fetchMLPrediction(pair: string, timeframe: Timeframe, accessToken: string): Promise<MLPrediction> {
-  if (!config.supabaseUrl || !config.supabaseAnonKey) throw new MLPredictionServiceError('ML prediction service is not configured.', 503);
+const missingModelUntil = new Map<string, number>();
+const MISSING_MODEL_CACHE_MS = 30 * 60 * 1000;
+
+function isFeatureSnapshot(value: unknown): value is Record<string, number> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).length > 0
+    && Object.values(value).every((item) => typeof item === 'number' && Number.isFinite(item)));
+}
+
+function isValidPrediction(value: unknown, pair: string, timeframe: Timeframe): value is MLPrediction {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  return item.pair === pair
+    && item.timeframe === timeframe
+    && ['up', 'down', 'flat'].includes(String(item.prediction))
+    && typeof item.probability === 'number' && Number.isFinite(item.probability) && item.probability >= 0 && item.probability <= 1
+    && typeof item.directional_probability === 'number' && Number.isFinite(item.directional_probability)
+    && item.directional_probability >= 0 && item.directional_probability <= 1
+    && typeof item.expected_move_pct === 'number' || item.expected_move_pct === null
+    && typeof item.model_version === 'string' && item.model_version.length > 0
+    && typeof item.training_dataset_id === 'string' && item.training_dataset_id.length > 0
+    && isFeatureSnapshot(item.feature_snapshot)
+    && typeof item.dataset_id === 'string' && item.dataset_id.length > 0
+    && typeof item.data_fetched_at === 'number' && Number.isFinite(item.data_fetched_at)
+    && typeof item.prediction_timestamp === 'string' && Number.isFinite(Date.parse(item.prediction_timestamp))
+    && ['low', 'medium', 'high'].includes(String(item.confidence))
+    && ['no-edge', 'beats-momentum-baseline'].includes(String(item.edge_status));
+}
+
+async function requestPrediction(
+  pair: string,
+  timeframe: Timeframe,
+  accessToken: string | undefined,
+  trainIfMissing: boolean,
+): Promise<MLPrediction> {
+  if (!config.supabaseUrl || !config.supabaseAnonKey) {
+    throw new MLPredictionServiceError('ML prediction service is not configured.', 503);
+  }
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: config.supabaseAnonKey,
+  };
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  else if (config.mlServiceApiKey.trim().length >= 32) headers['x-api-key'] = config.mlServiceApiKey.trim();
+  else throw new MLPredictionServiceError('Service-to-service ML authentication is not configured.', 503);
+
   let response: Response;
   try {
     response = await fetch(`${config.supabaseUrl.replace(/\/$/, '')}/functions/v1/ml-predict/predict`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}`, apikey: config.supabaseAnonKey },
-      body: JSON.stringify({ pair, timeframe }),
-      signal: AbortSignal.timeout(10_000),
+      headers,
+      body: JSON.stringify({ pair, timeframe, trainIfMissing }),
+      signal: AbortSignal.timeout(60_000),
     });
   } catch {
     throw new MLPredictionServiceError('ML prediction service is unreachable.', 502);
   }
   const { payload } = await readJsonSafe<MLPrediction & { error?: string }>(response);
-  if (!response.ok) throw new MLPredictionServiceError(payload?.error ?? `ML prediction failed (${response.status}).`, response.status);
-  if (payload === null) throw new MLPredictionServiceError('ML prediction service returned an invalid response.', 502);
+  if (!response.ok) {
+    throw new MLPredictionServiceError(payload?.error ?? `ML prediction failed (${response.status}).`, response.status);
+  }
+  if (!isValidPrediction(payload, pair, timeframe)) {
+    throw new MLPredictionServiceError('ML prediction service returned invalid or mismatched model lineage.', 502);
+  }
   return payload;
+}
+
+export async function fetchMLPrediction(pair: string, timeframe: Timeframe, accessToken: string): Promise<MLPrediction> {
+  return requestPrediction(pair, timeframe, accessToken, true);
+}
+
+// Autonomous scanner inference is read-only: it can use an already trained, fresh model,
+// but it must never fan out first-time model training across the whole market universe.
+export async function fetchExistingMLPrediction(pair: string, timeframe: Timeframe): Promise<MLPrediction | undefined> {
+  if (config.mlServiceApiKey.trim().length < 32) return undefined;
+  const key = `${pair}:${timeframe}`;
+  if ((missingModelUntil.get(key) ?? 0) > Date.now()) return undefined;
+  try {
+    return await requestPrediction(pair, timeframe, undefined, false);
+  } catch (error) {
+    if (error instanceof MLPredictionServiceError && error.status === 404) {
+      missingModelUntil.set(key, Date.now() + MISSING_MODEL_CACHE_MS);
+      return undefined;
+    }
+    throw error;
+  }
 }
