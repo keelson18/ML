@@ -543,9 +543,10 @@ Deno.serve(async (req: Request) => {
         || typeof timeframe !== 'string' || !['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'].includes(timeframe)) {
         return jsonResponse({ error: 'A valid pair and timeframe are required' }, 400, headers);
       }
-      const authHeader = req.headers.get('Authorization') ?? '';
-      const token = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length) : undefined;
-      const result = await retrainInternal(supabase, pair, timeframe, token);
+      // This endpoint is authorized by the dedicated x-api-key. The Authorization
+      // bearer is only the Supabase gateway JWT (often the anon key), not a user token.
+      // Pass no user token so fetchCandles uses the protected backend maintenance route.
+      const result = await retrainInternal(supabase, pair, timeframe, undefined);
       return jsonResponse(result, 200, headers);
     }
 
