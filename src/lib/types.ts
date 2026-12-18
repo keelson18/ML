@@ -45,7 +45,8 @@ export interface MLPrediction {
   pair: string;
   timeframe: Timeframe;
   prediction: 'up' | 'down' | 'flat';
-  probability: number;
+  probability: number; // Backward-compatible P(up) score.
+  directional_probability?: number; // Probability of the selected up/down direction; 0.5 for flat.
   expected_move_pct: number | null;
   expected_move_calibrated?: boolean;
   model_version: string;
