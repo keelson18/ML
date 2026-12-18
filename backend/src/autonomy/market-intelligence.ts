@@ -108,7 +108,7 @@ export class MarketIntelligenceScheduler {
               if (market) {
                 recordProviderTimeframeAvailability(
                   job.symbol, job.timeframe, series.candles.length, closed.length,
-                  latest ? new Date(latest.time * 1000).toISOString() : null, ageMs, !fresh,
+                  latest ? new Date(latest.time * 1000).toISOString() : null, ageMs, series.stale || Boolean(latest && !fresh),
                 );
               }
               if (!fresh || !latest || !market || closed.length < MINIMUM_CANDLES) {
