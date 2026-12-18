@@ -127,11 +127,26 @@ function structuralPlan(context: DecisionEngineContext, market: ReturnType<typeo
   const target = direction === 'buy'
     ? structure.highs.filter((point) => point.value > entry).sort((a, b) => a.value - b.value)[0]?.value
     : structure.lows.filter((point) => point.value < entry).sort((a, b) => b.value - a.value)[0]?.value;
-  if (!invalidation || !target) return undefined;
-  const risk = Math.abs(entry - invalidation);
-  const reward = Math.abs(target - entry);
-  if (!(risk > 0) || reward / risk < Math.max(context.risk.limits.minRiskReward, context.assumptions.minimumRiskReward)) return undefined;
-  return { zone: { low: entry, high: entry }, invalidation, targets: [{ price: target }] };
+  const minimumRiskReward = Math.max(context.risk.limits.minRiskReward, context.assumptions.minimumRiskReward);
+  if (invalidation && target) {
+    const risk = Math.abs(entry - invalidation);
+    const reward = Math.abs(target - entry);
+    if (risk > 0 && reward / risk >= minimumRiskReward) {
+      return { zone: { low: entry, high: entry }, invalidation, targets: [{ price: target }] };
+    }
+  }
+
+  // Confirmed swing levels are preferred. When the market is trending but its recent
+  // structure has no usable target/stop pair, use a transparent ATR-based fallback
+  // rather than silently suppressing every otherwise valid directional setup.
+  const currentAtr = market.context.result.atr;
+  if (!Number.isFinite(currentAtr) || !currentAtr || currentAtr <= 0) return undefined;
+  const stopDistance = currentAtr * 1.5;
+  const targetDistance = stopDistance * minimumRiskReward;
+  const atrInvalidation = direction === 'buy' ? entry - stopDistance : entry + stopDistance;
+  const atrTarget = direction === 'buy' ? entry + targetDistance : entry - targetDistance;
+  if (atrInvalidation <= 0 || atrTarget <= 0) return undefined;
+  return { zone: { low: entry, high: entry }, invalidation: atrInvalidation, targets: [{ price: atrTarget }] };
 }
 
 export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
@@ -259,7 +274,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
     const missingHigherTimeframeContext = timeframeSupportsHigherContext && htfContexts.length === 0 && hasDirectionalEvidence && validPlan && entryConfirmed;
     const setupReason = setupEvaluated ? `Eligible strategies produced ${direction} directional evidence; every eligible contribution is included in the trace.` : 'No trend/regime-eligible strategy produced directional setup evidence.';
     const confirmationReason = validPlan && context.candleClosure === 'verified_closed'
-      ? 'A completed candle and a structurally supplied zone, invalidation, and target levels are available.'
+      ? 'A completed candle and a valid swing- or ATR-based entry, invalidation, and target plan are available.'
       : !validPlan ? 'No defensible structural entry, invalidation, and target plan is available.'
         : 'The latest candle is not verified closed.';
     const accountRiskApproved = risk.result.accountApproved && portfolio.result.accountApproved;
@@ -271,7 +286,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       : entryConfirmed && confidence >= assumptions.minimumConfidence && !hasHighContradiction && !hasMediumContradiction && !strategyExecutionBlocked && proposalRiskApproved ? directionForAction ?? 'NO_TRADE'
         : 'NO_TRADE';
     const finalReason = decision === 'BUY' || decision === 'SELL'
-      ? `${decision} recommendation: trend/regime-eligible strategy evidence, completed-candle confirmation, a confirmed swing-level invalidation/target plan meeting the configured minimum risk/reward, risk approval, and confidence threshold passed.`
+      ? `${decision} recommendation: trend/regime-eligible strategy evidence, completed-candle confirmation, a confirmed swing- or ATR-based invalidation/target plan meeting the configured minimum risk/reward, risk approval, and confidence threshold passed.`
       : dataQualityBlocked ? 'No trade: market data quality is blocked.'
           : hasHigherTimeframeConflict ? 'No trade: a supplied higher timeframe opposes the primary directional setup.'
             : missingHigherTimeframeContext ? 'No trade: aligned higher-timeframe context is missing; lower-timeframe evidence is not promoted as confirmed.'
