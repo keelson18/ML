@@ -1,0 +1,44 @@
+name: Train market prediction models
+
+on:
+  workflow_dispatch:
+    inputs:
+      timeframes:
+        description: "Comma-separated timeframes to train per supported instrument"
+        required: true
+        type: string
+        default: "1h,4h,1d"
+
+permissions:
+  contents: read
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      ML_SERVICE_API_KEY: ${{ secrets.ML_SERVICE_API_KEY }}
+      MARKET_ML_TRAIN_TIMEFRAMES: ${{ inputs.timeframes }}
+      ML_TRAIN_INTERVAL_MS: "31000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19"
+          cache: npm
+      - run: npm ci
+      - name: Train configured market models
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run ml:train:markets 2>&1 | tee market-model-training.jsonl
+      - name: Upload model training report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-model-training-report
+          path: market-model-training.jsonl
+          if-no-files-found: warn
+          retention-days: 30
