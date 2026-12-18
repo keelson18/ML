@@ -118,7 +118,9 @@ export default function WatchlistsPage({ userId }: Props) {
                 {filteredMarkets.filter((market) => !symbols.includes(market.symbol)).map((market) => {
                   const checked = pendingSymbols.includes(market.symbol);
                   return <button key={market.symbol} type="button" disabled={saving} aria-pressed={checked}
-                    onClick={() => setPendingSymbols((current) => checked ? current.filter((item) => item !== market.symbol) : [...current, market.symbol])}
+                    onClick={() => setPendingSymbols((current) => checked
+                      ? current.filter((item) => item !== market.symbol)
+                      : symbols.length + current.length < 50 ? [...current, market.symbol] : current)}
                     className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-colors ${checked ? 'border-primary bg-primary/10' : 'border-border bg-bg hover:border-primary/50'}`}>
                     <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${checked ? 'border-primary bg-primary text-black' : 'border-border'}`}>{checked && <Check className="h-3.5 w-3.5" />}</span>
                     <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-text">{market.symbol}</span><span className="block truncate text-xs text-muted">{market.label}</span></span>
@@ -129,7 +131,7 @@ export default function WatchlistsPage({ userId }: Props) {
               {!filteredMarkets.filter((market) => !symbols.includes(market.symbol)).length && <p className="py-12 text-center text-sm text-muted">No available markets match your search.</p>}
             </div>
             <div className="flex items-center justify-between gap-3 border-t border-border px-5 py-4">
-              <span className="text-xs text-muted">{pendingSymbols.length} selected · {symbols.length} already saved</span>
+              <span className="text-xs text-muted">{pendingSymbols.length} selected · {symbols.length}/50 saved</span>
               <div className="flex gap-2"><button type="button" onClick={() => setAdding(false)} className="rounded-lg border border-border px-4 py-2 text-sm text-text hover:bg-bg">Cancel</button><button type="button" disabled={!pendingSymbols.length || saving} onClick={() => void saveSymbols([...symbols, ...pendingSymbols])} className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-black disabled:opacity-50">{saving ? 'Saving…' : 'Add selected'}</button></div>
             </div>
           </section>
