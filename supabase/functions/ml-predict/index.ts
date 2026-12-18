@@ -475,15 +475,17 @@ Deno.serve(async (req: Request) => {
       const last = features[features.length - 1];
       const probUp = predictProba(modelState, last);
       const prediction = probUp > 0.55 ? 'up' : probUp < 0.45 ? 'down' : 'flat';
+      const directionalProbability = prediction === 'up' ? probUp : prediction === 'down' ? 1 - probUp : 0.5;
       const calibratedMove = calibratedExpectedMove(probUp, modelState.returnCalibration);
       const expectedMovePct = calibratedMove === null ? null : Number(calibratedMove.toFixed(2));
-      const confidence = probUp > 0.7 || probUp < 0.3 ? 'high' : probUp > 0.6 || probUp < 0.4 ? 'medium' : 'low';
+      const confidence = directionalProbability > 0.7 ? 'high' : directionalProbability > 0.6 ? 'medium' : 'low';
 
       const out = {
         pair,
         timeframe,
         prediction,
         probability: Number(probUp.toFixed(3)),
+        directional_probability: Number(directionalProbability.toFixed(3)),
         expected_move_pct: expectedMovePct,
         expected_move_calibrated: expectedMovePct !== null,
         model_version: modelState.version,
