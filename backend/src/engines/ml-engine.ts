@@ -81,7 +81,7 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
         source: ENGINE_NAME,
         direction: prediction.prediction === 'up' ? 'bullish' : prediction.prediction === 'down' ? 'bearish' : 'neutral',
         score: usable ? directionalProbability : 0,
-        explanation: `${prediction.prediction} prediction at ${(prediction.probability * 100).toFixed(1)}% probability from model ${prediction.model_version}.`,
+        explanation: `${prediction.prediction} prediction at ${(directionalProbability * 100).toFixed(1)}% directional score from model ${prediction.model_version}.`,
       }]
       : [];
 
