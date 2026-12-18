@@ -466,7 +466,7 @@ Deno.serve(async (req: Request) => {
       }
       const allowTraining = trainIfMissing !== false;
       // Separate user and service buckets so autonomous inference cannot consume one user's quota.
-      if (!(await checkRate(supabase, userId ? `predict-${userId}` : 'predict-service', 30))) {
+      if (!(await checkRate(supabase, userId ? `predict-${userId}` : 'predict-service', userId ? 30 : 90))) {
         return jsonResponse({ error: 'Rate limit exceeded' }, 429, headers);
       }
       const authHeader = req.headers.get('Authorization') ?? '';
