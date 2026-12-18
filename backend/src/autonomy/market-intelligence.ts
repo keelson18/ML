@@ -11,6 +11,7 @@ import { hasFreshClosedCandleData } from '../trader/market-data-quality';
 import { selectClosedCandles } from '../trader/candle-math';
 import { traderConfig } from '../trader/config';
 import { nextScheduledRunAt } from './candle-clock';
+import { assembleHigherTimeframeCandles, requiredHigherTimeframes, type HigherTimeframeCandles } from './analysis-context';
 
 type MarketAnalysisState = 'disabled' | 'starting' | 'monitoring' | 'degraded' | 'stopped';
 export interface MarketIntelligenceSnapshot {
@@ -112,8 +113,18 @@ export class MarketIntelligenceScheduler {
                 symbol: job.symbol, timeframe: job.timeframe, candle: latest,
                 provider: series.dataset.provider, datasetId: series.dataset.id,
               });
+              const higherTimeframes = requiredHigherTimeframes(job.timeframe, config.marketIntelligenceTimeframes);
+              const higherSeries = await Promise.all(higherTimeframes.map(async (timeframe) => {
+                const higher = await fetchMarketData(job.symbol, timeframe, CANDLE_LIMIT);
+                if (higher.stale || !hasFreshClosedCandleData(higher.candles, timeframe, Date.now(), config.marketDataMaxStaleTtlMultiplier, market)) {
+                  return [timeframe, []] as const;
+                }
+                return [timeframe, higher.candles] as const;
+              }));
+              const higherInput = Object.fromEntries(higherSeries) as HigherTimeframeCandles;
               const result = await analyze({
                 symbol: job.symbol, timeframe: job.timeframe, candles: closed,
+                candlesByTimeframe: assembleHigherTimeframeCandles(higherInput, job.timeframe, config.marketIntelligenceTimeframes),
                 candleClosure: 'verified_closed', dataState: 'ready',
                 dataSource: { provider: series.dataset.provider, fetchedAt: series.fetchedAt, datasetId: series.dataset.id, marketType: market.marketType },
               });
