@@ -63,6 +63,8 @@ const DEFAULT_LABEL_ATR_MULTIPLE = 0.1;
 const TRAINING_EPOCHS = 200;
 const TRAINING_LEARNING_RATE = 0.1;
 const MODEL_CACHE_TTL_MS = 60_000;
+const MODEL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const MODEL_RETRAIN_RETRY_MS = 6 * 60 * 60 * 1000;
 const MAX_ML_REQUEST_BYTES = 8_192;
 
 class MarketDataServiceError extends Error {
@@ -79,6 +81,7 @@ function labelAtrMultiple(): number {
   return value;
 }
 const FEATURE_SCHEMA_VERSION = 'ohlcv-14-v3';
+const FEATURE_NAMES = ['return1', 'return3', 'return5', 'return10', 'return20', 'rsi14', 'macd', 'macdSignal', 'sma20Distance', 'sma50Distance', 'sma200Distance', 'bollingerWidth', 'volumeChange', 'atr14Pct'] as const;
 
 // In-memory model state. NOTE: edge functions may reset between requests, so this is
 // best-effort. Model weights are loaded from immutable `ml_model_artifacts` rows.
@@ -99,6 +102,7 @@ interface ModelState {
 }
 const modelStates = new Map<string, ModelState>();
 const trainingFlights = new Map<string, Promise<{ ok: boolean; metrics: ModelMetrics; version: string }>>();
+const trainingRetryAfter = new Map<string, number>();
 const modelKey = (pair: string, timeframe: string) => `${pair}:${timeframe}`;
 
 async function ensureModel(supabase: SupabaseClient, pair: string, timeframe: string, accessToken: string): Promise<ModelState> {
@@ -108,7 +112,12 @@ async function ensureModel(supabase: SupabaseClient, pair: string, timeframe: st
   const persisted = await loadPersistedModel(supabase, pair, timeframe);
   if (persisted) {
     modelStates.set(key, persisted);
-    return persisted;
+    const ageMs = Math.max(0, Date.now() - Date.parse(persisted.trainedAt));
+    if (ageMs <= MODEL_MAX_AGE_MS) return persisted;
+    if ((trainingRetryAfter.get(key) ?? 0) > Date.now()) {
+      persisted.metrics.noEdge = true;
+      return persisted;
+    }
   }
   let flight = trainingFlights.get(key);
   if (!flight) {
@@ -117,9 +126,20 @@ async function ensureModel(supabase: SupabaseClient, pair: string, timeframe: st
   }
   try {
     await flight;
+  } catch (error) {
+    if (!persisted) throw error;
+    // An old artifact may be returned for diagnostics, but it must not authorize
+    // directional ML evidence when fresh training cannot be completed.
+    persisted.metrics.noEdge = true;
+    persisted.loadedAt = Date.now();
+    trainingRetryAfter.set(key, Date.now() + MODEL_RETRAIN_RETRY_MS);
+    modelStates.set(key, persisted);
+    console.warn(`[ml] stale model retained as no-edge for ${pair} ${timeframe} after retraining failed.`);
+    return persisted;
   } finally {
     if (trainingFlights.get(key) === flight) trainingFlights.delete(key);
   }
+  trainingRetryAfter.delete(key);
   const trained = modelStates.get(key);
   if (!trained) throw new Error('Model training did not produce a model.');
   return trained;
@@ -474,6 +494,7 @@ Deno.serve(async (req: Request) => {
         dataProvider: provider,
         quoteCurrency,
         dataset_id: datasetId,
+        feature_snapshot: Object.fromEntries(FEATURE_NAMES.map((name, index) => [name, last[index]!])),
         data_end: candles.at(-1)?.time,
         data_fetched_at: Date.now(),
         prediction_timestamp: new Date().toISOString(),
@@ -564,7 +585,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
   const training = { x: featuresFor(trainingRows), y: labelsFor(trainingRows) };
   const validation = { x: featuresFor(validationRows), returns: validationRows.map((row) => forwardReturns[row]!) };
   const test = { x: featuresFor(testRows), y: labelsFor(testRows) };
-  if (training.y.length < 50 || validation.y.length < 10 || test.y.length < 10) {
+  if (training.y.length < 50 || validation.x.length < 10 || test.y.length < 10) {
     throw new Error('Insufficient purged chronological train, validation, or test samples.');
   }
 
