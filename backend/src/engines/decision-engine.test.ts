@@ -98,8 +98,8 @@ describe('master decision staged behavior', () => {
   it('maps a medium ML contradiction to NO_TRADE and suppresses levels', () => {
     forceSignal('buy');
     const result = masterDecisionEngine.analyze(context({ ml: {
-      prediction: { pair: 'BTCUSD', timeframe: '1h', prediction: 'down', probability: 0.7, expected_move_pct: null,
-        model_version: 'test-model', confidence: 'medium', edge_status: 'beats-momentum-baseline', dataset_id: 'fixture-dataset',
+      prediction: { pair: 'BTCUSD', timeframe: '1h', schema_version: 'prediction-v2', feature_schema_version: 'market-mtf-regime-v4', prediction: 'SELL', probability: 0.7, probabilities: { buy: 0.1, sell: 0.7, no_trade: 0.2 }, calibrated: true, calibration_method: 'validation-buckets-v1', higher_timeframe_alignment: 'aligned', abstention_reasons: [], expected_move_pct: null,
+        model_version: 'test-model', training_dataset_id: 'fixture-training', confidence: 'medium', edge_status: 'approved', dataset_id: 'fixture-dataset',
         data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() },
       featureSnapshot: { rsi14: 0.6 }, datasetId: 'fixture-dataset',
     } }));
@@ -160,7 +160,10 @@ describe('master decision staged behavior', () => {
     const result = masterDecisionEngine.analyze(context({
       tradePlan: plan, candlesByTimeframe: { '1d': alignedDaily, '4h': opposingFourHour },
     }));
-    expect(result.result.decisionTrace.higherTimeframe.alignment).toBe('aligned');
+    expect(result.result.decisionTrace.higherTimeframe.available).toBe(true);
+    if (result.result.decisionTrace.higherTimeframe.available) {
+      expect(result.result.decisionTrace.higherTimeframe.alignment).toBe('aligned');
+    }
     expect(result.result.decision).toBe('BUY');
   });
 
@@ -180,9 +183,11 @@ describe('master decision staged behavior', () => {
     expect(result.result.decision).toBe('BUY');
     expect(result.result.entry).toBe(candles.at(-1)!.close);
     expect(result.result.invalidation).toBeLessThan(result.result.entry!);
-    expect(result.result.targets[0]!.price).toBeGreaterThan(result.result.entry!);
+    const targetPrice = result.result.targets?.[0]?.price;
+    expect(targetPrice).toBeGreaterThan(result.result.entry!);
     const risk = result.result.entry! - result.result.invalidation!;
-    const reward = result.result.targets[0]!.price - result.result.entry!;
+    if (targetPrice === undefined) throw new Error('Expected a target price.');
+    const reward = targetPrice - result.result.entry!;
     expect(reward / risk).toBeGreaterThanOrEqual(DECISION_ASSUMPTIONS.minimumRiskReward);
   });
 
@@ -218,9 +223,12 @@ describe('master decision staged behavior', () => {
               targets: [{ price: bias === 'buy' ? entry + 6 : entry - 6 }] }
           : undefined;
         const contradictionMl = contradiction === 'medium' && bias !== 'neutral' ? {
-          prediction: { pair: 'BTCUSD', timeframe: '1h' as const, prediction: bias === 'buy' ? 'down' as const : 'up' as const,
-            probability: 0.7, expected_move_pct: null, model_version: 'test-model', confidence: 'medium' as const,
-            edge_status: 'beats-momentum-baseline' as const, dataset_id: 'fixture-dataset', data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() },
+          prediction: { pair: 'BTCUSD', timeframe: '1h' as const, schema_version: 'prediction-v2' as const, feature_schema_version: 'market-mtf-regime-v4' as const,
+            prediction: bias === 'buy' ? 'SELL' as const : 'BUY' as const, probability: 0.7,
+            probabilities: bias === 'buy' ? { buy: 0.1, sell: 0.7, no_trade: 0.2 } : { buy: 0.7, sell: 0.1, no_trade: 0.2 },
+            calibrated: true, calibration_method: 'validation-buckets-v1', higher_timeframe_alignment: 'aligned' as const, abstention_reasons: [],
+            expected_move_pct: null, model_version: 'test-model', training_dataset_id: 'fixture-training', confidence: 'medium' as const,
+            edge_status: 'approved' as const, dataset_id: 'fixture-dataset', data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() },
           featureSnapshot: { rsi14: 0.6 }, datasetId: 'fixture-dataset',
         } : undefined;
         const result = masterDecisionEngine.analyze(context({ candles: sample, ...(plan ? { tradePlan: plan } : {}),

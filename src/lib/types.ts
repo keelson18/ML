@@ -44,7 +44,7 @@ export interface StrategyResult {
 export interface MLPrediction {
   pair: string;
   timeframe: Timeframe;
-  prediction: 'up' | 'down' | 'flat';
+  prediction: 'up' | 'down' | 'flat' | 'BUY' | 'SELL' | 'NO_TRADE';
   probability: number; // Backward-compatible P(up) score.
   directional_probability?: number; // Uncalibrated probability of the selected up/down direction; 0.5 for flat.
   probability_calibrated?: boolean;
@@ -54,12 +54,23 @@ export interface MLPrediction {
   training_dataset_id?: string;
   feature_snapshot?: Record<string, number>;
   confidence: 'low' | 'medium' | 'high';
-  edge_status?: 'no-edge' | 'beats-momentum-baseline';
+  edge_status?: 'no-edge' | 'candidate' | 'approved' | 'beats-momentum-baseline';
   momentum_baseline_accuracy?: number;
   dataset_id?: string;
   data_end?: number;
   data_fetched_at?: number;
   prediction_timestamp?: string;
+  schema_version?: 'prediction-v2';
+  feature_schema_version?: 'market-mtf-regime-v4';
+  probabilities?: { buy: number; sell: number; no_trade: number };
+  calibrated?: boolean;
+  calibration_method?: string | null;
+  expected_gross_return_pct?: number | null;
+  estimated_cost_pct?: number | null;
+  expected_net_return_pct?: number | null;
+  regime?: string | null;
+  higher_timeframe_alignment?: 'aligned' | 'opposed' | 'mixed' | 'unavailable';
+  abstention_reasons?: string[];
 }
 
 export interface Recommendation {

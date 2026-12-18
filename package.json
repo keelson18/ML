@@ -78,5 +78,6 @@
     "onlyBuiltDependencies": [
       "esbuild"
     ]
-  }
+  },
+  "workspaces": [".", "backend"]
 }

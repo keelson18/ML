@@ -191,9 +191,9 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
         ? 'sell' as const
         : 'neutral' as const;
     const mlDirection = ml?.result.usable && ml.result.prediction
-      ? ml.result.prediction.prediction === 'up'
+      ? ml.result.prediction.prediction === 'up' || ml.result.prediction.prediction === 'BUY'
         ? 'buy' as const
-        : ml.result.prediction.prediction === 'down'
+        : ml.result.prediction.prediction === 'down' || ml.result.prediction.prediction === 'SELL'
           ? 'sell' as const
           : 'neutral' as const
       : undefined;

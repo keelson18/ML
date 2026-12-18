@@ -18,7 +18,7 @@ describe('ML feature engineering', () => {
     expect(computeRsi(Array(20).fill(100)).every(Number.isFinite)).toBe(true);
   });
 
-  it('drops labels whose forward move does not exceed the ATR threshold while keeping validation returns aligned', () => {
+  it('retains neutral labels when the forward move does not exceed the ATR threshold', () => {
     const candles = flatCandles(320).map((candle, index) => {
       const close = 100 + index * 0.001;
       return { ...candle, open: close, close, high: close + 0.01, low: close - 0.01 };
@@ -32,7 +32,8 @@ describe('ML feature engineering', () => {
     expect(permissive.forwardReturns).toHaveLength(permissive.features.length);
     expect(strict.features).toHaveLength(permissive.features.length);
     expect(strict.labels).toHaveLength(strict.features.length);
-    expect(strict.labels.filter((label) => label !== null).length).toBeLessThan(permissive.labels.filter((label) => label !== null).length);
+    expect(strict.labels.filter((label) => label !== null).length).toBe(strict.features.length);
+    expect(strict.labels.filter((label) => label === 1).length).toBeGreaterThan(0);
   });
 
   it('can include the current candle for inference without inventing a forward label', () => {

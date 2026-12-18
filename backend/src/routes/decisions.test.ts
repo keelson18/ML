@@ -94,9 +94,9 @@ describe('server-side decision analysis', () => {
     mocks.availabilitySymbols = ['BTCUSD'];
     lastClosedTime = Math.floor(Date.now() / 3_600_000) * 3_600 - 3_600;
     mocks.fetchMarketData.mockImplementation(async () => series());
-    mocks.fetchMLPrediction.mockResolvedValue({ pair: 'BTCUSD', timeframe: '1h', prediction: 'up', probability: 0.7, expected_move_pct: null,
+    mocks.fetchMLPrediction.mockResolvedValue({ pair: 'BTCUSD', timeframe: '1h', schema_version: 'prediction-v2', feature_schema_version: 'market-mtf-regime-v4', prediction: 'BUY', probabilities: { buy: 0.7, sell: 0.1, no_trade: 0.2 }, calibrated: true, calibration_method: 'validation-buckets-v1', higher_timeframe_alignment: 'aligned', abstention_reasons: [], probability: 0.7, expected_move_pct: null,
       model_version: 'route-test-model', training_dataset_id: 'test-training', feature_snapshot: { rsi14: 0.6, return1: 0.01 },
-      confidence: 'medium', edge_status: 'beats-momentum-baseline',
+      confidence: 'medium', edge_status: 'approved',
       dataset_id: 'test-provider:test-series', data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() });
     mocks.analyze.mockImplementation(async () => ({ decision: { result: { decision: 'NO_TRADE' } } }));
     mocks.appendAiLearningJournalEvent.mockResolvedValue('journal-event-id');
@@ -129,7 +129,7 @@ describe('server-side decision analysis', () => {
     expect(input.candles.at(-1).time).toBe(lastClosedTime);
     expect(input.dataSource.datasetId).toBe('chart:BTCUSD:1h:1');
     expect(response.json().seriesRevision).toBe(1);
-    expect(input.ml.prediction).toMatchObject({ model_version: 'route-test-model', prediction: 'up' });
+    expect(input.ml.prediction).toMatchObject({ model_version: 'route-test-model', prediction: 'BUY' });
     expect(input.ml.datasetId).toBe('test-provider:test-series');
     expect(input.ml.featureSnapshot).toMatchObject({ rsi14: 0.6, return1: 0.01 });
     await app.close();

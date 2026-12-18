@@ -64,7 +64,17 @@ describe('authenticated ML prediction route', () => {
   });
 
   it('forwards the user token and prediction request to the Edge Function', async () => {
-    const prediction = { pair: 'BTCUSD', timeframe: '1h', prediction: 'up' };
+    const prediction = {
+      pair: 'BTCUSD', timeframe: '1h', schema_version: 'prediction-v2', feature_schema_version: 'market-mtf-regime-v4',
+      prediction: 'BUY', probabilities: { buy: 0.7, sell: 0.1, no_trade: 0.2 }, calibrated: false,
+      calibration_method: null, expected_gross_return_pct: null, estimated_cost_pct: null,
+      expected_net_return_pct: null, model_version: 'v2-model', training_dataset_id: 'training-v2',
+      feature_snapshot: { return1: 0.01 }, dataset_id: 'dataset-v2', data_fetched_at: Date.now(),
+      prediction_timestamp: new Date().toISOString(), confidence: 'low', edge_status: 'candidate',
+      higher_timeframe_alignment: 'unavailable', abstention_reasons: ['probability-calibration-unavailable'],
+      probability: 0.7, directional_probability: 0.7,
+      expected_move_pct: null,
+    };
     fetchMock.mockResolvedValue(new Response(JSON.stringify(prediction), { status: 200 }));
     const app = await createApp();
     const response = await app.inject({
@@ -79,7 +89,7 @@ describe('authenticated ML prediction route', () => {
     expect(fetchMock).toHaveBeenCalledWith('https://project.example.test/functions/v1/ml-predict/predict', expect.objectContaining({
       method: 'POST',
       headers: expect.objectContaining({ Authorization: 'Bearer user-token', apikey: 'test-anon-key' }),
-      body: JSON.stringify({ pair: 'BTCUSD', timeframe: '1h' }),
+      body: JSON.stringify({ pair: 'BTCUSD', timeframe: '1h', trainIfMissing: true }),
     }));
     await app.close();
   });

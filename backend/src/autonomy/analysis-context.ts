@@ -1,5 +1,6 @@
 import type { Candle, Timeframe } from '../../../src/lib/types';
-import { candleSeconds, selectClosedCandles } from './candle-clock';
+import { candleSeconds } from '../trader/candle-math';
+import { selectClosedCandles } from './candle-clock';
 
 export type HigherTimeframeCandles = Partial<Record<'1h' | '4h' | '1d', Candle[]>>;
 

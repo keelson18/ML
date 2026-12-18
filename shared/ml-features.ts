@@ -1,5 +1,39 @@
 export interface MlCandle { time: number; open: number; high: number; low: number; close: number; volume: number }
 
+export type MlClassId = 0 | 1 | 2; // SELL, NO_TRADE, BUY
+
+/** Versioned three-class labels. Unlike the legacy binary labels, neutral rows are retained. */
+export function labelThreeClass(forwardReturn: number, thresholdReturn: number): MlClassId {
+  if (!Number.isFinite(forwardReturn) || !Number.isFinite(thresholdReturn) || thresholdReturn < 0) {
+    throw new Error('Forward return must be finite and threshold must be finite and non-negative.');
+  }
+  return forwardReturn < -thresholdReturn ? 0 : forwardReturn > thresholdReturn ? 2 : 1;
+}
+
+export function computeThreeClassLabels(
+  candles: MlCandle[],
+  sampleIndices: number[],
+  horizon: number,
+  minimumMoveAtr: number,
+): { labels: MlClassId[]; forwardReturns: number[] } {
+  validateCandles(candles);
+  if (!Number.isInteger(horizon) || horizon < 1 || !Number.isFinite(minimumMoveAtr) || minimumMoveAtr < 0) {
+    throw new Error('A positive horizon and non-negative finite ATR threshold are required.');
+  }
+  const labels: MlClassId[] = [];
+  const forwardReturns: number[] = [];
+  for (const index of sampleIndices) {
+    if (!Number.isInteger(index) || index < 0 || index + horizon >= candles.length) throw new Error('Each class label requires a valid forward window.');
+    const candle = candles[index]!;
+    const future = candles[index + horizon]!;
+    const trueRange = Math.max(candle.high - candle.low, Math.abs(candle.high - candle.close), Math.abs(candle.low - candle.close));
+    const forwardReturn = (future.close - candle.close) / candle.close;
+    labels.push(labelThreeClass(forwardReturn, minimumMoveAtr * trueRange / candle.close));
+    forwardReturns.push(forwardReturn);
+  }
+  return { labels, forwardReturns };
+}
+
 function validateCloses(closes: number[], period: number): void {
   if (!Number.isInteger(period) || period < 1) throw new Error('RSI period must be a positive integer.');
   if (closes.some((close) => !Number.isFinite(close) || close <= 0)) {
@@ -110,9 +144,9 @@ export function computeMlFeatures(
     const threshold = minimumMoveAtr * atr[i]!;
     const hasForwardWindow = i + predictionHorizon < closes.length;
     const future = hasForwardWindow ? closes[i + predictionHorizon]! : undefined;
-    const label = future === undefined ? undefined
-      : future > price + threshold ? 1
-        : future < price - threshold ? 0 : undefined;
+    const forwardReturn = future === undefined ? undefined : (future - price) / price;
+    const label = forwardReturn === undefined ? undefined
+      : labelThreeClass(forwardReturn, threshold / price);
     const ret = (period: number) => price / closes[i - period]! - 1;
     features.push([
       ret(1), ret(3), ret(5), ret(10), ret(20), rsi[i]! / 100,

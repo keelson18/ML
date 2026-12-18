@@ -1,6 +1,6 @@
 // Quantum Intelligence — ML prediction microservice (Edge Function).
 // Replaces the Python FastAPI service from the original spec with a Deno/TS equivalent.
-// Implements feature engineering + a logistic-regression classifier trained on OHLCV features,
+// Implements feature engineering + a three-class softmax classifier trained on OHLCV features,
 // exposed via the same contract: POST /predict, GET /model/status, POST /retrain.
 // Prediction requests require an authenticated Supabase user. Retraining is
 // restricted to the server-side service key.
@@ -10,7 +10,8 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.5
 import { readJsonRequest, readJsonSafe } from "../../../shared/http.ts";
 import { resolveCorsOrigin } from "../../../shared/cors.ts";
 import { computeMlFeatures, type MlCandle } from "../../../shared/ml-features.ts";
-import { calibratedExpectedMove, calibrateExpectedReturns, classificationMetrics, compareWithBaseline, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
+import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_V4, predictSoftmax, predictionMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
+import { calibratedExpectedMove, calibrateExpectedReturns, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
 
 function corsHeaders(origin: string | undefined): Record<string, string> {
   return {
@@ -58,7 +59,13 @@ function backendUrl(): string | null {
 }
 
 const BACKEND_URL = backendUrl();
-const PRED_HORIZON = 5; // candles ahead to predict
+const PREDICTION_HORIZONS = {
+  short: 3,
+  intraday: 5,
+  medium: 10,
+  long: 20,
+} as const; // candles ahead to predict
+const PRED_HORIZON = PREDICTION_HORIZONS.intraday;
 const DEFAULT_LABEL_ATR_MULTIPLE = 0.1;
 const TRAINING_EPOCHS = 200;
 const TRAINING_LEARNING_RATE = 0.1;
@@ -80,14 +87,14 @@ function labelAtrMultiple(): number {
   if (!Number.isFinite(value) || value < 0) throw new Error("ML_LABEL_ATR_MULTIPLE must be a finite non-negative number.");
   return value;
 }
-const FEATURE_SCHEMA_VERSION = 'ohlcv-14-v3';
+const FEATURE_SCHEMA_VERSION = FEATURE_SCHEMA_V4;
 const FEATURE_NAMES = ['return1', 'return3', 'return5', 'return10', 'return20', 'rsi14', 'macd', 'macdSignal', 'sma20Distance', 'sma50Distance', 'sma200Distance', 'bollingerWidth', 'volumeChange', 'atr14Pct'] as const;
 
 // In-memory model state. NOTE: edge functions may reset between requests, so this is
 // best-effort. Model weights are loaded from immutable `ml_model_artifacts` rows.
 interface ModelState {
-  weights: number[];
-  bias: number;
+  weights: number[][];
+  bias: number[];
   metrics: ModelMetrics;
   trainedAt: string;
   dataRange: { start: number; end: number };
@@ -134,7 +141,9 @@ async function ensureModel(supabase: SupabaseClient, pair: string, timeframe: st
     persisted.loadedAt = Date.now();
     trainingRetryAfter.set(key, Date.now() + MODEL_RETRAIN_RETRY_MS);
     modelStates.set(key, persisted);
-    console.warn(`[ml] stale model retained as no-edge for ${pair} ${timeframe} after retraining failed.`);
+    const safePair = pair.replace(/[^A-Z0-9]/g, '_');
+    const safeTimeframe = timeframe.replace(/[^a-zA-Z0-9]/g, '_');
+    console.warn(`[ml] stale model retained as no-edge for ${safePair} ${safeTimeframe} after retraining failed.`);
     return persisted;
   } finally {
     if (trainingFlights.get(key) === flight) trainingFlights.delete(key);
@@ -188,6 +197,12 @@ interface StoredModelArtifact {
   trained_at: unknown;
   algorithm: unknown;
   feature_schema_version: unknown;
+  prediction_schema_version: unknown;
+  class_mapping: unknown;
+  class_counts: unknown;
+  model_family: unknown;
+  bias_jsonb: unknown;
+  approval_state: unknown;
 }
 
 function numberArray(value: unknown): number[] | undefined {
@@ -234,15 +249,26 @@ function storedCalibration(value: unknown): ReturnCalibrationBucket[] | undefine
 
 async function loadPersistedModel(supabase: SupabaseClient, pair: string, timeframe: string): Promise<ModelState | undefined> {
   const { data, error } = await supabase.from('ml_model_artifacts').select('*')
-    .eq('symbol', pair).eq('timeframe', timeframe).eq('algorithm', 'logistic-regression')
+    .eq('symbol', pair).eq('timeframe', timeframe).eq('algorithm', 'softmax-regression-v2')
+    .eq('prediction_schema_version', PREDICTION_SCHEMA_VERSION)
+    .eq('model_family', 'softmax-regression-v2')
     .eq('feature_schema_version', FEATURE_SCHEMA_VERSION).eq('prediction_horizon', PRED_HORIZON)
     .order('trained_at', { ascending: false }).limit(1).maybeSingle();
   if (error) throw new Error(`Could not load persisted ML model: ${error.message}`);
   if (!data) return undefined;
   const row = data as unknown as StoredModelArtifact;
-  const weights = numberArray(row.weights);
+  const weightsValue = row.weights;
+  const weights = Array.isArray(weightsValue)
+    && weightsValue.length === 3
+    && weightsValue.every((rowWeights) => Array.isArray(rowWeights) && rowWeights.length === 14
+      && rowWeights.every((value) => typeof value === 'number' && Number.isFinite(value)))
+    ? weightsValue as number[][] : undefined;
   const mean = numberArray(row.feature_mean);
   const std = numberArray(row.feature_std);
+  const bias = Array.isArray(row.bias_jsonb)
+    && row.bias_jsonb.length === 3
+    && row.bias_jsonb.every((value) => typeof value === 'number' && Number.isFinite(value))
+    ? row.bias_jsonb as number[] : undefined;
   const train = storedMetrics(row.training_metrics);
   const test = storedMetrics(row.test_metrics);
   const baselineComparison = storedBaselineComparison((row.test_metrics as Record<string, unknown> | null)?.baselineComparison);
@@ -251,10 +277,11 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   const dataStart = Number(row.data_start);
   const dataEnd = Number(row.data_end);
   const trainingDatasetId = typeof row.dataset_id === 'string' ? row.dataset_id : '';
-  if (row.algorithm !== 'logistic-regression' || row.feature_schema_version !== FEATURE_SCHEMA_VERSION
+  if (row.algorithm !== 'softmax-regression-v2' || row.prediction_schema_version !== PREDICTION_SCHEMA_VERSION
+    || row.model_family !== 'softmax-regression-v2' || row.feature_schema_version !== FEATURE_SCHEMA_VERSION
     || Number(row.prediction_horizon) !== PRED_HORIZON || typeof row.version !== 'string'
-    || !weights || !mean || !std || weights.length !== 14 || weights.length !== mean.length || mean.length !== std.length
-    || std.some((value) => value <= 0) || typeof row.bias !== 'number' || !Number.isFinite(row.bias)
+    || !weights || !bias || !mean || !std || mean.length !== 14 || mean.length !== std.length
+    || std.some((value) => value <= 0)
     || !train || !test || !baselineComparison || !Number.isFinite(baseline) || baseline < 0 || baseline > 1
     || typeof row.no_edge !== 'boolean' || !calibration
     || !trainingDatasetId
@@ -266,50 +293,15 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     momentumBaselineAccuracy: baseline, noEdge: row.no_edge, baselineComparison,
   };
   return {
-    weights, mean, std, bias: row.bias, metrics, returnCalibration: calibration,
+    weights, mean, std, bias, metrics, returnCalibration: calibration,
     trainedAt: row.trained_at, dataRange: { start: dataStart, end: dataEnd },
     version: row.version, pair, timeframe, trainingDatasetId, loadedAt: Date.now(),
   };
 }
 
-// ---- Logistic regression with gradient descent ----
-// Simple, dependency-free classifier. Trains on standardized features.
-function trainLogistic(features: number[][], labels: number[], epochs = 200, lr = 0.1) {
-  const n = features.length;
-  const d = features[0].length;
-  // Standardize.
-  const mean = new Array(d).fill(0);
-  for (const f of features) for (let j = 0; j < d; j++) mean[j] += f[j];
-  for (let j = 0; j < d; j++) mean[j] /= n;
-  const std = new Array(d).fill(0);
-  for (const f of features) for (let j = 0; j < d; j++) std[j] += (f[j] - mean[j]) ** 2;
-  for (let j = 0; j < d; j++) std[j] = Math.sqrt(std[j] / n) || 1;
-  const X = features.map((f) => f.map((v, j) => (v - mean[j]) / std[j]));
-
-  const weights = new Array(d).fill(0);
-  let bias = 0;
-  const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
-  for (let e = 0; e < epochs; e++) {
-    const gradW = new Array(d).fill(0);
-    let gradB = 0;
-    for (let i = 0; i < n; i++) {
-      const z = bias + X[i].reduce((s, x, j) => s + x * weights[j], 0);
-      const pred = sigmoid(z);
-      const err = pred - labels[i];
-      for (let j = 0; j < d; j++) gradW[j] += err * X[i][j];
-      gradB += err;
-    }
-    for (let j = 0; j < d; j++) weights[j] -= (lr * gradW[j]) / n;
-    bias -= (lr * gradB) / n;
-  }
-  return { weights, bias, mean, std };
-}
-
-function predictProba(model: { weights: number[]; bias: number; mean: number[]; std: number[] }, x: number[]) {
-  const xStd = x.map((v, j) => (v - model.mean[j]) / model.std[j]);
-  const z = model.bias + xStd.reduce((s, v, j) => s + v * model.weights[j], 0);
-  return 1 / (1 + Math.exp(-z));
-}
+// ---- Three-class softmax regression ----
+// The shared implementation provides standardized features, inverse-frequency
+// training weights, and numerically stable probability normalization.
 
 // ---- Data fetching ----
 // Routes through the backend market data service so ML predictions use the same
@@ -411,8 +403,9 @@ Deno.serve(async (req: Request) => {
       let artifact: Record<string, unknown> | null = null;
       if (!modelState) {
         let query = supabase.from('ml_model_artifacts')
-          .select('symbol,timeframe,version,trained_at,data_start,data_end,dataset_id,training_metrics,test_metrics,momentum_baseline_accuracy,no_edge')
-          .eq('algorithm', 'logistic-regression').eq('feature_schema_version', FEATURE_SCHEMA_VERSION)
+          .select('symbol,timeframe,version,trained_at,data_start,data_end,dataset_id,training_metrics,test_metrics,momentum_baseline_accuracy,no_edge,prediction_schema_version,class_counts,model_family,approval_state')
+          .eq('algorithm', 'softmax-regression-v2').eq('prediction_schema_version', PREDICTION_SCHEMA_VERSION)
+          .eq('model_family', 'softmax-regression-v2').eq('feature_schema_version', FEATURE_SCHEMA_VERSION)
           .eq('prediction_horizon', PRED_HORIZON).order('trained_at', { ascending: false }).limit(1);
         if (pair && timeframe) query = query.eq('symbol', pair).eq('timeframe', timeframe);
         const { data, error } = await query.maybeSingle();
@@ -436,7 +429,7 @@ Deno.serve(async (req: Request) => {
         version: modelState?.version ?? artifact?.version ?? 'untrained',
         trainedAt: modelState?.trainedAt ?? artifact?.trained_at ?? null,
         metrics: modelMetrics,
-        edgeStatus: noEdge === undefined ? 'untrained' : (noEdge ? 'no-edge' : 'beats-momentum-baseline'),
+        edgeStatus: noEdge === undefined ? 'untrained' : (noEdge ? 'no-edge' : 'candidate'),
         dataRange: modelState?.dataRange ?? (artifact ? { start: artifact.data_start, end: artifact.data_end } : null),
         pair: modelState?.pair ?? artifact?.symbol ?? pair ?? null,
         timeframe: modelState?.timeframe ?? artifact?.timeframe ?? timeframe ?? null,
@@ -485,26 +478,40 @@ Deno.serve(async (req: Request) => {
       const { features, valid } = computeFeatures(candles, true);
       if (!valid || features.length === 0) return jsonResponse({ error: 'Insufficient data' }, 422, headers);
       const last = features[features.length - 1];
-      const probUp = predictProba(modelState, last);
-      const prediction = probUp > 0.55 ? 'up' : probUp < 0.45 ? 'down' : 'flat';
-      const directionalProbability = prediction === 'up' ? probUp : prediction === 'down' ? 1 - probUp : 0.5;
-      const calibratedMove = calibratedExpectedMove(probUp, modelState.returnCalibration);
+      const probabilities = predictSoftmax({
+        schemaVersion: PREDICTION_SCHEMA_VERSION,
+        featureSchemaVersion: FEATURE_SCHEMA_V4,
+        classMapping: ['SELL', 'NO_TRADE', 'BUY'],
+        weights: modelState.weights,
+        bias: modelState.bias,
+        mean: modelState.mean,
+        std: modelState.std,
+        classCounts: [0, 0, 0],
+      }, last);
+      const classIndex = probabilities.indexOf(Math.max(...probabilities));
+      const prediction = classIndex === 0 ? 'SELL' : classIndex === 2 ? 'BUY' : 'NO_TRADE';
+      const probability = probabilities[classIndex]!;
+      const calibratedMove = calibratedExpectedMove(probabilities[2]!, modelState.returnCalibration);
       const expectedMovePct = calibratedMove === null ? null : Number(calibratedMove.toFixed(2));
-      // Raw sigmoid scores have not passed probability calibration; never label them high-confidence.
       const confidence = 'low' as const;
 
       const out = {
         pair,
         timeframe,
         prediction,
-        probability: Number(probUp.toFixed(3)),
-        directional_probability: Number(directionalProbability.toFixed(3)),
+        schema_version: PREDICTION_SCHEMA_VERSION,
+        feature_schema_version: FEATURE_SCHEMA_V4,
+        probabilities: { sell: Number(probabilities[0]!.toFixed(6)), no_trade: Number(probabilities[1]!.toFixed(6)), buy: Number(probabilities[2]!.toFixed(6)) },
+        probability: Number(probability.toFixed(6)),
+        directional_probability: Number((prediction === 'SELL' ? probabilities[0]! : prediction === 'BUY' ? probabilities[2]! : probabilities[1]! ).toFixed(6)),
+        calibrated: false,
+        calibration_method: null,
         probability_calibrated: false,
         expected_move_pct: expectedMovePct,
         expected_move_calibrated: expectedMovePct !== null,
         model_version: modelState.version,
         training_dataset_id: modelState.trainingDatasetId,
-        edge_status: modelState.metrics.noEdge ? 'no-edge' : 'beats-momentum-baseline',
+        edge_status: modelState.metrics.noEdge ? 'no-edge' : 'candidate',
         momentum_baseline_accuracy: modelState.metrics.momentumBaselineAccuracy,
         confidence,
         dataProvider: provider,
@@ -514,10 +521,18 @@ Deno.serve(async (req: Request) => {
         data_end: candles.at(-1)?.time,
         data_fetched_at: Date.now(),
         prediction_timestamp: new Date().toISOString(),
+        regime: null,
+        higher_timeframe_alignment: 'unavailable',
+        expected_gross_return_pct: expectedMovePct,
+        estimated_cost_pct: null,
+        expected_net_return_pct: null,
+        abstention_reasons: modelState.metrics.noEdge
+          ? ['uncalibrated-model', 'no-validated-edge']
+          : ['probability-calibration-unavailable'],
       };
       // Cache prediction durably.
       const { error: predictionCacheError } = await supabase.from('ml_predictions').upsert({
-        symbol: pair, timeframe, prediction, probability: probUp,
+        symbol: pair, timeframe, prediction, probability,
         expected_move_pct: expectedMovePct, model_version: modelState.version, confidence,
         payload: out,
       }, { onConflict: 'symbol,timeframe' });
@@ -606,22 +621,51 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     throw new Error('Insufficient purged chronological train, validation, or test samples.');
   }
 
-  const model = trainLogistic(training.x, training.y, TRAINING_EPOCHS, TRAINING_LEARNING_RATE);
-  const trainMetrics = classificationMetrics(training.x.map((features) => predictProba(model, features) > 0.5 ? 1 : 0), training.y);
-  const validationProbabilities = validation.x.map((features) => predictProba(model, features));
-  const returnCalibration = calibrateExpectedReturns(validationProbabilities, validation.returns, 5);
+  const model = trainSoftmax(training.x, training.y, TRAINING_EPOCHS, TRAINING_LEARNING_RATE);
+  const trainPredictions = training.x.map((features) => predictSoftmax(model, features).indexOf(Math.max(...predictSoftmax(model, features))));
+  const trainMetrics = predictionMetrics(trainPredictions, training.y);
+  const validationProbabilities = validation.x.map((features) => predictSoftmax(model, features));
+  const validationDirectional = validationProbabilities.map((probabilities) => probabilities[2]!);
+  const returnCalibration = calibrateExpectedReturns(validationDirectional, validation.returns, 5);
   // The test period is untouched by training and calibration.
-  const testPredictions = test.x.map((features) => predictProba(model, features) > 0.5 ? 1 : 0);
-  const testMetrics = classificationMetrics(testPredictions, test.y);
-  const baselinePredictions = test.x.map((features) => features[0]! > 0 ? 1 : 0);
-  const comparison = compareWithBaseline(testPredictions, baselinePredictions, test.y);
-  const baselineAccuracy = comparison.baselineAccuracy;
+  const testProbabilities = test.x.map((features) => predictSoftmax(model, features));
+  const testPredictions = testProbabilities.map((probabilities) => probabilities.indexOf(Math.max(...probabilities)));
+  const testMetrics = predictionMetrics(testPredictions, test.y);
+  const baselinePredictions = test.x.map((features) => features[0]! > 0 ? 2 : features[0]! < 0 ? 0 : 1);
+  let modelWins = 0;
+  let baselineWins = 0;
+  testPredictions.forEach((prediction, index) => {
+    const modelCorrect = prediction === test.y[index];
+    const baselineCorrect = baselinePredictions[index] === test.y[index];
+    if (modelCorrect && !baselineCorrect) modelWins += 1;
+    if (baselineCorrect && !modelCorrect) baselineWins += 1;
+  });
+  const discordantPairs = modelWins + baselineWins;
+  const modelWinsLowerBound = discordantPairs === 0 ? 0 : modelWins / discordantPairs;
+  const baselineAccuracy = baselinePredictions.filter((prediction, index) => prediction === test.y[index]).length / testPredictions.length;
+  const comparison: PairedBaselineComparison = {
+    modelWins,
+    baselineWins,
+    discordantPairs,
+    modelAccuracy: testMetrics.accuracy,
+    baselineAccuracy,
+    modelWinsLowerBound,
+    beatsBaseline: testMetrics.samples >= 100
+      && discordantPairs >= 20
+      && modelWinsLowerBound > 0.55
+      && testMetrics.accuracy > baselineAccuracy,
+  };
   const noEdge = !comparison.beatsBaseline;
   const trainedAt = new Date().toISOString();
   const version = `${trainedAt.replace(/[-:.TZ]/g, '')}-${crypto.randomUUID()}`;
   const persistedTestMetrics = {
     accuracy: Number(testMetrics.accuracy.toFixed(3)),
-    f1: Number(testMetrics.f1.toFixed(3)),
+    f1: Number(testMetrics.macroF1.toFixed(3)),
+    macroF1: Number(testMetrics.macroF1.toFixed(3)),
+    balancedAccuracy: Number(testMetrics.balancedAccuracy.toFixed(3)),
+    confusion: testMetrics.confusion,
+    perClass: testMetrics.perClass,
+    classCounts: model.classCounts,
     samples: testMetrics.samples,
     validationSamples: validation.x.length,
     testStartIndex: split.testBoundary,
@@ -634,10 +678,10 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     bias: model.bias,
     metrics: {
       accuracy: Number(testMetrics.accuracy.toFixed(3)),
-      f1: Number(testMetrics.f1.toFixed(3)),
+      f1: Number(testMetrics.macroF1.toFixed(3)),
       samples: testMetrics.samples,
       trainAccuracy: Number(trainMetrics.accuracy.toFixed(3)),
-      trainF1: Number(trainMetrics.f1.toFixed(3)),
+      trainF1: Number(trainMetrics.macroF1.toFixed(3)),
       trainSamples: trainMetrics.samples,
       momentumBaselineAccuracy: Number(baselineAccuracy.toFixed(3)),
       noEdge,
@@ -658,8 +702,19 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     symbol,
     timeframe,
     version,
-    algorithm: 'logistic-regression',
+    algorithm: 'softmax-regression-v2',
     feature_schema_version: FEATURE_SCHEMA_VERSION,
+    prediction_schema_version: PREDICTION_SCHEMA_VERSION,
+    class_mapping: ['SELL', 'NO_TRADE', 'BUY'],
+    class_counts: model.classCounts,
+    model_family: 'softmax-regression-v2',
+    bias_jsonb: model.bias,
+    feature_names: [...FEATURE_NAMES],
+    approval_state: noEdge ? 'no_edge' : 'candidate',
+    calibrated: false,
+    calibration_method: null,
+    calibration_sample_count: validation.x.length,
+    cost_assumptions: { spread: null, fee: null, slippage: null, status: 'unavailable' },
     prediction_horizon: PRED_HORIZON,
     minimum_move_atr: labelAtrMultiple(),
     training_parameters: { epochs: TRAINING_EPOCHS, learningRate: TRAINING_LEARNING_RATE, trainFraction: 0.7, validationFraction: 0.15, testFraction: 0.15 },
@@ -668,12 +723,16 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     source_instrument: sourceInstrument,
     quote_currency: quoteCurrency,
     weights: model.weights,
-    bias: model.bias,
+    bias: 0,
     feature_mean: model.mean,
     feature_std: model.std,
     training_metrics: {
       accuracy: Number(trainMetrics.accuracy.toFixed(3)),
-      f1: Number(trainMetrics.f1.toFixed(3)),
+      f1: Number(trainMetrics.macroF1.toFixed(3)),
+      macroF1: Number(trainMetrics.macroF1.toFixed(3)),
+      balancedAccuracy: Number(trainMetrics.balancedAccuracy.toFixed(3)),
+      confusion: trainMetrics.confusion,
+      perClass: trainMetrics.perClass,
       samples: trainMetrics.samples,
     },
     test_metrics: persistedTestMetrics,
@@ -686,7 +745,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
   });
   if (persistError) throw new Error(`Could not persist trained ML model artifact: ${persistError.message}`);
   modelStates.set(modelKey(symbol, timeframe), modelState);
-  console.log(`[ml] retrained on ${symbol} ${timeframe}: test_acc=${testMetrics.accuracy.toFixed(3)} momentum_acc=${baselineAccuracy.toFixed(3)} baseline_discordant=${comparison.discordantPairs} baseline_lcb=${comparison.modelWinsLowerBound.toFixed(3)} no_edge=${noEdge} test_samples=${testMetrics.samples}`);
+  console.log(`[ml] retrained on ${symbol} ${timeframe}: test_acc=${testMetrics.accuracy.toFixed(3)} test_macro_f1=${testMetrics.macroF1.toFixed(3)} momentum_acc=${baselineAccuracy.toFixed(3)} baseline_discordant=${comparison.discordantPairs} baseline_lcb=${comparison.modelWinsLowerBound.toFixed(3)} no_edge=${noEdge} test_samples=${testMetrics.samples}`);
   return { ok: true, metrics: modelState.metrics, version };
 }
 

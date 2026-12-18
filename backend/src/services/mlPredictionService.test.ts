@@ -10,11 +10,23 @@ const original = {
 
 function prediction(pair: string, timeframe: string) {
   return {
-    pair, timeframe, prediction: 'down', probability: 0.3, directional_probability: 0.7,
+    pair, timeframe,
+    schema_version: 'prediction-v2',
+    feature_schema_version: 'market-mtf-regime-v4',
+    prediction: 'SELL',
+    probabilities: { buy: 0.1, sell: 0.7, no_trade: 0.2 },
+    probability: 0.7, directional_probability: 0.7,
+    calibrated: false, calibration_method: null,
+    higher_timeframe_alignment: 'unavailable',
+    abstention_reasons: ['probability-calibration-unavailable'],
+    expected_gross_return_pct: null,
+    estimated_cost_pct: null,
+    expected_net_return_pct: null,
+    regime: null,
     expected_move_pct: -0.8, expected_move_calibrated: true,
     model_version: 'model-v1', training_dataset_id: 'train-dataset-v1',
     feature_snapshot: { return1: -0.01, rsi14: 0.3 },
-    confidence: 'high', edge_status: 'beats-momentum-baseline',
+    confidence: 'low', edge_status: 'candidate',
     dataset_id: 'live-dataset-v1', data_fetched_at: Date.now(),
     prediction_timestamp: new Date().toISOString(),
   };
@@ -38,7 +50,7 @@ describe('ML prediction service', () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(prediction('BTCUSD', '1h')), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const result = await fetchMLPrediction('BTCUSD', '1h', 'user-access-token');
-    expect(result).toMatchObject({ pair: 'BTCUSD', prediction: 'down', directional_probability: 0.7 });
+    expect(result).toMatchObject({ pair: 'BTCUSD', prediction: 'SELL', directional_probability: 0.7 });
     const request = fetchMock.mock.calls[0]![1] as RequestInit;
     expect(request.headers).toMatchObject({ Authorization: 'Bearer user-access-token', apikey: 'test-anon-key' });
     expect(JSON.parse(String(request.body))).toMatchObject({ pair: 'BTCUSD', timeframe: '1h', trainIfMissing: true });
@@ -64,5 +76,17 @@ describe('ML prediction service', () => {
   it('requires a server-side key for autonomous service inference', async () => {
     config.mlServiceApiKey = '';
     await expect(fetchExistingMLPrediction('BTCUSD', '1h')).resolves.toBeUndefined();
+  });
+
+  it('rejects legacy binary prediction payloads', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      pair: 'BTCUSD', timeframe: '1h', prediction: 'up', probability: 0.7,
+      model_version: 'legacy-v1', training_dataset_id: 'legacy-training',
+      feature_snapshot: { return1: 0.01 }, confidence: 'high',
+      edge_status: 'beats-momentum-baseline', dataset_id: 'legacy-dataset',
+      data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString(),
+    }), { status: 200 })));
+    await expect(fetchMLPrediction('BTCUSD', '1h', 'user-access-token'))
+      .rejects.toMatchObject({ status: 502 });
   });
 });

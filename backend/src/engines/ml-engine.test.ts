@@ -14,13 +14,20 @@ function prediction(overrides: Record<string, unknown> = {}) {
   return {
     pair: 'BTCUSD',
     timeframe: '1h' as const,
-    prediction: 'up' as const,
+    schema_version: 'prediction-v2' as const,
+    feature_schema_version: 'market-mtf-regime-v4' as const,
+    prediction: 'BUY' as const,
+    probabilities: { buy: 0.7, sell: 0.1, no_trade: 0.2 },
+    calibrated: true,
+    calibration_method: 'validation-buckets-v1',
+    higher_timeframe_alignment: 'aligned' as const,
+    abstention_reasons: [],
     probability: 0.7,
     expected_move_pct: 1,
     model_version: 'model-1',
     training_dataset_id: 'training-dataset-1',
     confidence: 'high' as const,
-    edge_status: 'beats-momentum-baseline' as const,
+    edge_status: 'approved' as const,
     dataset_id: 'dataset-1',
     data_fetched_at: Date.now(),
     prediction_timestamp: new Date().toISOString(),
@@ -40,7 +47,7 @@ describe('ML intelligence engine', () => {
   it('uses directional confidence for bearish predictions rather than raw P(up)', () => {
     const result = mlIntelligenceEngine.analyze({
       ...baseContext,
-      prediction: prediction({ prediction: 'down', probability: 0.3, directional_probability: 0.7 }),
+      prediction: prediction({ prediction: 'SELL', probability: 0.7, probabilities: { buy: 0.1, sell: 0.7, no_trade: 0.2 }, directional_probability: 0.7 }),
     });
     expect(result.result.usable).toBe(true);
     expect(result.confidence).toBe(0.7);

@@ -753,13 +753,13 @@ describe('marketStructureEngine', () => {
     expect(result.status).toBe('degraded');
     expect(result.result.lineageComplete).toBe(false);
     expect(result.result.calibrated).toBe(false);
-    expect(result.warnings[0]).toContain('lineage is incomplete');
+    expect(result.warnings[0]).toContain('Legacy binary');
   });
 
   it('marks an ML model calibrated only when a matching measurement exists', () => {
     const result = mlIntelligenceEngine.analyze({
       inputContextId: 'ml-calibrated-context', symbol: 'BTCUSD', timeframe: '1h', candles: [], datasetId: 'dataset-1',
-      prediction: { pair: 'BTCUSD', timeframe: '1h', prediction: 'up', probability: 0.7, expected_move_pct: 1, model_version: 'model-1', confidence: 'medium' },
+      prediction: { pair: 'BTCUSD', timeframe: '1h', schema_version: 'prediction-v2', feature_schema_version: 'market-mtf-regime-v4', prediction: 'BUY', probabilities: { buy: 0.7, sell: 0.1, no_trade: 0.2 }, calibrated: true, calibration_method: 'validation-buckets-v1', higher_timeframe_alignment: 'aligned', abstention_reasons: [], probability: 0.7, expected_move_pct: 1, model_version: 'model-1', training_dataset_id: 'training-1', confidence: 'medium', edge_status: 'approved', dataset_id: 'dataset-1', data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() },
       featureSnapshot: { momentum: 0.4 },
       calibration: { modelVersion: 'model-1', timeframe: '1h', sampleCount: 120, brierScore: 0.18, measuredAt: '2026-10-06T00:00:00.000Z' },
     });
@@ -810,7 +810,7 @@ describe('marketStructureEngine', () => {
         ruleVersion: 'portfolio-1',
       },
       ml: {
-        prediction: { pair: 'BTCUSDT', timeframe: '1h', prediction: 'up', probability: 0.7, expected_move_pct: 1, model_version: 'model-1', confidence: 'medium' },
+        prediction: { pair: 'BTCUSDT', timeframe: '1h', schema_version: 'prediction-v2', feature_schema_version: 'market-mtf-regime-v4', prediction: 'BUY', probabilities: { buy: 0.7, sell: 0.1, no_trade: 0.2 }, calibrated: true, calibration_method: 'validation-buckets-v1', higher_timeframe_alignment: 'aligned', abstention_reasons: [], probability: 0.7, expected_move_pct: 1, model_version: 'model-1', training_dataset_id: 'training-1', confidence: 'medium', edge_status: 'approved', dataset_id: 'dataset-1', data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() },
         featureSnapshot: { rsi: 60, atr: 0.02 },
         datasetId: 'dataset-1',
       },

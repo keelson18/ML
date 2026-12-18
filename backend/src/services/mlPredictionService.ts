@@ -20,9 +20,23 @@ function isFeatureSnapshot(value: unknown): value is Record<string, number> {
 function isValidPrediction(value: unknown, pair: string, timeframe: Timeframe): value is MLPrediction {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const item = value as Record<string, unknown>;
+  if (item.schema_version !== 'prediction-v2' || item.feature_schema_version !== 'market-mtf-regime-v4') return false;
+  if (!item.probabilities || typeof item.probabilities !== 'object') return false;
+  const probabilities = item.probabilities as Record<string, unknown>;
+  if (!['buy', 'sell', 'no_trade'].every((key) => typeof probabilities[key] === 'number'
+    && Number.isFinite(probabilities[key] as number)
+    && (probabilities[key] as number) >= 0
+    && (probabilities[key] as number) <= 1)) return false;
+  const probabilityValues = ['buy', 'sell', 'no_trade'].map((key) => probabilities[key] as number);
+  if (Math.abs(probabilityValues.reduce((sum, value) => sum + value, 0) - 1) > 0.01) return false;
+  if (!['BUY', 'SELL', 'NO_TRADE'].includes(String(item.prediction))) return false;
+  if (typeof item.calibrated !== 'boolean') return false;
+  if (item.calibration_method !== null && typeof item.calibration_method !== 'string') return false;
+  if (!Array.isArray(item.abstention_reasons) || item.abstention_reasons.some((reason) => typeof reason !== 'string')) return false;
+  if (!['aligned', 'opposed', 'mixed', 'unavailable'].includes(String(item.higher_timeframe_alignment))) return false;
+  if (!['no-edge', 'candidate', 'approved'].includes(String(item.edge_status))) return false;
   return item.pair === pair
     && item.timeframe === timeframe
-    && ['up', 'down', 'flat'].includes(String(item.prediction))
     && typeof item.probability === 'number' && Number.isFinite(item.probability) && item.probability >= 0 && item.probability <= 1
     && typeof item.directional_probability === 'number' && Number.isFinite(item.directional_probability)
     && item.directional_probability >= 0 && item.directional_probability <= 1
@@ -34,7 +48,7 @@ function isValidPrediction(value: unknown, pair: string, timeframe: Timeframe): 
     && typeof item.data_fetched_at === 'number' && Number.isFinite(item.data_fetched_at)
     && typeof item.prediction_timestamp === 'string' && Number.isFinite(Date.parse(item.prediction_timestamp))
     && ['low', 'medium', 'high'].includes(String(item.confidence))
-    && ['no-edge', 'beats-momentum-baseline'].includes(String(item.edge_status));
+    && ['no-edge', 'candidate', 'approved'].includes(String(item.edge_status));
 }
 
 async function requestPrediction(
