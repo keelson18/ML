@@ -247,7 +247,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       dataQualityBlocked,
       decisionDirection: direction,
       historicalSampleQuality: historical?.result.sampleQuality,
-      modelProbability: ml?.result.prediction?.probability,
+      modelProbability: ml?.result.usable ? ml.confidence : undefined,
       modelCalibrated: ml?.result.calibrated,
     });
     const htfAlignment = market.context.result.trend.higherTimeframe.status === 'available' ? market.context.result.trend.higherTimeframe.alignmentWithPrimary : undefined;
