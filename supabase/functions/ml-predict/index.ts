@@ -490,7 +490,8 @@ Deno.serve(async (req: Request) => {
       const directionalProbability = prediction === 'up' ? probUp : prediction === 'down' ? 1 - probUp : 0.5;
       const calibratedMove = calibratedExpectedMove(probUp, modelState.returnCalibration);
       const expectedMovePct = calibratedMove === null ? null : Number(calibratedMove.toFixed(2));
-      const confidence = directionalProbability > 0.7 ? 'high' : directionalProbability > 0.6 ? 'medium' : 'low';
+      // Raw sigmoid scores have not passed probability calibration; never label them high-confidence.
+      const confidence = 'low' as const;
 
       const out = {
         pair,
@@ -498,6 +499,7 @@ Deno.serve(async (req: Request) => {
         prediction,
         probability: Number(probUp.toFixed(3)),
         directional_probability: Number(directionalProbability.toFixed(3)),
+        probability_calibrated: false,
         expected_move_pct: expectedMovePct,
         expected_move_calibrated: expectedMovePct !== null,
         model_version: modelState.version,
