@@ -24,7 +24,7 @@ function isValidPrediction(value: unknown, pair: string, timeframe: Timeframe): 
     && typeof item.probability === 'number' && Number.isFinite(item.probability) && item.probability >= 0 && item.probability <= 1
     && typeof item.directional_probability === 'number' && Number.isFinite(item.directional_probability)
     && item.directional_probability >= 0 && item.directional_probability <= 1
-    && typeof item.expected_move_pct === 'number' || item.expected_move_pct === null
+    && (item.expected_move_pct === null || (typeof item.expected_move_pct === 'number' && Number.isFinite(item.expected_move_pct)))
     && typeof item.model_version === 'string' && item.model_version.length > 0
     && typeof item.training_dataset_id === 'string' && item.training_dataset_id.length > 0
     && isFeatureSnapshot(item.feature_snapshot)
