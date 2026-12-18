@@ -447,8 +447,8 @@ Deno.serve(async (req: Request) => {
     }
 
     if (path === 'predict' && req.method === 'POST') {
-      const userId = await authenticatedUser(req);
       const maintenanceAuthorized = authorized(req);
+      const userId = maintenanceAuthorized ? null : await authenticatedUser(req);
       if (!userId && !maintenanceAuthorized) {
         console.warn(`[ml] unauthenticated prediction attempt from ${req.headers.get('x-forwarded-for') ?? 'unknown'}`);
         return jsonResponse({ error: 'Authentication required' }, 401, headers);
