@@ -7,7 +7,9 @@ export class MLPredictionServiceError extends Error {
 }
 
 const missingModelUntil = new Map<string, number>();
+const existingPredictionCache = new Map<string, { expiresAt: number; prediction: MLPrediction }>();
 const MISSING_MODEL_CACHE_MS = 30 * 60 * 1000;
+const EXISTING_PREDICTION_CACHE_MS = 30_000;
 
 function isFeatureSnapshot(value: unknown): value is Record<string, number> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value)
@@ -83,8 +85,12 @@ export async function fetchExistingMLPrediction(pair: string, timeframe: Timefra
   if (config.mlServiceApiKey.trim().length < 32) return undefined;
   const key = `${pair}:${timeframe}`;
   if ((missingModelUntil.get(key) ?? 0) > Date.now()) return undefined;
+  const cached = existingPredictionCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.prediction;
   try {
-    return await requestPrediction(pair, timeframe, undefined, false);
+    const prediction = await requestPrediction(pair, timeframe, undefined, false);
+    existingPredictionCache.set(key, { prediction, expiresAt: Date.now() + EXISTING_PREDICTION_CACHE_MS });
+    return prediction;
   } catch (error) {
     if (error instanceof MLPredictionServiceError && error.status === 404) {
       missingModelUntil.set(key, Date.now() + MISSING_MODEL_CACHE_MS);
