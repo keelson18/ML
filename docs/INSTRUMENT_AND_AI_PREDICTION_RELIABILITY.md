@@ -75,6 +75,8 @@ SUPABASE_URL=... SUPABASE_ANON_KEY=... ML_SERVICE_API_KEY=... npm run ml:train:m
 
 The trainer refreshes Binance.US discovery, skips unsupported mappings, and sends a retrain request for every supported instrument on the configured timeframes. It defaults to 1h, 4h and 1d. The Supabase Edge Function enforces a two-retraining-requests-per-minute limit; the script defaults to a 31-second interval and records each trained/no-edge/failed result. Provider credentials remain on the deployed backend and are never passed from the browser.
 
+The deployed backend must have MASSIVE_API_KEY, TWELVEDATA_API_KEY and ML_SERVICE_API_KEY configured as applicable. The Supabase Edge Function must have BACKEND_URL, ML_SERVICE_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY configured. The manual workflow supplies SUPABASE_URL, SUPABASE_ANON_KEY and ML_SERVICE_API_KEY as GitHub Actions secrets; the anon JWT satisfies the function gateway's verify_jwt setting, while the separate ML_SERVICE_API_KEY authorizes the protected maintenance operation.
+
 A manual **Train market prediction models** GitHub Actions workflow is also included. It requires SUPABASE_URL, SUPABASE_ANON_KEY and ML_SERVICE_API_KEY as repository secrets. Its JSONL artifact reports model versions, evaluation metrics and instruments that could not be trained. A model marked no-edge is a completed training job but is not authorized as directional evidence.
 
 ## AI prediction: current architecture and repaired blockers
