@@ -48,7 +48,7 @@ function structuralCandles(side: 'buy' | 'sell'): Candle[] {
 afterEach(() => STRATEGY_REGISTRY.forEach((strategy, index) => { strategy.detect = originals[index]!; }));
 
 describe('master decision staged behavior', () => {
-  it('returns NO_TRADE with directional evidence when no structural plan is available', () => {
+  it('keeps NO_TRADE when higher-timeframe context is missing despite a valid ATR fallback plan', () => {
     forceSignal('buy');
     const result = masterDecisionEngine.analyze(context());
     expect(result.result.confidence).toBeGreaterThan(0.5);
@@ -58,8 +58,9 @@ describe('master decision staged behavior', () => {
     expect(result.result.entry).toBeUndefined();
     expect(result.result.invalidation).toBeUndefined();
     expect(result.result.targets).toBeUndefined();
-    expect(result.result.stages.finalDecision.reason).toContain('structural plan');
-    expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(false);
+    expect(result.result.stages.finalDecision.reason).toContain('higher-timeframe context is missing');
+    expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(true);
+    expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'higher_timeframe_context')?.passed).toBe(false);
     expect(result.result.decisionTrace.directionalSupport.buy.length).toBeGreaterThan(0);
     expect(result.result.decisionTrace.finalAction.action).toBe('NO_TRADE');
   });
@@ -170,6 +171,19 @@ describe('master decision staged behavior', () => {
     const result = masterDecisionEngine.analyze(context({ timeframe: '1d', tradePlan: plan }));
     expect(result.result.decision).toBe('BUY');
     expect(result.result.noTradeReasonCode).toBeUndefined();
+  });
+
+  it('uses an ATR-based fallback plan when swing targets are unavailable and higher timeframes align', () => {
+    forceSignal('buy');
+    const alignedHigher = candles.map((candle, index) => ({ ...candle, time: index * 14_400 }));
+    const result = masterDecisionEngine.analyze(context({ candlesByTimeframe: { '4h': alignedHigher } }));
+    expect(result.result.decision).toBe('BUY');
+    expect(result.result.entry).toBe(candles.at(-1)!.close);
+    expect(result.result.invalidation).toBeLessThan(result.result.entry!);
+    expect(result.result.targets[0]!.price).toBeGreaterThan(result.result.entry!);
+    const risk = result.result.entry! - result.result.invalidation!;
+    const reward = result.result.targets[0]!.price - result.result.entry!;
+    expect(reward / risk).toBeGreaterThanOrEqual(DECISION_ASSUMPTIONS.minimumRiskReward);
   });
 
   it('keeps a supplied plan on the action only when its levels are directionally valid', () => {
