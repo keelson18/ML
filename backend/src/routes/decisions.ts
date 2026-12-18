@@ -11,7 +11,8 @@ import { hasFreshClosedCandleData } from '../trader/market-data-quality';
 import { traderConfig } from '../trader/config';
 import { getSupabaseClientWithToken } from '../db';
 import { appendAiLearningJournalEvent } from '../services/aiLearningJournal';
-import { computeMlFeatures } from '../../../shared/ml-features';
+import { fetchMLPrediction } from '../services/mlPredictionService';
+import type { MLPrediction } from '../../../src/lib/types';
 
 const VALID_TIMEFRAMES = new Set<string>(TIMEFRAMES.map((t) => t.value));
 const SYMBOL_PATTERN = /^[A-Z0-9._-]{1,20}$/;
@@ -70,17 +71,6 @@ interface DecisionRequest {
   candles?: unknown;
   candlesByTimeframe?: unknown;
   seriesRevision?: unknown;
-}
-
-function decisionFeatureSnapshot(candles: Candle[]): Record<string, number> | undefined {
-  try {
-    const vector = computeMlFeatures(candles, { includeUnlabeledTail: true }).features.at(-1);
-    if (!vector || vector.length !== 14) return undefined;
-    const names = ['return1', 'return3', 'return5', 'return10', 'return20', 'rsi14', 'macd', 'macdSignal', 'sma20Distance', 'sma50Distance', 'sma200Distance', 'bollingerWidth', 'volumeChange', 'atr14Pct'];
-    return Object.fromEntries(names.map((name, index) => [name, vector[index]! ]));
-  } catch {
-    return undefined;
-  }
 }
 
 function validateDecisionRequest(body: DecisionRequest | undefined): { symbol: string; timeframe: Timeframe; candles: Candle[]; candlesByTimeframe?: Partial<Record<'1h' | '4h' | '1d', Candle[]>>; seriesRevision: number } | string {
@@ -171,6 +161,13 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
       return reply.code(429).send({ error: 'Analysis is busy. Try again shortly.' });
     }
     try {
+      let mlPrediction: MLPrediction | undefined;
+      try {
+        mlPrediction = await fetchMLPrediction(symbol, timeframe, request.accessToken);
+      } catch (error) {
+        request.log.warn({ symbol, timeframe, reason: error instanceof Error ? error.message : 'unknown' },
+          'validated ML prediction unavailable; deterministic analysis will continue');
+      }
       const result = await analyze({
         symbol,
         timeframe,
@@ -184,10 +181,11 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
           datasetId: `chart:${symbol}:${timeframe}:${seriesRevision}`,
           marketType: getMarket(symbol)!.marketType,
         },
-        ml: {
-          featureSnapshot: decisionFeatureSnapshot(candles),
-          datasetId: `chart:${symbol}:${timeframe}:${seriesRevision}`,
-        },
+        ml: mlPrediction ? {
+          prediction: mlPrediction,
+          featureSnapshot: mlPrediction.feature_snapshot,
+          datasetId: mlPrediction.dataset_id,
+        } : undefined,
       });
       const researchContext = await getApprovedResearchContext(request.accessToken, symbol, timeframe);
       if (researchContext.status === 'unavailable') {
