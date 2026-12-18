@@ -57,7 +57,7 @@ describe('ML prediction service', () => {
     expect(await fetchExistingMLPrediction('UNTRAINEDX', '4h')).toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const request = fetchMock.mock.calls[0]![1] as RequestInit;
-    expect(request.headers).toMatchObject({ 'x-api-key': 'm'.repeat(40), apikey: 'test-anon-key' });
+    expect(request.headers).toMatchObject({ 'x-api-key': 'm'.repeat(40), apikey: 'test-anon-key', Authorization: 'Bearer test-anon-key' });
     expect(JSON.parse(String(request.body))).toMatchObject({ pair: 'UNTRAINEDX', timeframe: '4h', trainIfMissing: false });
   });
 
