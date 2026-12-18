@@ -52,7 +52,7 @@ export async function marketAvailabilityRoutes(app: FastifyInstance) {
     config: { rateLimit: { max: config.marketProbeRateLimitMax, timeWindow: config.rateLimitWindowMs } },
   }, async (request, reply) => {
     const parsed = probeRequestSchema.safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ error: 'Choose one configured crypto or commodity market to probe.' });
+    if (!parsed.success) return reply.code(400).send({ error: 'Choose one configured market with a supported provider mapping.' });
     if (!isProbeableMarket(parsed.data.symbol)) return reply.code(400).send({ error: 'The selected market has no supported crypto or commodity provider mapping.' });
     if (!hasConfiguredProbeProvider([parsed.data.symbol])) return reply.code(503).send({ error: 'No configured provider key is available for the selected market.' });
     try { return { markets: await probeAllMarkets([parsed.data.symbol]) }; }
