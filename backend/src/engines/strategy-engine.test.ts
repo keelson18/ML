@@ -32,6 +32,40 @@ describe('strategy directional evidence', () => {
     }
   });
 
+  it('carries a weak trend only when at least three independent trend components corroborate it', () => {
+    const previous = STRATEGY_REGISTRY.map((strategy) => strategy.detect);
+    STRATEGY_REGISTRY.forEach((strategy) => { strategy.detect = () => []; });
+    try {
+      const corroborated = strategyIntelligenceEngine.analyze({
+        inputContextId: 'weak-trend-carry', symbol: 'BTCUSD', timeframe: '1h',
+        candles: candles.map((candle) => ({ ...candle, open: 100, high: 101, low: 99, close: 100 })),
+        trendSnapshot: snapshot({ strength: 'weak', directionScore: 0.42 }),
+      });
+      expect(corroborated.result.aggregateDirection).toMatchObject({
+        direction: 'bullish', trendCarry: true, reason: 'corroborated weak trend carry',
+      });
+
+      const unsupported = strategyIntelligenceEngine.analyze({
+        inputContextId: 'weak-trend-no-corroboration', symbol: 'BTCUSD', timeframe: '1h',
+        candles,
+        trendSnapshot: snapshot({
+          strength: 'weak', directionScore: 0.42,
+          components: {
+            ...snapshot().components,
+            structure: { score: 0.5, weight: 0.32, explanation: '' },
+            directionalMovement: { score: -0.4, weight: 0.24, explanation: '' },
+            movingAverage: { score: -0.4, weight: 0.22, explanation: '' },
+            momentum: { score: -0.3, weight: 0.1, explanation: '' },
+            persistence: { score: 0.3, weight: 0.12, explanation: '' },
+          },
+        }),
+      });
+      expect(unsupported.result.aggregateDirection.direction).toBe('neutral');
+    } finally {
+      STRATEGY_REGISTRY.forEach((strategy, index) => { strategy.detect = previous[index]!; });
+    }
+  });
+
   it('aggregates six buy signals and one sell signal irrespective of the selected strategy', () => {
     const previous = STRATEGY_REGISTRY.map((strategy) => strategy.detect);
     const active = STRATEGY_REGISTRY.filter((strategy) => ['ma-crossover', 'ema-trend', 'trend-following', 'trend-pullback', 'adx-trend-strength', 'trend-pullback-structure', 'macd-momentum'].includes(strategy.id));

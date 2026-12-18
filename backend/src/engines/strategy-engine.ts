@@ -75,9 +75,20 @@ export const strategyIntelligenceEngine: IntelligenceEngine<StrategyAnalysis> = 
       reason: 'eligible strategy signal confluence',
     };
     const trend = context.trendSnapshot;
-    if (aggregateDirection.direction === 'neutral' && trend && (trend.direction === 'up' || trend.direction === 'down') && ['moderate', 'strong'].includes(trend.strength)) {
+    const trendSign = trend?.direction === 'up' ? 1 : trend?.direction === 'down' ? -1 : 0;
+    const directionalComponents = trend ? [
+      trend.components.structure, trend.components.directionalMovement, trend.components.movingAverage,
+      trend.components.momentum, trend.components.persistence,
+    ] : [];
+    const corroboratingTrendComponents = directionalComponents.filter((component) =>
+      component.score !== null && Math.sign(component.score) === trendSign && Math.abs(component.score) >= 0.15).length;
+    const weakTrendIsCorroborated = trend?.strength === 'weak'
+      && corroboratingTrendComponents >= 3
+      && Math.abs(trend.directionScore ?? 0) >= 0.35;
+    if (aggregateDirection.direction === 'neutral' && trend && trendSign !== 0
+      && (['moderate', 'strong'].includes(trend.strength) || weakTrendIsCorroborated)) {
       aggregateScore = (trend.directionScore ?? 0) * 0.8;
-      aggregateDirection = { ...aggregateDirection, direction: trend.direction === 'up' ? 'bullish' : 'bearish', score: aggregateScore, trendCarry: true, reason: 'trend-ensemble carry' };
+      aggregateDirection = { ...aggregateDirection, direction: trend.direction === 'up' ? 'bullish' : 'bearish', score: aggregateScore, trendCarry: true, reason: weakTrendIsCorroborated ? 'corroborated weak trend carry' : 'trend-ensemble carry' };
     }
     const contributedIds = new Set(signals.filter((signal) => signal.side !== 'neutral').map((signal) => signal.strategyId));
     const selectedStrategy = eligibleIds.has(preferredStrategy.id) ? preferredStrategy

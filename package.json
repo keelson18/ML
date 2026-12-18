@@ -12,7 +12,7 @@
     "vite:only": "node scripts/dev.mjs",
     "backend:dev": "tsx watch backend/src/server.ts",
     "backend:typecheck": "tsc --noEmit -p backend/tsconfig.json",
-    "typecheck:scripts": "tsc --noEmit --target ES2022 --module ESNext --moduleResolution bundler --types node scripts/probe-configured-markets.ts",
+    "typecheck:scripts": "tsc --noEmit --target ES2022 --module ESNext --moduleResolution bundler --types node scripts/probe-configured-markets.ts scripts/train-market-models.ts",
     "check:env": "node scripts/check-env-docs.mjs",
     "check:secrets": "node scripts/check-secrets.mjs",
     "check:ui-layout": "node scripts/check-ui-layout.mjs",
@@ -25,7 +25,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.app.json"
+    "typecheck": "tsc --noEmit -p tsconfig.app.json",
+    "ml:train:markets": "tsx scripts/train-market-models.ts"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

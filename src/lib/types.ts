@@ -45,11 +45,14 @@ export interface MLPrediction {
   pair: string;
   timeframe: Timeframe;
   prediction: 'up' | 'down' | 'flat';
-  probability: number;
+  probability: number; // Backward-compatible P(up) score.
+  directional_probability?: number; // Uncalibrated probability of the selected up/down direction; 0.5 for flat.
+  probability_calibrated?: boolean;
   expected_move_pct: number | null;
   expected_move_calibrated?: boolean;
   model_version: string;
   training_dataset_id?: string;
+  feature_snapshot?: Record<string, number>;
   confidence: 'low' | 'medium' | 'high';
   edge_status?: 'no-edge' | 'beats-momentum-baseline';
   momentum_baseline_accuracy?: number;

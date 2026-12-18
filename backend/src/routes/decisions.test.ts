@@ -95,7 +95,8 @@ describe('server-side decision analysis', () => {
     lastClosedTime = Math.floor(Date.now() / 3_600_000) * 3_600 - 3_600;
     mocks.fetchMarketData.mockImplementation(async () => series());
     mocks.fetchMLPrediction.mockResolvedValue({ pair: 'BTCUSD', timeframe: '1h', prediction: 'up', probability: 0.7, expected_move_pct: null,
-      model_version: 'route-test-model', training_dataset_id: 'test-training', confidence: 'medium', edge_status: 'beats-momentum-baseline',
+      model_version: 'route-test-model', training_dataset_id: 'test-training', feature_snapshot: { rsi14: 0.6, return1: 0.01 },
+      confidence: 'medium', edge_status: 'beats-momentum-baseline',
       dataset_id: 'test-provider:test-series', data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() });
     mocks.analyze.mockImplementation(async () => ({ decision: { result: { decision: 'NO_TRADE' } } }));
     mocks.appendAiLearningJournalEvent.mockResolvedValue('journal-event-id');
@@ -118,18 +119,28 @@ describe('server-side decision analysis', () => {
     await app.close();
   });
 
-  it('analyzes the exact authenticated chart snapshot and computes its features server-side', async () => {
+  it('attaches a lineage-matched ML prediction to the exact authenticated chart decision', async () => {
     const app = await createApp();
     const response = await analyzeRequest(app, 'user-ml-features');
     expect(response.statusCode).toBe(200);
-    expect(mocks.fetchMLPrediction).not.toHaveBeenCalled();
+    expect(mocks.fetchMLPrediction).toHaveBeenCalledWith('BTCUSD', '1h', 'user-ml-features');
     expect(mocks.fetchMarketData).not.toHaveBeenCalled();
     const input = mocks.analyze.mock.calls[0]?.[0];
     expect(input.candles.at(-1).time).toBe(lastClosedTime);
     expect(input.dataSource.datasetId).toBe('chart:BTCUSD:1h:1');
     expect(response.json().seriesRevision).toBe(1);
-    expect(Object.keys(input.ml.featureSnapshot)).toHaveLength(14);
-    expect(input.ml.featureSnapshot).toHaveProperty('rsi14');
+    expect(input.ml.prediction).toMatchObject({ model_version: 'route-test-model', prediction: 'up' });
+    expect(input.ml.datasetId).toBe('test-provider:test-series');
+    expect(input.ml.featureSnapshot).toMatchObject({ rsi14: 0.6, return1: 0.01 });
+    await app.close();
+  });
+
+  it('continues deterministic analysis when the ML prediction service is unavailable', async () => {
+    mocks.fetchMLPrediction.mockRejectedValueOnce(new Error('ML model is not trained.'));
+    const app = await createApp();
+    const response = await analyzeRequest(app, 'user-ml-unavailable');
+    expect(response.statusCode).toBe(200);
+    expect(mocks.analyze.mock.calls[0]?.[0].ml).toBeUndefined();
     await app.close();
   });
 

@@ -63,6 +63,8 @@ const DEFAULT_LABEL_ATR_MULTIPLE = 0.1;
 const TRAINING_EPOCHS = 200;
 const TRAINING_LEARNING_RATE = 0.1;
 const MODEL_CACHE_TTL_MS = 60_000;
+const MODEL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const MODEL_RETRAIN_RETRY_MS = 6 * 60 * 60 * 1000;
 const MAX_ML_REQUEST_BYTES = 8_192;
 
 class MarketDataServiceError extends Error {
@@ -79,6 +81,7 @@ function labelAtrMultiple(): number {
   return value;
 }
 const FEATURE_SCHEMA_VERSION = 'ohlcv-14-v3';
+const FEATURE_NAMES = ['return1', 'return3', 'return5', 'return10', 'return20', 'rsi14', 'macd', 'macdSignal', 'sma20Distance', 'sma50Distance', 'sma200Distance', 'bollingerWidth', 'volumeChange', 'atr14Pct'] as const;
 
 // In-memory model state. NOTE: edge functions may reset between requests, so this is
 // best-effort. Model weights are loaded from immutable `ml_model_artifacts` rows.
@@ -99,6 +102,7 @@ interface ModelState {
 }
 const modelStates = new Map<string, ModelState>();
 const trainingFlights = new Map<string, Promise<{ ok: boolean; metrics: ModelMetrics; version: string }>>();
+const trainingRetryAfter = new Map<string, number>();
 const modelKey = (pair: string, timeframe: string) => `${pair}:${timeframe}`;
 
 async function ensureModel(supabase: SupabaseClient, pair: string, timeframe: string, accessToken: string): Promise<ModelState> {
@@ -108,7 +112,12 @@ async function ensureModel(supabase: SupabaseClient, pair: string, timeframe: st
   const persisted = await loadPersistedModel(supabase, pair, timeframe);
   if (persisted) {
     modelStates.set(key, persisted);
-    return persisted;
+    const ageMs = Math.max(0, Date.now() - Date.parse(persisted.trainedAt));
+    if (ageMs <= MODEL_MAX_AGE_MS) return persisted;
+    if ((trainingRetryAfter.get(key) ?? 0) > Date.now()) {
+      persisted.metrics.noEdge = true;
+      return persisted;
+    }
   }
   let flight = trainingFlights.get(key);
   if (!flight) {
@@ -117,9 +126,20 @@ async function ensureModel(supabase: SupabaseClient, pair: string, timeframe: st
   }
   try {
     await flight;
+  } catch (error) {
+    if (!persisted) throw error;
+    // An old artifact may be returned for diagnostics, but it must not authorize
+    // directional ML evidence when fresh training cannot be completed.
+    persisted.metrics.noEdge = true;
+    persisted.loadedAt = Date.now();
+    trainingRetryAfter.set(key, Date.now() + MODEL_RETRAIN_RETRY_MS);
+    modelStates.set(key, persisted);
+    console.warn(`[ml] stale model retained as no-edge for ${pair} ${timeframe} after retraining failed.`);
+    return persisted;
   } finally {
     if (trainingFlights.get(key) === flight) trainingFlights.delete(key);
   }
+  trainingRetryAfter.delete(key);
   const trained = modelStates.get(key);
   if (!trained) throw new Error('Model training did not produce a model.');
   return trained;
@@ -427,43 +447,59 @@ Deno.serve(async (req: Request) => {
     }
 
     if (path === 'predict' && req.method === 'POST') {
-      const userId = await authenticatedUser(req);
-      if (!userId) {
+      const maintenanceAuthorized = authorized(req);
+      const userId = maintenanceAuthorized ? null : await authenticatedUser(req);
+      if (!userId && !maintenanceAuthorized) {
         console.warn(`[ml] unauthenticated prediction attempt from ${req.headers.get('x-forwarded-for') ?? 'unknown'}`);
         return jsonResponse({ error: 'Authentication required' }, 401, headers);
       }
-      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown }>(req, MAX_ML_REQUEST_BYTES);
+      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown; trainIfMissing?: unknown }>(req, MAX_ML_REQUEST_BYTES);
       if (!parsedRequest.ok) return jsonResponse({ error: parsedRequest.status === 413 ? 'Request body is too large.' : 'A valid JSON request body is required.' }, parsedRequest.status, headers);
       if (!parsedRequest.value || typeof parsedRequest.value !== 'object' || Array.isArray(parsedRequest.value)) {
         return jsonResponse({ error: 'A valid JSON object is required.' }, 400, headers);
       }
-      const { pair, timeframe } = parsedRequest.value;
+      const { pair, timeframe, trainIfMissing } = parsedRequest.value;
       if (typeof pair !== 'string' || !/^[A-Z0-9]{2,20}$/.test(pair)
-        || typeof timeframe !== 'string' || !['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'].includes(timeframe)) {
-        return jsonResponse({ error: 'A valid pair and timeframe are required' }, 400, headers);
+        || typeof timeframe !== 'string' || !['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'].includes(timeframe)
+        || (trainIfMissing !== undefined && typeof trainIfMissing !== 'boolean')) {
+        return jsonResponse({ error: 'A valid pair, timeframe and optional training flag are required' }, 400, headers);
       }
-      // Rate limit: 30 predicts/min.
-      if (!(await checkRate(supabase, `predict-${userId}`, 30))) {
+      const allowTraining = trainIfMissing !== false;
+      // Separate user and service buckets so autonomous inference cannot consume one user's quota.
+      if (!(await checkRate(supabase, userId ? `predict-${userId}` : 'predict-service', userId ? 30 : 90))) {
         return jsonResponse({ error: 'Rate limit exceeded' }, 429, headers);
       }
       const authHeader = req.headers.get('Authorization') ?? '';
-      const token = authHeader.slice('Bearer '.length);
-      const modelState = await ensureModel(supabase, pair, timeframe, token);
+      const token = userId ? authHeader.slice('Bearer '.length) : '';
+      let modelState: ModelState | undefined;
+      if (allowTraining) {
+        modelState = await ensureModel(supabase, pair, timeframe, token);
+      } else {
+        modelState = await loadPersistedModel(supabase, pair, timeframe);
+        if (!modelState) return jsonResponse({ error: 'No trained model is available for this instrument and timeframe.' }, 404, headers);
+        if (Date.now() - Date.parse(modelState.trainedAt) > MODEL_MAX_AGE_MS) modelState.metrics.noEdge = true;
+        modelStates.set(modelKey(pair, timeframe), modelState);
+      }
+      if (!modelState) return jsonResponse({ error: 'A trained model is unavailable.' }, 503, headers);
       const { candles, provider, quoteCurrency, datasetId } = await fetchCandles(pair, timeframe, 1000, token);
       const { features, valid } = computeFeatures(candles, true);
       if (!valid || features.length === 0) return jsonResponse({ error: 'Insufficient data' }, 422, headers);
       const last = features[features.length - 1];
       const probUp = predictProba(modelState, last);
       const prediction = probUp > 0.55 ? 'up' : probUp < 0.45 ? 'down' : 'flat';
+      const directionalProbability = prediction === 'up' ? probUp : prediction === 'down' ? 1 - probUp : 0.5;
       const calibratedMove = calibratedExpectedMove(probUp, modelState.returnCalibration);
       const expectedMovePct = calibratedMove === null ? null : Number(calibratedMove.toFixed(2));
-      const confidence = probUp > 0.7 || probUp < 0.3 ? 'high' : probUp > 0.6 || probUp < 0.4 ? 'medium' : 'low';
+      // Raw sigmoid scores have not passed probability calibration; never label them high-confidence.
+      const confidence = 'low' as const;
 
       const out = {
         pair,
         timeframe,
         prediction,
         probability: Number(probUp.toFixed(3)),
+        directional_probability: Number(directionalProbability.toFixed(3)),
+        probability_calibrated: false,
         expected_move_pct: expectedMovePct,
         expected_move_calibrated: expectedMovePct !== null,
         model_version: modelState.version,
@@ -474,6 +510,7 @@ Deno.serve(async (req: Request) => {
         dataProvider: provider,
         quoteCurrency,
         dataset_id: datasetId,
+        feature_snapshot: Object.fromEntries(FEATURE_NAMES.map((name, index) => [name, last[index]!])),
         data_end: candles.at(-1)?.time,
         data_fetched_at: Date.now(),
         prediction_timestamp: new Date().toISOString(),
@@ -508,9 +545,10 @@ Deno.serve(async (req: Request) => {
         || typeof timeframe !== 'string' || !['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'].includes(timeframe)) {
         return jsonResponse({ error: 'A valid pair and timeframe are required' }, 400, headers);
       }
-      const authHeader = req.headers.get('Authorization') ?? '';
-      const token = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length) : undefined;
-      const result = await retrainInternal(supabase, pair, timeframe, token);
+      // This endpoint is authorized by the dedicated x-api-key. The Authorization
+      // bearer is only the Supabase gateway JWT (often the anon key), not a user token.
+      // Pass no user token so fetchCandles uses the protected backend maintenance route.
+      const result = await retrainInternal(supabase, pair, timeframe, undefined);
       return jsonResponse(result, 200, headers);
     }
 
@@ -564,7 +602,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
   const training = { x: featuresFor(trainingRows), y: labelsFor(trainingRows) };
   const validation = { x: featuresFor(validationRows), returns: validationRows.map((row) => forwardReturns[row]!) };
   const test = { x: featuresFor(testRows), y: labelsFor(testRows) };
-  if (training.y.length < 50 || validation.y.length < 10 || test.y.length < 10) {
+  if (training.y.length < 50 || validation.x.length < 10 || test.y.length < 10) {
     throw new Error('Insufficient purged chronological train, validation, or test samples.');
   }
 

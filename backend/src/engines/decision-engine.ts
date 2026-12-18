@@ -127,11 +127,26 @@ function structuralPlan(context: DecisionEngineContext, market: ReturnType<typeo
   const target = direction === 'buy'
     ? structure.highs.filter((point) => point.value > entry).sort((a, b) => a.value - b.value)[0]?.value
     : structure.lows.filter((point) => point.value < entry).sort((a, b) => b.value - a.value)[0]?.value;
-  if (!invalidation || !target) return undefined;
-  const risk = Math.abs(entry - invalidation);
-  const reward = Math.abs(target - entry);
-  if (!(risk > 0) || reward / risk < Math.max(context.risk.limits.minRiskReward, context.assumptions.minimumRiskReward)) return undefined;
-  return { zone: { low: entry, high: entry }, invalidation, targets: [{ price: target }] };
+  const minimumRiskReward = Math.max(context.risk.limits.minRiskReward, context.assumptions.minimumRiskReward);
+  if (invalidation && target) {
+    const risk = Math.abs(entry - invalidation);
+    const reward = Math.abs(target - entry);
+    if (risk > 0 && reward / risk >= minimumRiskReward) {
+      return { zone: { low: entry, high: entry }, invalidation, targets: [{ price: target }] };
+    }
+  }
+
+  // Confirmed swing levels are preferred. When the market is trending but its recent
+  // structure has no usable target/stop pair, use a transparent ATR-based fallback
+  // rather than silently suppressing every otherwise valid directional setup.
+  const currentAtr = market.context.result.atr;
+  if (!Number.isFinite(currentAtr) || !currentAtr || currentAtr <= 0) return undefined;
+  const stopDistance = currentAtr * 1.5;
+  const targetDistance = stopDistance * minimumRiskReward;
+  const atrInvalidation = direction === 'buy' ? entry - stopDistance : entry + stopDistance;
+  const atrTarget = direction === 'buy' ? entry + targetDistance : entry - targetDistance;
+  if (atrInvalidation <= 0 || atrTarget <= 0) return undefined;
+  return { zone: { low: entry, high: entry }, invalidation: atrInvalidation, targets: [{ price: atrTarget }] };
 }
 
 export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
@@ -175,7 +190,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       : aggregateDirection.direction === 'bearish' && biasScores.sell >= 0.2
         ? 'sell' as const
         : 'neutral' as const;
-    const mlDirection = ml?.result.prediction
+    const mlDirection = ml?.result.usable && ml.result.prediction
       ? ml.result.prediction.prediction === 'up'
         ? 'buy' as const
         : ml.result.prediction.prediction === 'down'
@@ -192,7 +207,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       portfolioApproved: portfolio.result.accountApproved,
       dataQualityBlocked,
       mlDirection,
-      mlLineageComplete: ml?.result.lineageComplete,
+      mlLineageComplete: ml?.result.usable ? ml.result.lineageComplete : undefined,
       historicalSampleQuality: historical?.result.sampleQuality,
     });
     // Preserve the specific reasons from hard gates. Generic gate messages alone
@@ -210,7 +225,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
     const hasMediumContradiction = contradictionResult.result.contradictions.some((item) => item.severity === 'medium');
     const direction = deterministicDirection;
     const optionalEvidence = [
-      ...(ml?.evidence ?? []),
+      ...(ml?.result.usable ? ml.evidence : []),
       ...(historical?.evidence ?? []),
       ...(knowledge?.evidence ?? []),
     ];
@@ -232,13 +247,14 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       dataQualityBlocked,
       decisionDirection: direction,
       historicalSampleQuality: historical?.result.sampleQuality,
-      modelProbability: ml?.result.prediction?.probability,
+      modelProbability: ml?.result.usable ? ml.confidence : undefined,
       modelCalibrated: ml?.result.calibrated,
     });
     const htfAlignment = market.context.result.trend.higherTimeframe.status === 'available' ? market.context.result.trend.higherTimeframe.alignmentWithPrimary : undefined;
     const htfContexts = market.context.result.trend.multiTimeframe ?? [];
-    const hasHigherTimeframeConflict = htfContexts.some((item) =>
-      item.alignmentWithPrimary === 'opposed');
+    // Use the dominant available higher timeframe (1D, then 4H, then 1H) for the hard alignment gate.
+    // A single counter-trend intermediate frame must not veto a setup when the dominant frame agrees.
+    const hasHigherTimeframeConflict = htfAlignment === 'opposed';
     const hardConfidenceFloor = confidenceResult.result.riskBlocked || confidenceResult.result.dataQualityBlocked || confidenceResult.result.contradictionBlocked;
     const htfAdjustment = hardConfidenceFloor ? 0 : htfAlignment === 'aligned' ? 0.1 : htfAlignment === 'opposed' ? -0.1 : 0;
     const confidence = Math.max(0, Math.min(1, confidenceResult.result.overall + htfAdjustment));
@@ -254,10 +270,11 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       && (direction === 'buy' ? suppliedPlan.invalidation < suppliedPlan.zone.high && suppliedPlan.targets.every((target) => target.price > suppliedPlan.zone.high)
         : direction === 'sell' ? suppliedPlan.invalidation > suppliedPlan.zone.high && suppliedPlan.targets.every((target) => target.price < suppliedPlan.zone.high) : false));
     const entryConfirmed = validPlan && context.candleClosure === 'verified_closed';
-    const missingHigherTimeframeContext = htfContexts.length === 0 && hasDirectionalEvidence && validPlan && entryConfirmed;
+    const timeframeSupportsHigherContext = ['1m', '3m', '5m', '15m', '30m', '1h', '4h'].includes(context.timeframe);
+    const missingHigherTimeframeContext = timeframeSupportsHigherContext && htfContexts.length === 0 && hasDirectionalEvidence && validPlan && entryConfirmed;
     const setupReason = setupEvaluated ? `Eligible strategies produced ${direction} directional evidence; every eligible contribution is included in the trace.` : 'No trend/regime-eligible strategy produced directional setup evidence.';
     const confirmationReason = validPlan && context.candleClosure === 'verified_closed'
-      ? 'A completed candle and a structurally supplied zone, invalidation, and target levels are available.'
+      ? 'A completed candle and a valid swing- or ATR-based entry, invalidation, and target plan are available.'
       : !validPlan ? 'No defensible structural entry, invalidation, and target plan is available.'
         : 'The latest candle is not verified closed.';
     const accountRiskApproved = risk.result.accountApproved && portfolio.result.accountApproved;
@@ -269,7 +286,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       : entryConfirmed && confidence >= assumptions.minimumConfidence && !hasHighContradiction && !hasMediumContradiction && !strategyExecutionBlocked && proposalRiskApproved ? directionForAction ?? 'NO_TRADE'
         : 'NO_TRADE';
     const finalReason = decision === 'BUY' || decision === 'SELL'
-      ? `${decision} recommendation: trend/regime-eligible strategy evidence, completed-candle confirmation, a confirmed swing-level invalidation/target plan meeting the configured minimum risk/reward, risk approval, and confidence threshold passed.`
+      ? `${decision} recommendation: trend/regime-eligible strategy evidence, completed-candle confirmation, a confirmed swing- or ATR-based invalidation/target plan meeting the configured minimum risk/reward, risk approval, and confidence threshold passed.`
       : dataQualityBlocked ? 'No trade: market data quality is blocked.'
           : hasHigherTimeframeConflict ? 'No trade: a supplied higher timeframe opposes the primary directional setup.'
             : missingHigherTimeframeContext ? 'No trade: aligned higher-timeframe context is missing; lower-timeframe evidence is not promoted as confirmed.'

@@ -3,12 +3,13 @@ import { getCanonicalMarket, getCanonicalMarketUniverse } from '../../../src/lib
 import { providerSupport } from '../../../src/lib/marketCapabilities';
 import { config } from '../config';
 import { analyze } from '../services/decisionService';
-import { ensureMarketReadiness, getMarketAvailability } from '../services/marketAvailability';
-import { fetchMarketData } from '../services/marketDataService';
+import { getMarketAvailability, recordProviderTimeframeAvailability, recordProviderTimeframeError, recordProviderUnavailable } from '../services/marketAvailability';
+import { fetchMarketData, MarketDataProviderError } from '../services/marketDataService';
+import { fetchExistingMLPrediction } from '../services/mlPredictionService';
 import { persistMarketAnalysis } from '../services/marketIntelligencePersistence';
 import { evaluateSignalOutcomes } from '../services/signalOutcomeEvaluator';
 import { hasFreshClosedCandleData } from '../trader/market-data-quality';
-import { selectClosedCandles } from '../trader/candle-math';
+import { candleSeconds, selectClosedCandles } from '../trader/candle-math';
 import { traderConfig } from '../trader/config';
 import { nextScheduledRunAt } from './candle-clock';
 import { assembleHigherTimeframeCandles, requiredHigherTimeframes, type HigherTimeframeCandles } from './analysis-context';
@@ -38,7 +39,6 @@ export class MarketIntelligenceScheduler {
   private running: Promise<void> | undefined;
   private readonly nextCheckAt = new Map<string, number>();
   private readonly lastCandleAt = new Map<string, number>();
-  private probeCursor = 0;
   private snapshot: MarketIntelligenceSnapshot = {
     state: config.marketIntelligenceEnabled ? 'stopped' : 'disabled', cycleInProgress: false,
     registeredMarkets: getCanonicalMarketUniverse().filter((market) => market.isActive).length, verifiedMarkets: 0,
@@ -74,19 +74,19 @@ export class MarketIntelligenceScheduler {
       this.snapshot = { ...this.snapshot, cycleInProgress: true };
       const cycleStart = Date.now();
       try {
-        let providerStatus = getMarketAvailability();
-        const probeCandidates = getCanonicalMarketUniverse().filter((market) => market.isActive && providerSupport(market).supported);
-        const rotatedCandidates = probeCandidates.map((_, index) => probeCandidates[(this.probeCursor + index) % Math.max(1, probeCandidates.length)]!);
-        const nextProbe = rotatedCandidates.find((market) => providerStatus.find((item) => item.symbol === market.symbol)?.status !== 'verified');
-        if (nextProbe) {
-          this.probeCursor = (probeCandidates.indexOf(nextProbe) + 1) % Math.max(1, probeCandidates.length);
-          await ensureMarketReadiness([nextProbe.symbol]);
-          providerStatus = getMarketAvailability();
-        }
-        const availability = new Map(providerStatus.map((item) => [item.symbol, item]));
-        const markets = getCanonicalMarketUniverse().filter((market) => market.isActive
-          && providerSupport(market).supported && availability.get(market.symbol)?.status === 'verified');
-        this.snapshot = { ...this.snapshot, registeredMarkets: getCanonicalMarketUniverse().filter((market) => market.isActive).length, verifiedMarkets: markets.length };
+        // Scan every active instrument with a real provider mapping. Readiness is evaluated
+        // per symbol/timeframe below; one failing timeframe must not stall the whole universe.
+        const providerStatus = getMarketAvailability();
+        const markets = getCanonicalMarketUniverse().filter((market) =>
+          market.isActive && providerSupport(market).supported);
+        const verifiedSymbols = new Set(providerStatus
+          .filter((item) => item.timeframes?.some((frame) => frame.status === 'verified'))
+          .map((item) => item.symbol));
+        this.snapshot = {
+          ...this.snapshot,
+          registeredMarkets: getCanonicalMarketUniverse().filter((market) => market.isActive).length,
+          verifiedMarkets: verifiedSymbols.size,
+        };
         const jobs = markets.flatMap((market) => config.marketIntelligenceTimeframes.map((timeframe) => ({ symbol: market.symbol, timeframe })));
         let cursor = 0;
         const worker = async () => {
@@ -98,10 +98,21 @@ export class MarketIntelligenceScheduler {
             try {
               const series = await fetchMarketData(job.symbol, job.timeframe, CANDLE_LIMIT);
               const market = getCanonicalMarket(job.symbol);
-              const closed = selectClosedCandles(series.candles, job.timeframe, Date.now());
+              const now = Date.now();
+              const closed = selectClosedCandles(series.candles, job.timeframe, now);
               const latest = closed.at(-1);
-              if (series.stale || !latest || !market || closed.length < MINIMUM_CANDLES
-                || !hasFreshClosedCandleData(series.candles, job.timeframe, Date.now(), config.marketDataMaxStaleTtlMultiplier, market)) {
+              const fresh = Boolean(market && !series.stale && latest
+                && hasFreshClosedCandleData(series.candles, job.timeframe, now, config.marketDataMaxStaleTtlMultiplier, market));
+              const ageMs = latest
+                ? Math.max(0, now - (latest.time + candleSeconds(job.timeframe, latest.time)) * 1000)
+                : null;
+              if (market) {
+                recordProviderTimeframeAvailability(
+                  job.symbol, job.timeframe, series.candles.length, closed.length,
+                  latest ? new Date(latest.time * 1000).toISOString() : null, ageMs, series.stale || Boolean(latest && !fresh),
+                );
+              }
+              if (!fresh || !latest || !market || closed.length < MINIMUM_CANDLES) {
                 this.nextCheckAt.set(key, nextScheduledRunAt(Date.now(), job.timeframe, traderConfig.CLOSE_GRACE_MS));
                 continue;
               }
@@ -115,18 +126,32 @@ export class MarketIntelligenceScheduler {
               });
               const higherTimeframes = requiredHigherTimeframes(job.timeframe, config.marketIntelligenceTimeframes);
               const higherSeries = await Promise.all(higherTimeframes.map(async (timeframe) => {
-                const higher = await fetchMarketData(job.symbol, timeframe, CANDLE_LIMIT);
-                if (higher.stale || !hasFreshClosedCandleData(higher.candles, timeframe, Date.now(), config.marketDataMaxStaleTtlMultiplier, market)) {
+                try {
+                  const higher = await fetchMarketData(job.symbol, timeframe, CANDLE_LIMIT);
+                  if (higher.stale || !hasFreshClosedCandleData(higher.candles, timeframe, Date.now(), config.marketDataMaxStaleTtlMultiplier, market)) {
+                    return [timeframe, []] as const;
+                  }
+                  return [timeframe, higher.candles] as const;
+                } catch {
                   return [timeframe, []] as const;
                 }
-                return [timeframe, higher.candles] as const;
               }));
               const higherInput = Object.fromEntries(higherSeries) as HigherTimeframeCandles;
+              const mlPrediction = await fetchExistingMLPrediction(job.symbol, job.timeframe).catch(() => {
+                // ML is supplementary evidence. A model-service outage must not suppress
+                // otherwise valid deterministic market analysis or signal lifecycle updates.
+                return undefined;
+              });
               const result = await analyze({
                 symbol: job.symbol, timeframe: job.timeframe, candles: closed,
                 candlesByTimeframe: assembleHigherTimeframeCandles(higherInput, job.timeframe, config.marketIntelligenceTimeframes),
                 candleClosure: 'verified_closed', dataState: 'ready',
                 dataSource: { provider: series.dataset.provider, fetchedAt: series.fetchedAt, datasetId: series.dataset.id, marketType: market.marketType },
+                ml: mlPrediction ? {
+                  prediction: mlPrediction,
+                  featureSnapshot: mlPrediction.feature_snapshot,
+                  datasetId: mlPrediction.dataset_id,
+                } : undefined,
               });
               const persisted = await persistMarketAnalysis({
                 symbol: job.symbol, marketType: market.marketType, timeframe: job.timeframe,
@@ -145,6 +170,14 @@ export class MarketIntelligenceScheduler {
               };
             } catch (error) {
               const reason = error instanceof Error ? error.message : 'Market intelligence cycle failed.';
+              if (error instanceof MarketDataProviderError && error.status === 404) {
+                recordProviderUnavailable(job.symbol, job.timeframe);
+              } else {
+                const category = error instanceof MarketDataProviderError && error.status === 429 ? 'rate-limited'
+                  : error instanceof Error && /timeout|timed out/i.test(error.message) ? 'timeout'
+                    : 'provider-or-validation-error';
+                recordProviderTimeframeError(job.symbol, job.timeframe, category);
+              }
               this.snapshot = { ...this.snapshot, state: 'degraded', lastError: `${job.symbol} ${job.timeframe}: ${reason}` };
               this.nextCheckAt.set(key, Date.now() + config.marketIntelligencePollMs);
               console.error(JSON.stringify({ event: 'market_intelligence_job_failed', symbol: job.symbol, timeframe: job.timeframe, reason }));

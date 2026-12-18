@@ -92,6 +92,8 @@ export function buildServer() {
     onExceeded: (request) => request.log.warn({ userId: request.authenticatedUserId, route: request.routeOptions.url }, 'authenticated request rate limit exceeded'),
     errorResponseBuilder: () => ({ statusCode: 429, error: 'Too Many Requests', message: 'Too many requests. Please try again later.' }),
   });
+  // Register CORS before route plugins so preflight and CORS hooks cover every API route.
+  void app.register(cors, { origin: allowedOrigins() });
   registerAuthGuards(app);
   app.addHook('preHandler', async (request, reply) => {
     if (process.env.NODE_ENV !== 'test' && request.url.startsWith('/api/v1/backtests')) {
@@ -102,7 +104,6 @@ export function buildServer() {
   const scheduler = marketIntelligenceScheduler;
   const backtestRunner = new BacktestRunner((message, detail) => app.log.warn({ detail }, message));
 
-  void app.register(cors, { origin: allowedOrigins() });
   void app.register(decisionRoutes, scheduler);
   void app.register(marketRoutes);
   void app.register(retiredTradingRoutes);
