@@ -8,7 +8,7 @@ export class MLPredictionServiceError extends Error {
 
 const missingModelUntil = new Map<string, number>();
 const existingPredictionCache = new Map<string, { expiresAt: number; prediction: MLPrediction }>();
-const MISSING_MODEL_CACHE_MS = 30 * 60 * 1000;
+const MISSING_MODEL_CACHE_MS = 5 * 60 * 1000;
 const EXISTING_PREDICTION_CACHE_MS = 30_000;
 
 function isFeatureSnapshot(value: unknown): value is Record<string, number> {
