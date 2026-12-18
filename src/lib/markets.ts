@@ -214,6 +214,7 @@ export function getTrackedMarkets(): Market[] {
 export function getMarketsByType(type: MarketType): Market[] {
   const markets = currentMarketUniverse();
   return markets.filter((market) => market.marketType === type && market.isActive
+    && isProviderSupportedMarket(market)
     && getMarketAvailability(market.symbol).status !== 'unavailable');
 }
 
