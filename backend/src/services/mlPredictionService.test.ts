@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../config';
-import { fetchExistingMLPrediction, fetchMLPrediction, MLPredictionServiceError } from './mlPredictionService';
+import { fetchExistingMLPrediction, fetchMLPrediction } from './mlPredictionService';
 
 const original = {
   supabaseUrl: config.supabaseUrl,
