@@ -35,6 +35,8 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
   analyze(context: MLEngineContext): EngineResult<MLPredictionAnalysis> {
     const startedAt = performance.now();
     const prediction = context.prediction;
+    const directionalProbability = prediction?.directional_probability
+      ?? (prediction?.prediction === 'down' ? 1 - (prediction?.probability ?? 0.5) : prediction?.prediction === 'flat' ? 0.5 : prediction?.probability ?? 0.5);
     const featureCount = context.featureSnapshot ? Object.keys(context.featureSnapshot).length : 0;
     const lineageComplete = Boolean(prediction?.model_version && context.datasetId && featureCount > 0);
     const lineageMatches = Boolean(
@@ -78,7 +80,7 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
         kind: 'predicted',
         source: ENGINE_NAME,
         direction: prediction.prediction === 'up' ? 'bullish' : prediction.prediction === 'down' ? 'bearish' : 'neutral',
-        score: usable ? prediction.probability : 0,
+        score: usable ? directionalProbability : 0,
         explanation: `${prediction.prediction} prediction at ${(prediction.probability * 100).toFixed(1)}% probability from model ${prediction.model_version}.`,
       }]
       : [];
@@ -90,7 +92,7 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
       inputContextId: context.inputContextId,
       status: usable ? 'ok' : 'degraded',
       result,
-      confidence: usable ? (prediction?.probability ?? 0) : 0,
+      confidence: usable ? directionalProbability : 0,
       evidence,
       warnings,
       latencyMs: performance.now() - startedAt,
