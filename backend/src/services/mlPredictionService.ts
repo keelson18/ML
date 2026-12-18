@@ -50,6 +50,7 @@ async function requestPrediction(
     'Content-Type': 'application/json',
     apikey: config.supabaseAnonKey,
   };
+  if (!accessToken) headers.Authorization = `Bearer ${config.supabaseAnonKey}`; // Satisfy Supabase verify_jwt; x-api-key separately authorizes the service operation.
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   else if (config.mlServiceApiKey.trim().length >= 32) headers['x-api-key'] = config.mlServiceApiKey.trim();
   else throw new MLPredictionServiceError('Service-to-service ML authentication is not configured.', 503);
