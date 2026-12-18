@@ -1,5 +1,5 @@
 import type { Timeframe } from '../../../src/lib/types';
-import { MARKET_UNIVERSE, getMarket } from '../../../src/lib/markets';
+import { getCanonicalMarket, getCanonicalMarketUniverse } from '../../../src/lib/markets';
 import { providerSupport } from '../../../src/lib/marketCapabilities';
 import { config } from '../config';
 import { analyze } from '../services/decisionService';
@@ -40,7 +40,7 @@ export class MarketIntelligenceScheduler {
   private probeCursor = 0;
   private snapshot: MarketIntelligenceSnapshot = {
     state: config.marketIntelligenceEnabled ? 'stopped' : 'disabled', cycleInProgress: false,
-    registeredMarkets: MARKET_UNIVERSE.filter((market) => market.isActive).length, verifiedMarkets: 0,
+    registeredMarkets: getCanonicalMarketUniverse().filter((market) => market.isActive).length, verifiedMarkets: 0,
     monitoredTimeframes: config.marketIntelligenceTimeframes, analysesPersisted: 0, signalsPublished: 0,
     outcomesEvaluated: 0, signalsCompleted: 0,
     lastCycleAt: null, lastAnalysisAt: null, lastError: null,
@@ -74,7 +74,7 @@ export class MarketIntelligenceScheduler {
       const cycleStart = Date.now();
       try {
         let providerStatus = getMarketAvailability();
-        const probeCandidates = MARKET_UNIVERSE.filter((market) => market.isActive && providerSupport(market).supported);
+        const probeCandidates = getCanonicalMarketUniverse().filter((market) => market.isActive && providerSupport(market).supported);
         const rotatedCandidates = probeCandidates.map((_, index) => probeCandidates[(this.probeCursor + index) % Math.max(1, probeCandidates.length)]!);
         const nextProbe = rotatedCandidates.find((market) => providerStatus.find((item) => item.symbol === market.symbol)?.status !== 'verified');
         if (nextProbe) {
@@ -83,9 +83,9 @@ export class MarketIntelligenceScheduler {
           providerStatus = getMarketAvailability();
         }
         const availability = new Map(providerStatus.map((item) => [item.symbol, item]));
-        const markets = MARKET_UNIVERSE.filter((market) => market.isActive
+        const markets = getCanonicalMarketUniverse().filter((market) => market.isActive
           && providerSupport(market).supported && availability.get(market.symbol)?.status === 'verified');
-        this.snapshot = { ...this.snapshot, verifiedMarkets: markets.length };
+        this.snapshot = { ...this.snapshot, registeredMarkets: getCanonicalMarketUniverse().filter((market) => market.isActive).length, verifiedMarkets: markets.length };
         const jobs = markets.flatMap((market) => config.marketIntelligenceTimeframes.map((timeframe) => ({ symbol: market.symbol, timeframe })));
         let cursor = 0;
         const worker = async () => {
@@ -96,7 +96,7 @@ export class MarketIntelligenceScheduler {
             if ((this.nextCheckAt.get(key) ?? 0) > cycleStart) continue;
             try {
               const series = await fetchMarketData(job.symbol, job.timeframe, CANDLE_LIMIT);
-              const market = getMarket(job.symbol);
+              const market = getCanonicalMarket(job.symbol);
               const closed = selectClosedCandles(series.candles, job.timeframe, Date.now());
               const latest = closed.at(-1);
               if (series.stale || !latest || !market || closed.length < MINIMUM_CANDLES

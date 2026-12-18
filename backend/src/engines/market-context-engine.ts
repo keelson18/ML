@@ -4,6 +4,7 @@ import type { TrendSnapshot, TrendDirection, TrendStrength, MarketBehaviour, Vol
 import { TREND_ENSEMBLE_CONFIG } from '../../../src/lib/trend';
 import { analyzeMarketStructure, MARKET_STRUCTURE_CONFIG, type StructureState } from '../../../src/lib/market-structure';
 import type { EngineContext, EngineEvidence, EngineResult, IntelligenceEngine } from './contracts';
+import { candleSeconds } from '../trader/candle-math';
 
 export interface MarketContextAnalysis {
   chartRead: { bias: 'bullish' | 'bearish' | 'neutral'; location: 'at_support' | 'at_resistance' | 'mid-range' | 'breaking_out'; suggestedSetup: 'pullback-continuation' | 'breakout' | 'mean-reversion' | null; summary: string };
@@ -174,11 +175,38 @@ export const marketContextEngine: IntelligenceEngine<MarketContextAnalysis> = {
     const asOf = new Date().toISOString();
     const { snapshot, structure, atrValue, rsiValue } = makeTrend(context, asOf);
     const htfSeries = context.candlesByTimeframe;
-    const htfCandles = htfSeries?.['1h'] ?? htfSeries?.['4h'] ?? htfSeries?.['1d'];
-    if (htfCandles?.length) {
-      const htf = makeTrend({ ...context, candles: htfCandles, timeframe: htfSeries?.['1h'] ? '1h' : htfSeries?.['4h'] ? '4h' : '1d', candlesByTimeframe: undefined }, asOf).snapshot;
-      snapshot.higherTimeframe = { status: 'available', direction: htf.direction, strength: htf.strength, regime: htf.regime,
-        alignmentWithPrimary: htf.direction === snapshot.direction ? 'aligned' : htf.direction === 'neutral' || snapshot.direction === 'neutral' ? 'neutral' : 'opposed' };
+    const primaryLatestTime = context.candles.at(-1)?.time ?? Number.POSITIVE_INFINITY;
+    const multiTimeframe = (['1d', '4h', '1h'] as const).flatMap((timeframe) => {
+      const series = htfSeries?.[timeframe]?.filter((candle) =>
+        candle.time < primaryLatestTime
+        && (candle.closeTime !== undefined
+          ? candle.closeTime <= primaryLatestTime
+          : (candle.time + candleSeconds(timeframe, candle.time)) * 1000 <= primaryLatestTime * 1000));
+      if (!series || series.length < 50) return [];
+      const htf = makeTrend({ ...context, candles: series, timeframe, candlesByTimeframe: undefined }, asOf).snapshot;
+      return [{
+        timeframe,
+        status: 'available' as const,
+        direction: htf.direction,
+        strength: htf.strength,
+        regime: htf.regime,
+        alignmentWithPrimary: htf.direction === snapshot.direction ? 'aligned' as const
+          : htf.direction === 'neutral' || snapshot.direction === 'neutral' ? 'neutral' as const
+            : 'opposed' as const,
+      }];
+    });
+    if (multiTimeframe.length) {
+      snapshot.multiTimeframe = multiTimeframe;
+      const preferred = multiTimeframe.find((item) => item.timeframe === '1d')
+        ?? multiTimeframe.find((item) => item.timeframe === '4h')
+        ?? multiTimeframe[0]!;
+      snapshot.higherTimeframe = {
+        status: 'available',
+        direction: preferred.direction,
+        strength: preferred.strength,
+        regime: preferred.regime,
+        alignmentWithPrimary: preferred.alignmentWithPrimary,
+      };
     }
     const latest = context.candles.at(-1);
     const volatilityState = snapshot.volatility;

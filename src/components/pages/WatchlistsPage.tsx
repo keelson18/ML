@@ -95,7 +95,7 @@ export default function WatchlistsPage({ userId }: Props) {
   return (
     <div className="page-frame space-y-6">
       <div className="page-heading">
-        <div className="page-heading-copy"><div className="page-eyebrow"><Star className="w-3.5 h-3.5" /> Personal workspace</div><h1>Watchlists</h1><p>Monitor supported cryptocurrency and commodity instruments with provider-backed quotes.</p></div>
+        <div className="page-heading-copy"><div className="page-eyebrow"><Star className="w-3.5 h-3.5" /> Personal workspace</div><h1>Watchlists</h1><p>Monitor provider-verified instruments across the supported market universe.</p></div>
         <button type="button" onClick={() => { void load(); }} disabled={loading} className="p-2 rounded-lg hover:bg-surface text-muted disabled:opacity-50" title="Refresh watchlist" aria-label="Refresh watchlist"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
       </div>
 

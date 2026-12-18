@@ -18,6 +18,8 @@ Streamed prices are display-only. Trading decisions use closed candles from the 
 - Provider 429 handling and bounded application request protection remain in the REST path. Application safeguards do not describe or remove provider-side plan limits.
 - Streaming does not prove freshness. The server monitors feed health, and paper entries remain blocked when required closed-candle data is stale.
 - After feed recovery, REST polling remains active and supplies closed candles; the stream is not a historical gap-repair source.
+- Browser polling falls back every 30 seconds while streaming is unavailable. With a genuinely connected stream, polling becomes a five-minute reconciliation only.
+- Candle responses identify `marketDataMode`, `marketDataStatus`, source timestamps and provider/dataset provenance.
 
 ## Verification status
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMarketPrice, MARKET_UNIVERSE, clearDiscoveredMarkets, getDiscoverableMarkets, getMarket, getMarketsByType, getPaperTradableMarkets, getSupportedProductMarkets, getTrackedMarkets, isSupportedProductMarket, setDiscoveredMarkets, setMarketAvailability } from './markets';
+import { formatMarketPrice, MARKET_UNIVERSE, clearDiscoveredMarkets, getCanonicalMarket, getCanonicalMarketUniverse, getDiscoverableMarkets, getMarket, getMarketsByType, getPaperTradableMarkets, getSupportedProductMarkets, getTrackedMarkets, isSupportedProductMarket, setDiscoveredMarkets, setMarketAvailability } from './markets';
 import { providerAdapterFor, providerSupport } from './marketCapabilities';
 
 describe('market price formatting', () => {
@@ -35,6 +35,28 @@ describe('crypto market universe', () => {
     setDiscoveredMarkets([listed]);
     expect(getMarketsByType('crypto').map(({ symbol }) => symbol)).toEqual(['BTCUSD']);
     expect(getMarket('ETHUSD')).toBeUndefined();
+    clearDiscoveredMarkets();
+  });
+
+  it('rejects invalid, duplicate, and mismapped discovered instruments', () => {
+    const btc = MARKET_UNIVERSE.find((market) => market.symbol === 'BTCUSD')!;
+    setDiscoveredMarkets([
+      btc,
+      { ...btc, symbol: 'BTCUSD', sourceSymbol: 'BTCUSD', canonicalSymbol: 'BTCUSD' },
+      { ...btc, symbol: 'ETHUSDT', baseAsset: 'ETH', quoteAsset: 'USDT', sourceSymbol: 'ETHUSDT' },
+      { ...btc, symbol: 'ETHUSD', baseAsset: 'ETH', sourceSymbol: 'BTCUSD' },
+    ]);
+    expect(getCanonicalMarketUniverse().filter((market) => market.marketType === 'crypto').map(({ symbol }) => symbol)).toEqual(['BTCUSD']);
+    expect(getCanonicalMarket('BTCUSD')?.canonicalSymbol).toBe('BTCUSD');
+    clearDiscoveredMarkets();
+  });
+
+  it('removes delisted discovered instruments from the canonical universe', () => {
+    setDiscoveredMarkets([MARKET_UNIVERSE.find((market) => market.symbol === 'BTCUSD')!]);
+    expect(getCanonicalMarket('BTCUSD')).toBeDefined();
+    setDiscoveredMarkets([]);
+    expect(getCanonicalMarket('BTCUSD')).toBeUndefined();
+    expect(getCanonicalMarketUniverse().filter((market) => market.marketType === 'crypto')).toEqual([]);
     clearDiscoveredMarkets();
   });
 

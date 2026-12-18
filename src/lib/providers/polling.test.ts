@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Candle } from '../types';
-import { emitLatestCandle, shouldEmitLatestCandle } from './client';
+import { emitLatestCandle, marketDataPollingIntervalMs, shouldEmitLatestCandle } from './client';
 import { getNewlyClosedCandles } from './polling';
 
 // Keeps fixtures small while making candle timestamps explicit.
@@ -52,5 +52,12 @@ describe('shouldEmitLatestCandle', () => {
     const emitted = emitLatestCandle(100, original, next, (value, closed) => updates.push({ candle: value, closed }));
     expect(emitted).toEqual(next);
     expect(updates).toEqual([{ candle: next, closed: false }]);
+  });
+});
+
+describe('stream reconciliation polling', () => {
+  it('uses frequent polling for fallback mode and slow reconciliation for a live stream', () => {
+    expect(marketDataPollingIntervalMs('binanceus', false)).toBe(30_000);
+    expect(marketDataPollingIntervalMs('binanceus', true)).toBe(300_000);
   });
 });

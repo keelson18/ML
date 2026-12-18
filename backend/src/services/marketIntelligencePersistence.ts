@@ -59,7 +59,7 @@ export async function persistMarketAnalysis(input: PersistAnalysisInput): Promis
       asset_class: assetClass(input.marketType),
       timeframe: input.timeframe,
       direction: input.decision.decision,
-      status: 'active',
+      status: 'detected',
       signal_time: candleIso,
       reference_price: input.referencePrice,
       entry_level: input.decision.entry ?? null,
@@ -88,6 +88,51 @@ export async function persistMarketAnalysis(input: PersistAnalysisInput): Promis
         { signal_id: signalId, from_state: 'confirmed', to_state: 'active', reason: 'Informational signal published; no order or position was created.' },
       ], { onConflict: 'signal_id,to_state', ignoreDuplicates: true });
       if (historyError) throw new Error('Signal lifecycle history could not be persisted.');
+      const { error: activeError } = await client.from('trading_signals')
+        .update({ status: 'active', updated_at: new Date().toISOString() })
+        .eq('id', signalId)
+        .in('status', ['detected', 'confirmed']);
+      if (activeError) throw new Error('Signal could not be transitioned to active.');
+
+      const { data: watchlists, error: watchlistError } = await client
+        .from('user_watchlists')
+        .select('user_id')
+        .contains('symbols', [input.symbol]);
+      if (watchlistError) throw new Error('Watchlist notification targeting could not be loaded.');
+      if (!watchlistError && watchlists?.length) {
+        const userIds = [...new Set(watchlists.map((row) => String(row.user_id)).filter(Boolean))];
+        const { data: preferences, error: preferencesError } = await client
+          .from('user_preferences')
+          .select('user_id,notifications')
+          .in('user_id', userIds);
+        if (preferencesError) throw new Error('Notification preferences could not be loaded.');
+        const enabledUserIds = new Set((preferences ?? [])
+          .filter((row) => (row.notifications as { marketAlerts?: unknown } | null)?.marketAlerts === true)
+          .map((row) => String(row.user_id)));
+        const notifications = userIds
+          .filter((userId) => enabledUserIds.has(userId))
+          .map((userId) => ({
+            user_id: userId,
+            notification_type: 'market_alert',
+            title: `${input.decision.decision} ${input.symbol}`,
+            body: `${input.timeframe} informational signal: ${input.decision.explanation}`,
+            href: '/signals',
+            source_id: signalId,
+          }));
+        if (notifications.length) {
+          const existing = await client.from('in_app_notifications')
+            .select('user_id')
+            .eq('notification_type', 'market_alert')
+            .eq('source_id', signalId);
+          if (existing.error) throw new Error('Existing market-alert notifications could not be checked.');
+          const existingUserIds = new Set((existing.data ?? []).map((row) => String(row.user_id)));
+          const newNotifications = notifications.filter((notification) => !existingUserIds.has(notification.user_id));
+          if (newNotifications.length) {
+            const insertedNotifications = await client.from('in_app_notifications').insert(newNotifications);
+            if (insertedNotifications.error) throw new Error('Market-alert notifications could not be persisted.');
+          }
+        }
+      }
     }
   }
 

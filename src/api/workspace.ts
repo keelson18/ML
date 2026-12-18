@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { authenticatedBackendRequest } from '../lib/backend-api';
 
 export interface UserPreferences {
   theme: 'light' | 'dark';
@@ -15,8 +16,6 @@ export interface PriceAlert {
   createdAt: string;
 }
 
-const DEFAULT_NOTIFICATIONS: UserPreferences['notifications'] = { marketAlerts: true, news: false };
-
 function mapAlert(row: Record<string, unknown>): PriceAlert {
   return {
     id: row.id as string,
@@ -31,43 +30,28 @@ function mapAlert(row: Record<string, unknown>): PriceAlert {
 
 export const workspaceApi = {
   async getPreferences(): Promise<UserPreferences | null> {
-    const { data, error } = await supabase.from('user_preferences').select('theme,notifications').maybeSingle();
-    if (error) throw error;
-    if (!data) return null;
-    const notifications = data.notifications as Partial<UserPreferences['notifications']> | null;
-    return {
-      theme: data.theme as UserPreferences['theme'],
-      notifications: { marketAlerts: notifications?.marketAlerts ?? true, news: notifications?.news ?? false },
-    };
+    return authenticatedBackendRequest<UserPreferences>('/api/v1/me/preferences');
   },
 
   async savePreferences(preferences: Partial<UserPreferences>): Promise<void> {
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError) throw authError;
-    if (!user) throw new Error('Authentication required.');
-    const current = await workspaceApi.getPreferences();
-    const { error } = await supabase.from('user_preferences').upsert({
-      user_id: user.id,
-      theme: preferences.theme ?? current?.theme ?? 'dark',
-      notifications: preferences.notifications ?? current?.notifications ?? DEFAULT_NOTIFICATIONS,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'user_id' });
-    if (error) throw error;
+    await authenticatedBackendRequest<{ theme: UserPreferences['theme']; notifications: UserPreferences['notifications'] }>(
+      '/api/v1/me/preferences',
+      { method: 'PUT', body: JSON.stringify(preferences) },
+    );
   },
 
   async getWatchlist(userId: string): Promise<string[]> {
-    const { data, error } = await supabase.from('user_watchlists').select('symbols').eq('user_id', userId).maybeSingle();
-    if (error) throw error;
-    return data?.symbols ?? [];
+    void userId;
+    const response = await authenticatedBackendRequest<{ symbols: string[] }>('/api/v1/me/watchlist');
+    return response.symbols;
   },
 
   async saveWatchlist(userId: string, symbols: string[]): Promise<void> {
-    const { error } = await supabase.from('user_watchlists').upsert({
-      user_id: userId,
-      symbols,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'user_id' });
-    if (error) throw error;
+    void userId;
+    await authenticatedBackendRequest<{ symbols: string[] }>('/api/v1/me/watchlist', {
+      method: 'PUT',
+      body: JSON.stringify({ symbols }),
+    });
   },
 
   async getAlerts(): Promise<PriceAlert[]> {

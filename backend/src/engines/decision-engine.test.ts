@@ -3,6 +3,7 @@ import type { Candle } from '../../../src/lib/types';
 import { masterDecisionEngine, confidencePercentage, type DecisionEngineContext } from './decision-engine';
 import { selectBestStrategy, STRATEGY_REGISTRY } from '../../../src/lib/strategies/index';
 import { DECISION_ASSUMPTIONS } from './decision-assumptions';
+import { NO_TRADE_REASONS } from './no-trade-reasons';
 
 const candles: Candle[] = Array.from({ length: 240 }, (_, index) => {
   const close = 100 + index * 0.4;
@@ -122,10 +123,32 @@ describe('master decision staged behavior', () => {
     expect(riskBlocked.result.confidenceBreakdown?.riskBlocked).toBe(true);
   });
 
-  it('keeps a supplied plan on the action only when its levels are directionally valid', () => {
+  it('blocks an action when a supplied higher timeframe opposes the primary setup', () => {
+    forceSignal('buy');
+    const plan = { zone: { low: candles.at(-1)!.close - 1, high: candles.at(-1)!.close }, invalidation: candles.at(-1)!.close - 2, targets: [{ price: candles.at(-1)!.close + 6 }] };
+    const higher = candles.map((candle, index) => {
+      const close = 200 - index * 0.4;
+      return { ...candle, open: close + 0.1, high: close + 0.3, low: close - 0.3, close };
+    });
+    const result = masterDecisionEngine.analyze(context({ tradePlan: plan, candlesByTimeframe: { '4h': higher } }));
+    expect(result.result.decision).toBe('NO_TRADE');
+    expect(result.result.noTradeReasonCode).toBe(NO_TRADE_REASONS.HIGHER_TIMEFRAME_CONFLICT);
+    expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'higher_timeframe_context')?.passed).toBe(false);
+  });
+
+  it('returns a stable missing-multi-timeframe reason instead of confirming without HTF context', () => {
     forceSignal('buy');
     const plan = { zone: { low: candles.at(-1)!.close - 1, high: candles.at(-1)!.close }, invalidation: candles.at(-1)!.close - 2, targets: [{ price: candles.at(-1)!.close + 6 }] };
     const result = masterDecisionEngine.analyze(context({ tradePlan: plan }));
+    expect(result.result.decision).toBe('NO_TRADE');
+    expect(result.result.noTradeReasonCode).toBe(NO_TRADE_REASONS.MULTI_TIMEFRAME_DATA_MISSING);
+  });
+
+  it('keeps a supplied plan on the action only when its levels are directionally valid', () => {
+    forceSignal('buy');
+    const plan = { zone: { low: candles.at(-1)!.close - 1, high: candles.at(-1)!.close }, invalidation: candles.at(-1)!.close - 2, targets: [{ price: candles.at(-1)!.close + 6 }] };
+    const alignedHigher = candles.map((candle, index) => ({ ...candle, time: index * 14_400 }));
+    const result = masterDecisionEngine.analyze(context({ tradePlan: plan, candlesByTimeframe: { '4h': alignedHigher } }));
     expect(result.result.decision).toBe('BUY');
     expect(result.result.entry).toBe(plan.zone.high);
     expect(result.result.invalidation).toBe(plan.invalidation);
@@ -159,6 +182,9 @@ describe('master decision staged behavior', () => {
           featureSnapshot: { rsi14: 0.6 }, datasetId: 'fixture-dataset',
         } : undefined;
         const result = masterDecisionEngine.analyze(context({ candles: sample, ...(plan ? { tradePlan: plan } : {}),
+          ...(plan ? { candlesByTimeframe: { '4h': bias === 'sell'
+            ? sample.map((candle, index) => ({ ...candle, time: index * 14_400 }))
+            : sample.map((candle, index) => ({ ...candle, time: index * 14_400 })) } } : {}),
           ...(contradictionMl ? { ml: contradictionMl } : {}),
           risk: { ...context().risk, state: { ...context().risk.state, ...(accountState === 'blocked' ? { currentDailyPnL: -0.06 } : {}) } },
         }));

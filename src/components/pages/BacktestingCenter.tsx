@@ -515,15 +515,12 @@ function TradesPanel(props: { trades: BacktestTrade[]; allTrades: BacktestTrade[
   setSideFilter: (value: 'all' | 'long') => void; exportTrades: () => void }) {
   const reasons = [...new Set(props.allTrades.flatMap((trade) => trade.exitReason.split(' + ')))].sort();
   const setTradeSelected = props.setSelectedTradeId;
-  const rows = useMemo<TradeGridRow[]>(() => {
-    const entryReason = (trade: BacktestTrade) => props.plans.find((plan) => plan.id === trade.planId)?.thesis ?? 'Plan rationale unavailable';
-    return props.trades.map((trade) => ({
-      ...trade,
-      entryReasonLabel: entryReason(trade),
-      sideLabel: 'Long',
-      mfeMaeLabel: `${trade.mfeR?.toFixed(2) ?? 'N/A'} / ${trade.maeR?.toFixed(2) ?? 'N/A'}R`,
-    }));
-  }, [props.trades, props.plans]);
+  const rows = useMemo<TradeGridRow[]>(() => props.trades.map((trade) => ({
+    ...trade,
+    entryReasonLabel: props.plans.find((plan) => plan.id === trade.planId)?.thesis ?? 'Plan rationale unavailable',
+    sideLabel: 'Long',
+    mfeMaeLabel: `${trade.mfeR == null ? '--' : `${trade.mfeR.toFixed(2)}R`} / ${trade.maeR == null ? '--' : `${trade.maeR.toFixed(2)}R`}`,
+  })), [props.plans, props.trades]);
   const columns = useMemo<GridColDef<TradeGridRow>[]>(() => [
     { field: 'entryTime', headerName: 'Entry UTC', minWidth: 130, flex: 1, renderCell: ({ row }) => <button type="button" aria-label={`Focus ${row.symbol} trade, ${row.exitReason}, ${money(row.pnlAfterCosts)}`} onClick={() => setTradeSelected(row.positionId)} className="underline decoration-border underline-offset-2">{formatUtc(row.entryTime)}</button> },
     { field: 'exitTime', headerName: 'Exit UTC', minWidth: 130, flex: 1, renderCell: ({ row }) => formatUtc(row.exitTime) },

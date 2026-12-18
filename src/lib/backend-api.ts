@@ -118,6 +118,7 @@ export interface SignalOutcomeObservation {
   invalidation_reached: boolean;
   target_reached: boolean;
   completed: boolean;
+  terminal_reason?: 'invalidation' | 'target' | 'horizon' | null;
   data_provider: string;
   dataset_id: string;
 }
@@ -220,8 +221,10 @@ export interface MarketDataResponse {
   trendSnapshot: TrendSnapshot;
   identity: MarketDataIdentity;
   dataset: { id: string; provider: MarketDataProvider; sourceInstrument: string; quoteCurrency: string; timeframe: Timeframe; startTimestamp: number | null; endTimestamp: number | null; dataVersion: string };
-  marketDataStatus: 'LIVE' | 'DELAYED' | 'MARKET CLOSED' | 'OFFLINE';
+  marketDataStatus: 'LIVE' | 'DELAYED' | 'END_OF_DAY' | 'HISTORICAL' | 'MARKET CLOSED' | 'OFFLINE';
+  marketDataMode: 'live-stream' | 'rest' | 'end-of-day' | 'historical';
   lastUpdateAt: number | null;
+  provenance: { provider: MarketDataProvider; sourceInstrument: string; datasetId: string; dataVersion: string };
 }
 
 export async function downloadPersonalDataExport(): Promise<Blob> {

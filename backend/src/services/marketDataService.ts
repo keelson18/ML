@@ -55,9 +55,10 @@ const inFlightMarketRequests = new Map<string, Map<number, Promise<MarketDataSer
 // These states follow provider 429 responses only; plan quotas are enforced by the provider.
 let massiveBackoff = new ProviderBackoff();
 let twelveDataBackoff = new ProviderBackoff();
+let binanceUsBackoff = new ProviderBackoff();
 
-export function getProviderBackoffSnapshots(): { massive: ProviderBackoffSnapshot; twelveData: ProviderBackoffSnapshot } {
-  return { massive: massiveBackoff.snapshot(), twelveData: twelveDataBackoff.snapshot() };
+export function getProviderBackoffSnapshots(): { massive: ProviderBackoffSnapshot; twelveData: ProviderBackoffSnapshot; binanceUs: ProviderBackoffSnapshot } {
+  return { massive: massiveBackoff.snapshot(), twelveData: twelveDataBackoff.snapshot(), binanceUs: binanceUsBackoff.snapshot() };
 }
 
 export { getBinanceUsDiagnostics, fetchBinanceUsTicker, getBinanceUsMarket, getBinanceUsMarkets };
@@ -65,6 +66,7 @@ export { getBinanceUsDiagnostics, fetchBinanceUsTicker, getBinanceUsMarket, getB
 export function resetProviderBackoffsForTests(): void {
   massiveBackoff = new ProviderBackoff();
   twelveDataBackoff = new ProviderBackoff();
+  binanceUsBackoff = new ProviderBackoff();
 }
 
 export function clearMarketDataCache(): void {
@@ -74,7 +76,20 @@ export function clearMarketDataCache(): void {
 
 async function resolveMarketDataInstrument(symbol: string): Promise<Market | undefined> {
   const configured = getMarket(symbol);
-  if (configured?.provider === 'binanceus') return getBinanceUsMarket(symbol);
+  if (configured?.provider === 'binanceus') {
+    try {
+      return await getBinanceUsMarket(symbol);
+    } catch (error) {
+      const status = (error as { status?: unknown }).status;
+      if (typeof status === 'number') {
+        const retryAfter = (error as { retryAfter?: unknown }).retryAfter;
+        const retryAfterHeader = typeof retryAfter === 'string' ? retryAfter : null;
+        if (status === 429) binanceUsBackoff.record429(retryAfterDelayMs(retryAfterHeader));
+        throw new MarketDataProviderError('Binance.US', status, retryAfterHeader);
+      }
+      throw error;
+    }
+  }
   return configured ?? getBinanceUsMarket(symbol);
 }
 
@@ -432,7 +447,21 @@ async function fetchMarketDataUncoalesced(canonicalSymbol: string, timeframe: Ti
 async function fetchFromProvider(instrument: Market, timeframe: Timeframe, requestedLimit: number): Promise<Candle[]> {
   const sourceSymbol = instrument.sourceSymbol;
   if (!sourceSymbol) throw new Error(`No source symbol is configured for ${instrument.canonicalSymbol}.`);
-  if (instrument.provider === 'binanceus') return fetchBinanceUsCandles(sourceSymbol, timeframe, requestedLimit);
+  if (instrument.provider === 'binanceus') {
+    await binanceUsBackoff.wait();
+    try {
+      return await fetchBinanceUsCandles(sourceSymbol, timeframe, requestedLimit);
+    } catch (error) {
+      const status = (error as { status?: unknown }).status;
+      if (typeof status === 'number') {
+        const retryAfter = (error as { retryAfter?: unknown }).retryAfter;
+        const retryAfterHeader = typeof retryAfter === 'string' ? retryAfter : null;
+        if (status === 429) binanceUsBackoff.record429(retryAfterDelayMs(retryAfterHeader));
+        throw new MarketDataProviderError('Binance.US', status, retryAfterHeader);
+      }
+      throw error;
+    }
+  }
 
   if (instrument.provider === 'massive') {
     const apiKey = config.massiveApiKey;

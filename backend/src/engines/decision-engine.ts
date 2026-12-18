@@ -11,6 +11,7 @@ import { mlIntelligenceEngine, type MLPredictionAnalysis } from './ml-engine';
 import { portfolioIntelligenceEngine, type PortfolioEngineContext } from './portfolio-engine';
 import { riskIntelligenceEngine, type RiskEngineContext } from './risk-engine';
 import { DECISION_ASSUMPTIONS, type DecisionAssumptions } from './decision-assumptions';
+import { NO_TRADE_REASONS, type NoTradeReasonCode } from './no-trade-reasons';
 
 export type TradeDecisionType = 'BUY' | 'SELL' | 'NO_TRADE';
 
@@ -47,6 +48,7 @@ export interface DecisionEngineContext extends EngineContext {
 
 interface TradeDecisionBase {
   marketBias: Side;
+  noTradeReasonCode?: NoTradeReasonCode;
   stages: {
     setupDetection: { status: 'evaluated' | 'not_evaluated'; reason: string };
     entryConfirmation: { status: 'confirmed' | 'not_confirmed'; reason: string };
@@ -82,7 +84,7 @@ interface TradeDecisionBase {
     higherTimeframe: { available: true; reason: string; alignment: 'aligned' | 'opposed' | 'neutral' } | { available: false; reason: string };
     conflicts: string[];
     gates: Array<{ name: string; passed: boolean; reason: string }>;
-    finalAction: { action: TradeDecisionType; reason: string };
+    finalAction: { action: TradeDecisionType; reason: string; reasonCode?: NoTradeReasonCode };
     assumptions: DecisionAssumptions;
   };
   timestamp: string;
@@ -234,6 +236,9 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       modelCalibrated: ml?.result.calibrated,
     });
     const htfAlignment = market.context.result.trend.higherTimeframe.status === 'available' ? market.context.result.trend.higherTimeframe.alignmentWithPrimary : undefined;
+    const htfContexts = market.context.result.trend.multiTimeframe ?? [];
+    const hasHigherTimeframeConflict = htfContexts.some((item) =>
+      item.alignmentWithPrimary === 'opposed');
     const hardConfidenceFloor = confidenceResult.result.riskBlocked || confidenceResult.result.dataQualityBlocked || confidenceResult.result.contradictionBlocked;
     const htfAdjustment = hardConfidenceFloor ? 0 : htfAlignment === 'aligned' ? 0.1 : htfAlignment === 'opposed' ? -0.1 : 0;
     const confidence = Math.max(0, Math.min(1, confidenceResult.result.overall + htfAdjustment));
@@ -249,6 +254,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       && (direction === 'buy' ? suppliedPlan.invalidation < suppliedPlan.zone.high && suppliedPlan.targets.every((target) => target.price > suppliedPlan.zone.high)
         : direction === 'sell' ? suppliedPlan.invalidation > suppliedPlan.zone.high && suppliedPlan.targets.every((target) => target.price < suppliedPlan.zone.high) : false));
     const entryConfirmed = validPlan && context.candleClosure === 'verified_closed';
+    const missingHigherTimeframeContext = htfContexts.length === 0 && hasDirectionalEvidence && validPlan && entryConfirmed;
     const setupReason = setupEvaluated ? `Eligible strategies produced ${direction} directional evidence; every eligible contribution is included in the trace.` : 'No trend/regime-eligible strategy produced directional setup evidence.';
     const confirmationReason = validPlan && context.candleClosure === 'verified_closed'
       ? 'A completed candle and a structurally supplied zone, invalidation, and target levels are available.'
@@ -256,7 +262,8 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
         : 'The latest candle is not verified closed.';
     const accountRiskApproved = risk.result.accountApproved && portfolio.result.accountApproved;
     const proposalRiskApproved = risk.result.approved && portfolio.result.approved;
-    const hardRejected = dataQualityBlocked || !accountRiskApproved || !proposalRiskApproved || hasHighContradiction;
+    const hardRejected = dataQualityBlocked || !accountRiskApproved || !proposalRiskApproved || hasHighContradiction
+      || hasHigherTimeframeConflict || missingHigherTimeframeContext;
     const directionForAction = direction === 'buy' ? 'BUY' : direction === 'sell' ? 'SELL' : undefined;
     const decision: TradeDecisionType = !hasDirectionalEvidence || hardRejected ? 'NO_TRADE'
       : entryConfirmed && confidence >= assumptions.minimumConfidence && !hasHighContradiction && !hasMediumContradiction && !strategyExecutionBlocked && proposalRiskApproved ? directionForAction ?? 'NO_TRADE'
@@ -264,7 +271,9 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
     const finalReason = decision === 'BUY' || decision === 'SELL'
       ? `${decision} recommendation: trend/regime-eligible strategy evidence, completed-candle confirmation, a confirmed swing-level invalidation/target plan meeting the configured minimum risk/reward, risk approval, and confidence threshold passed.`
       : dataQualityBlocked ? 'No trade: market data quality is blocked.'
-          : hasHighContradiction ? 'No trade: a high-severity contradiction blocks the decision.'
+          : hasHigherTimeframeConflict ? 'No trade: a supplied higher timeframe opposes the primary directional setup.'
+            : missingHigherTimeframeContext ? 'No trade: aligned higher-timeframe context is missing; lower-timeframe evidence is not promoted as confirmed.'
+            : hasHighContradiction ? 'No trade: a high-severity contradiction blocks the decision.'
             : !accountRiskApproved || !proposalRiskApproved ? `No trade: risk approval rejected. ${riskApprovalReasons.join(' ')}`
               : strategyExecutionBlocked ? `No trade: a strategy detector failed. ${market.strategy.result.executionFailures.map((failure) => `${failure.strategy}: ${failure.message}`).join(' ')}`
                 : !hasDirectionalEvidence ? (market.context.result.trend.direction === 'neutral' || market.context.result.trend.direction === 'unknown'
@@ -274,6 +283,18 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
                     : !validPlan ? 'No trade: directional evidence lacks a defensible structural plan.'
                       : !entryConfirmed ? 'No trade: the candle close is not confirmed.'
                         : `No trade: confidence score ${confidencePercentage(confidence)}% is below the ${confidencePercentage(assumptions.minimumConfidence)}% action threshold.`;
+    const noTradeReasonCode: NoTradeReasonCode | undefined = decision !== 'NO_TRADE' ? undefined
+      : dataQualityBlocked ? NO_TRADE_REASONS.DATA_QUALITY_BLOCKED
+        : hasHigherTimeframeConflict ? NO_TRADE_REASONS.HIGHER_TIMEFRAME_CONFLICT
+          : missingHigherTimeframeContext ? NO_TRADE_REASONS.MULTI_TIMEFRAME_DATA_MISSING
+            : hasHighContradiction ? NO_TRADE_REASONS.HIGH_SEVERITY_CONTRADICTION
+              : !accountRiskApproved || !proposalRiskApproved ? NO_TRADE_REASONS.RISK_REJECTED
+                : strategyExecutionBlocked ? NO_TRADE_REASONS.STRATEGY_DETECTOR_FAILED
+                  : !hasDirectionalEvidence ? NO_TRADE_REASONS.NO_DIRECTIONAL_EVIDENCE
+                    : hasMediumContradiction ? NO_TRADE_REASONS.MEDIUM_SEVERITY_CONTRADICTION
+                      : !validPlan ? NO_TRADE_REASONS.NO_STRUCTURAL_PLAN
+                        : !entryConfirmed ? NO_TRADE_REASONS.CANDLE_NOT_CONFIRMED
+                          : NO_TRADE_REASONS.CONFIDENCE_BELOW_THRESHOLD;
     const explanation = `${finalReason}${contradictions.length ? ` ${contradictions.join(' ')}` : ''}`;
     const decisionTrace: TradeDecision['decisionTrace'] = {
       marketContext: {
@@ -301,7 +322,10 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       conflicts: contradictions,
       gates: [
         { name: 'directional_confluence', passed: hasDirectionalEvidence, reason: `${aggregateDirection.direction} score ${aggregateDirection.score.toFixed(3)}; supporting strategies: ${aggregateDirection.supporting.join(', ') || 'none'}; opposing strategies: ${aggregateDirection.opposing.join(', ') || 'none'}; trend carry: ${aggregateDirection.trendCarry}.` },
-        { name: 'higher_timeframe_context', passed: true, reason: htfAlignment ? `${htfAlignment} HTF alignment adjusts confidence by ${htfAdjustment > 0 ? '+' : ''}${htfAdjustment.toFixed(1)}; it never blocks a decision.` : 'HTF unavailable; no confidence adjustment.' },
+        { name: 'higher_timeframe_context', passed: htfContexts.length > 0 ? !hasHigherTimeframeConflict : false, reason: htfContexts.length
+          ? hasHigherTimeframeConflict ? `One or more supplied higher timeframes oppose the primary direction: ${htfContexts.filter((item) => item.alignmentWithPrimary === 'opposed').map((item) => item.timeframe).join(', ')}.`
+            : `${htfContexts.map((item) => `${item.timeframe}:${item.alignmentWithPrimary}`).join(', ')}; HTF alignment adjusts confidence by ${htfAdjustment > 0 ? '+' : ''}${htfAdjustment.toFixed(1)}.`
+          : 'No completed aligned higher-timeframe series supplied; lower-timeframe evidence is not promoted as confirmed.' },
         { name: 'data_quality', passed: !dataQualityBlocked, reason: dataQualityBlocked ? market.dataQuality.result.anomalies.join(' ') || 'Data quality requirements failed.' : 'Closed-candle data quality checks passed.' },
         { name: 'strategy_execution', passed: !strategyExecutionBlocked, reason: strategyExecutionBlocked ? `${market.strategy.result.executionFailures.length} detector failure(s) were reported.` : 'Strategy detectors completed without errors.' },
         { name: 'structural_plan', passed: validPlan, reason: validPlan ? 'Entry zone, invalidation, and target levels are directionally valid.' : 'A structural entry, invalidation, and target plan is missing or invalid.' },
@@ -310,7 +334,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
         { name: 'confidence', passed: confidence >= assumptions.minimumConfidence, reason: `Score ${confidencePercentage(confidence)}%; action threshold ${confidencePercentage(assumptions.minimumConfidence)}%.` },
         { name: 'conflicts', passed: !hasHighContradiction && !hasMediumContradiction, reason: contradictions.join(' ') || 'No decision-blocking conflicts detected.' },
       ],
-      finalAction: { action: decision, reason: finalReason },
+      finalAction: { action: decision, reason: finalReason, ...(noTradeReasonCode ? { reasonCode: noTradeReasonCode } : {}) },
       assumptions,
     };
     let entry: number | undefined;
@@ -345,6 +369,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
 
     const resultBase: TradeDecisionBase = {
       marketBias: deterministicDirection,
+      ...(noTradeReasonCode ? { noTradeReasonCode } : {}),
       stages: {
         setupDetection: { status: setupEvaluated ? 'evaluated' : 'not_evaluated', reason: setupReason },
         entryConfirmation: { status: entryConfirmed ? 'confirmed' : 'not_confirmed', reason: confirmationReason },

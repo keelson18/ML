@@ -10,6 +10,6 @@ export interface DataProvider {
     timeframe: Timeframe,
     onCandle: (candle: Candle, closed: boolean) => void,
     // Polling reports the backend's freshness state and source timestamp when available.
-    onStatus?: (status: 'connecting' | 'open' | 'polling' | 'closed' | 'reconnecting', detail?: string, marketDataStatus?: 'LIVE' | 'DELAYED' | 'MARKET CLOSED' | 'OFFLINE', lastUpdateAt?: number | null) => void,
+    onStatus?: (status: 'connecting' | 'open' | 'polling' | 'closed' | 'reconnecting', detail?: string, marketDataStatus?: 'LIVE' | 'DELAYED' | 'END_OF_DAY' | 'HISTORICAL' | 'MARKET CLOSED' | 'OFFLINE', lastUpdateAt?: number | null) => void,
   ): () => void;
 }

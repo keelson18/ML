@@ -41,7 +41,7 @@ import { MULTI_TIMEFRAME_ANALYSIS_PANELS } from '../lib/terminal';
 import SignOutButton from './SignOutButton';
 import { MarketSymbolSelect, MarketTypeSelect, TimeframeButtons, TimeframeSelect } from './controls/MarketControls';
 
-type MarketDataStatus = 'LIVE' | 'DELAYED' | 'MARKET CLOSED' | 'OFFLINE';
+type MarketDataStatus = 'LIVE' | 'DELAYED' | 'END_OF_DAY' | 'HISTORICAL' | 'MARKET CLOSED' | 'OFFLINE';
 
 export default function Dashboard() {
   const { user, profile, signOut } = useAuth();

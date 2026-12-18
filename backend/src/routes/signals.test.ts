@@ -33,5 +33,6 @@ describe('persisted signal API access and validation', () => {
     expect((await app.inject({ url: '/api/v1/signals?limit=1000', headers })).statusCode).toBe(400);
     expect((await app.inject({ url: '/api/v1/signals?symbol=btc/usd', headers })).statusCode).toBe(400);
     expect((await app.inject({ url: '/api/v1/signals/not-a-uuid', headers })).statusCode).toBe(400);
+    expect((await app.inject({ url: '/api/v1/signals/performance/summary?limit=1001', headers })).statusCode).toBe(400);
   });
 });

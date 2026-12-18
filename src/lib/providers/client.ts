@@ -9,6 +9,11 @@ const POLL_INTERVALS: Record<MarketDataProvider, number> = {
   twelvedata: 30_000,
   binanceus: 30_000,
 };
+const STREAM_RECONCILIATION_INTERVAL_MS = 5 * 60_000;
+
+export function marketDataPollingIntervalMs(provider: MarketDataProvider, streamLive: boolean): number {
+  return streamLive ? STREAM_RECONCILIATION_INTERVAL_MS : POLL_INTERVALS[provider];
+}
 
 // Emit the forming bar again only when its timestamp or OHLCV values changed.
 export function shouldEmitLatestCandle(lastSeenTime: number | undefined, latestTime: number | undefined, lastCandle?: Candle, latestCandle?: Candle): boolean {
@@ -83,7 +88,7 @@ export function createDataProvider(provider: MarketDataProvider | null): DataPro
         } catch (error) {
           if (!stopped) onStatus?.('reconnecting', error instanceof Error ? error.message : 'Market data polling failed.');
         } finally {
-          if (!stopped) timer = setTimeout(() => void poll(), interval);
+          if (!stopped) timer = setTimeout(() => void poll(), provider ? marketDataPollingIntervalMs(provider, streamLive) : interval);
         }
       };
 

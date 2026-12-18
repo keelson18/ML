@@ -1,5 +1,5 @@
 // Holds server-side provider-verification state for registry instruments with existing adapters.
-import { MARKET_UNIVERSE } from '../../../src/lib/markets';
+import { getCanonicalMarket, getCanonicalMarketUniverse, MARKET_UNIVERSE } from '../../../src/lib/markets';
 import { isProviderSupportedMarket, providerSupport } from '../../../src/lib/marketCapabilities';
 import type { MarketDataProvider, Timeframe } from '../../../src/lib/types';
 import { config } from '../config';
@@ -28,15 +28,14 @@ export interface MarketAvailability { symbol: string; provider: AvailabilityProv
 // Probe diagnostics use only the global abuse-protection interval, never provider-plan quotas.
 export function marketProbeSpacingMs(): number { return config.marketProbeIntervalMs; }
 
-const supportedMarkets = MARKET_UNIVERSE.filter((market) => market.isActive && isProviderSupportedMarket(market));
-// Every asset class with a real adapter and mapping is probeable; diagnostics are not crypto-only.
-const probeableMarkets = supportedMarkets;
 export function getProbeableMarketSymbols(): string[] {
-  return probeableMarkets.map((market) => market.symbol);
+  return getCanonicalMarketUniverse()
+    .filter((market) => market.isActive && isProviderSupportedMarket(market))
+    .map((market) => market.symbol);
 }
 
 export function isProbeableMarket(symbol: string): boolean {
-  return probeableMarkets.some((market) => market.symbol === symbol);
+  return getProbeableMarketSymbols().includes(symbol);
 }
 const requiredTimeframes = [...new Set<Timeframe>([
   ...traderConfig.HTF_TIMEFRAMES as Timeframe[],
@@ -60,6 +59,21 @@ let healthCheckQueue = Promise.resolve();
 let nextHealthCheckAt = 0;
 const healthCheckedAt = new Map<string, number>();
 const inFlightHealthChecks = new Map<string, Promise<void>>();
+
+function syncCanonicalAvailabilityRecords(): void {
+  for (const market of getCanonicalMarketUniverse()) {
+    if (statuses.has(market.symbol)) continue;
+    const support = providerSupport(market);
+    statuses.set(market.symbol, {
+      symbol: market.symbol,
+      provider: support.supported && support.provider ? support.provider : 'unsupported',
+      sourceInstrument: support.sourceSymbol ?? market.symbol,
+      status: 'unverified',
+      checkedAt: null,
+      reason: support.supported ? 'No successful provider check has been recorded in this backend process.' : support.reason,
+    });
+  }
+}
 
 export interface MarketReadiness { symbol: string; state: 'Ready' | 'Not ready'; reason: string | null; checkedAt: number | null }
 
@@ -103,7 +117,7 @@ async function ensureOneMarketReady(symbol: string): Promise<void> {
 async function refreshOneMarketReadiness(symbol: string): Promise<void> {
   const lastCheck = healthCheckedAt.get(symbol) ?? 0;
   if (Date.now() - lastCheck < 30_000) return;
-  const market = MARKET_UNIVERSE.find((item) => item.symbol === symbol);
+  const market = getCanonicalMarket(symbol);
   if (!market || !providerSupport(market).supported) return;
   healthCheckedAt.set(symbol, Date.now());
   for (const timeframe of requiredTimeframes) {
@@ -132,7 +146,11 @@ export class MarketProbeInProgressError extends Error {
 }
 
 export function getMarketAvailability(): MarketAvailability[] {
-  return [...statuses.values()].map((status) => ({
+  syncCanonicalAvailabilityRecords();
+  const canonicalSymbols = new Set(getCanonicalMarketUniverse().map((market) => market.symbol));
+  return [...statuses.values()]
+    .filter((status) => canonicalSymbols.has(status.symbol))
+    .map((status) => ({
     ...status,
     timeframes: status.timeframes?.map((result) => ({ ...result })),
   }));
@@ -236,7 +254,7 @@ export function recordProviderTimeframeError(symbol: string, timeframe: Timefram
 export function resetMarketAvailabilityForTests(): void {
   healthCheckedAt.clear();
   nextHealthCheckAt = 0;
-  for (const market of MARKET_UNIVERSE.filter((instrument) => instrument.isActive)) {
+  for (const market of getCanonicalMarketUniverse().filter((instrument) => instrument.isActive)) {
     const current = statuses.get(market.symbol)!;
     statuses.set(market.symbol, { ...current, status: 'unverified', checkedAt: null, timeframes: undefined,
       reason: current.provider === 'unsupported' ? `No shared candle adapter is configured for ${market.provider}.` : 'No successful provider check has been recorded in this backend process.' });
@@ -248,7 +266,8 @@ export async function probeAllMarkets(
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 ): Promise<MarketAvailability[]> {
   if (probeInProgress) throw new MarketProbeInProgressError();
-  const configuredMarkets = probeableMarkets.filter((market) => symbols.includes(market.symbol));
+  const configuredMarkets = getCanonicalMarketUniverse()
+    .filter((market) => market.isActive && isProviderSupportedMarket(market) && symbols.includes(market.symbol));
   probeInProgress = (async () => {
     for (const market of configuredMarkets) {
       const timeframes: TimeframeProbeResult[] = [];

@@ -1,26 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { from, maybeSingle, select } = vi.hoisted(() => ({
-  from: vi.fn(),
-  maybeSingle: vi.fn(),
-  select: vi.fn(),
+const { authenticatedBackendRequest } = vi.hoisted(() => ({
+  authenticatedBackendRequest: vi.fn(),
 }));
 
-vi.mock('../lib/supabase', () => ({ supabase: { from } }));
+vi.mock('../lib/backend-api', () => ({ authenticatedBackendRequest }));
 
 import { workspaceApi } from './workspace';
 
 describe('workspace preferences', () => {
   beforeEach(() => {
-    from.mockReturnValue({ select });
-    select.mockReturnValue({ maybeSingle });
-    maybeSingle.mockResolvedValue({
-      data: {
-        theme: 'light',
-        notifications: { marketAlerts: false, news: true },
-        chart_layers: { structure: false, zones: true, signals: true, tradeLevels: true, trades: true },
-      },
-      error: null,
+    authenticatedBackendRequest.mockResolvedValue({
+      theme: 'light',
+      notifications: { marketAlerts: false, news: true },
     });
   });
 
@@ -29,6 +21,6 @@ describe('workspace preferences', () => {
       theme: 'light',
       notifications: { marketAlerts: false, news: true },
     });
-    expect(select).toHaveBeenCalledWith('theme,notifications');
+    expect(authenticatedBackendRequest).toHaveBeenCalledWith('/api/v1/me/preferences');
   });
 });

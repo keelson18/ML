@@ -59,7 +59,7 @@ export const adminOverviewSchema = z.object({
     nextScheduledAt: z.string().nullable(), lastError: z.string().nullable(),
   }).strict(),
   providers: z.array(z.object({
-    provider: z.enum(['Massive', 'Twelve Data']), ...healthTileSchema.shape,
+    provider: z.enum(['Massive', 'Twelve Data', 'Binance.US']), ...healthTileSchema.shape,
     backoffUntil: z.string().nullable(), last429At: z.string().nullable(),
   }).strict()),
   feeds: z.array(z.object({

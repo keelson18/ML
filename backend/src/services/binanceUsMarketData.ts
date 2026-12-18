@@ -34,7 +34,13 @@ export async function getBinanceUsSymbols(now = Date.now()): Promise<BinanceUsSy
     try {
       const response = await fetchWithTimeout(`${BINANCE_US_REST}/api/v3/exchangeInfo`);
       const { payload } = await readJsonSafe<ExchangeInfo>(response);
-      if (!response.ok) throw new Error(`Binance.US exchange metadata failed (${response.status}).`);
+      if (!response.ok) {
+        const retryAfter = response.headers.get('retry-after');
+        throw Object.assign(new Error(`Binance.US exchange metadata failed (${response.status}).`), {
+          status: response.status,
+          retryAfter,
+        });
+      }
       if (!payload || !Array.isArray(payload.symbols)) throw new Error('Binance.US exchange metadata response is invalid.');
       const symbols = payload.symbols.filter((entry) => entry && typeof entry.symbol === 'string'
         && typeof entry.baseAsset === 'string' && typeof entry.quoteAsset === 'string');

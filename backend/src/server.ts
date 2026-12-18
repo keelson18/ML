@@ -22,6 +22,7 @@ import { registerLiveStream } from './live/register-stream';
 import { readJsonSafe } from '../../shared/http';
 import { isSupabaseServerKey } from './utils/supabase-server-key';
 import { backtestRoutes } from './routes/backtests';
+import { personalWorkspaceRoutes } from './routes/personal-workspace';
 import { BacktestRunner } from './trader/backtest-runner';
 
 // Allowed CORS origins from env, defaults to local dev
@@ -114,6 +115,7 @@ export function buildServer() {
   void app.register(eventRoutes);
   void app.register(newsRoutes);
   void app.register(personalDataRoutes);
+  void app.register(personalWorkspaceRoutes);
   void app.register(learningResearchRoutes);
   registerLiveStream(app, allowedOrigins());
   const healthResponse = async () => ({

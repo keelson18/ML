@@ -6,9 +6,29 @@ let binanceDiscoveryCompleted = false;
 export function setDiscoveredMarkets(markets: Market[]): void {
   discoveredMarkets.clear();
   binanceDiscoveryCompleted = true;
+  const sourceSymbols = new Map<string, string>();
   for (const market of markets) {
-    if (market.marketType === 'crypto' && market.provider === 'binanceus' && market.quoteAsset === 'USD'
-      && market.isActive && /^[A-Z0-9]{2,20}$/.test(market.symbol)) discoveredMarkets.set(market.symbol, market);
+    const valid = market.marketType === 'crypto'
+      && market.provider === 'binanceus'
+      && market.quoteAsset === 'USD'
+      && market.isActive
+      && /^[A-Z0-9]{2,20}$/.test(market.symbol)
+      && /^[A-Z0-9]{2,20}$/.test(market.baseAsset)
+      && market.symbol === `${market.baseAsset}${market.quoteAsset}`;
+    if (!valid) continue;
+    const sourceSymbol = market.sourceSymbol ?? market.symbol;
+    if (sourceSymbols.has(sourceSymbol) && sourceSymbols.get(sourceSymbol) !== market.symbol) continue;
+    sourceSymbols.set(sourceSymbol, market.symbol);
+    const canonicalSymbol = market.canonicalSymbol ?? market.symbol;
+    const id = market.id ?? `binanceus-${market.symbol.toLowerCase()}`;
+    discoveredMarkets.set(market.symbol, {
+      ...market,
+      symbol: market.symbol,
+      canonicalSymbol,
+      sourceSymbol,
+      id,
+      instrumentType: market.instrumentType ?? 'spot-crypto',
+    });
   }
 }
 
@@ -23,6 +43,10 @@ function currentMarketUniverse(): Market[] {
   const bySymbol = new Map(configured.map((market) => [market.symbol, market]));
   for (const market of discoveredMarkets.values()) bySymbol.set(market.symbol, market);
   return [...bySymbol.values()];
+}
+
+export function getCanonicalMarketUniverse(): Market[] {
+  return currentMarketUniverse();
 }
 
 // Full market universe — single source of truth for all instruments
@@ -199,6 +223,10 @@ export function getMarket(symbol: string): Market | undefined {
   const configured = MARKET_UNIVERSE.find((market) => market.symbol === symbol);
   if (configured?.provider === 'binanceus' && binanceDiscoveryCompleted) return undefined;
   return configured;
+}
+
+export function getCanonicalMarket(symbol: string): Market | undefined {
+  return getMarket(symbol);
 }
 
 export function formatMarketPrice(symbol: string, price: number | null | undefined, maximumFractionDigits = 2): string {

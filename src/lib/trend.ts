@@ -58,6 +58,14 @@ export interface TrendSnapshot {
   asOf: string;
   reasons: string[];
   higherTimeframe: { status: 'unavailable'; reason: string } | { status: 'available'; direction: TrendDirection; strength: TrendStrength; regime: MarketBehaviour; alignmentWithPrimary: 'aligned' | 'opposed' | 'neutral' };
+  multiTimeframe?: Array<{
+    timeframe: import('./types').Timeframe;
+    status: 'available';
+    direction: TrendDirection;
+    strength: TrendStrength;
+    regime: MarketBehaviour;
+    alignmentWithPrimary: 'aligned' | 'opposed' | 'neutral';
+  }>;
 }
 
 /** Centralized starting points; confidence remains an evidence score, not a probability. */

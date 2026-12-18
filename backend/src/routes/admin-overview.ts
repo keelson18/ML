@@ -112,7 +112,7 @@ export async function buildAdminOverview(): Promise<AdminOverview> {
     maxCycleAgeMs: (candleSeconds(traderConfig.MGMT_TIMEFRAME as import('../../../src/lib/types').Timeframe, Date.now() / 1000) * 3_000) + traderConfig.CLOSE_GRACE_MS + traderConfig.SCHEDULER_JITTER_MS });
   const schedulerHealth = paperWorkerHealth(schedulerState);
   const providerBackoffs = getProviderBackoffSnapshots();
-  const provider = (name: 'Massive' | 'Twelve Data', backoff: typeof providerBackoffs.massive, configured: boolean) => ({
+  const provider = (name: 'Massive' | 'Twelve Data' | 'Binance.US', backoff: typeof providerBackoffs.massive, configured: boolean) => ({
     provider: name,
     ...tile(!configured ? 'unverified' : backoff.backoffUntil ? 'degraded' : 'ok', !configured ? 'Provider key is not configured.' : backoff.backoffUntil ? 'Provider-directed 429 backoff is active.' : 'No provider-directed backoff is active.', checkedAt),
     backoffUntil: backoff.backoffUntil, last429At: backoff.last429At,
@@ -142,7 +142,7 @@ export async function buildAdminOverview(): Promise<AdminOverview> {
       lastBoundaries: schedulerDiagnostics.lastBoundaries, nextScheduledAt: schedulerDiagnostics.nextScheduledAt,
       lastError: schedulerDiagnostics.lastError ? 'Scheduler cycle failed; inspect server logs.' : null,
     },
-    providers: [provider('Massive', providerBackoffs.massive, Boolean(config.massiveApiKey)), provider('Twelve Data', providerBackoffs.twelveData, Boolean(config.twelveDataApiKey))],
+    providers: [provider('Massive', providerBackoffs.massive, Boolean(config.massiveApiKey)), provider('Twelve Data', providerBackoffs.twelveData, Boolean(config.twelveDataApiKey)), provider('Binance.US', providerBackoffs.binanceUs, true)],
     feeds,
     freshness,
     autopilot: { ...tile(autopilot.status, autopilot.status === 'ok' ? 'Enabled accounts are available and none are paused.' : autopilot.status === 'degraded' ? 'No enabled accounts are enrolled or at least one enrolled account is paused.' : 'Autopilot summary is unavailable.', checkedAt), ...autopilotSummary, reason: autopilot.status === 'ok' ? 'Enabled accounts are available and none are paused.' : autopilot.status === 'degraded' ? 'No enabled accounts are enrolled or at least one enrolled account is paused.' : 'Autopilot summary is unavailable.' },

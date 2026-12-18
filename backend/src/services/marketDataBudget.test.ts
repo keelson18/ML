@@ -54,4 +54,14 @@ describe('provider-directed market data backoff', () => {
     expect(getProviderBackoffSnapshots().massive.backoffUntil).not.toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('records Binance.US 429 backoff and exposes it in provider diagnostics', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"code":-1003}', {
+      status: 429,
+      headers: { 'retry-after': '15' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(fetchMarketData('BTCUSD', '1h', 100)).rejects.toBeInstanceOf(MarketDataProviderError);
+    expect(getProviderBackoffSnapshots().binanceUs.backoffUntil).not.toBeNull();
+  });
 });

@@ -8,11 +8,11 @@ describe('deriveMarketDataStatus', () => {
   const base = { market, stale: false, liveTickAt: null, fetchedAt: 1_000, hasCandles: true };
 
   it('reports polling as delayed with its last server fetch time', () => {
-    expect(deriveMarketDataStatus(base)).toEqual({ status: 'DELAYED', lastUpdateAt: 1_000 });
+    expect(deriveMarketDataStatus(base)).toEqual({ status: 'DELAYED', mode: 'rest', lastUpdateAt: 1_000 });
   });
 
   it('reports fresh server ticks as live and stale data as offline', () => {
-    expect(deriveMarketDataStatus({ ...base, liveTickAt: 900 })).toEqual({ status: 'LIVE', lastUpdateAt: 900 });
+    expect(deriveMarketDataStatus({ ...base, liveTickAt: 900 })).toEqual({ status: 'LIVE', mode: 'live-stream', lastUpdateAt: 900 });
     expect(deriveMarketDataStatus({ ...base, stale: true }).status).toBe('OFFLINE');
   });
 
