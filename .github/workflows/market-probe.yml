@@ -1,0 +1,48 @@
+name: Market instrument verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      all_timeframes:
+        description: "Probe every supported timeframe (slower and subject to provider quotas)"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
+      TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+      MARKET_PROBE_MASSIVE_INTERVAL_MS: "12000"
+      MARKET_PROBE_TWELVEDATA_INTERVAL_MS: "8000"
+      MARKET_PROBE_BINANCE_INTERVAL_MS: "250"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19"
+          cache: npm
+      - run: npm ci
+      - name: Probe configured instruments
+        shell: bash
+        run: |
+          set -o pipefail
+          if [ "${{ inputs.all_timeframes }}" = "true" ]; then
+            npm run probe:markets -- --all-timeframes 2>&1 | tee market-probe-report.jsonl
+          else
+            npm run probe:markets 2>&1 | tee market-probe-report.jsonl
+          fi
+      - name: Upload instrument verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-instrument-verification
+          path: market-probe-report.jsonl
+          if-no-files-found: warn
+          retention-days: 30
