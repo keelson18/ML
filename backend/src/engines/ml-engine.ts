@@ -38,7 +38,7 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
     const directionalProbability = prediction?.directional_probability
       ?? (prediction?.prediction === 'down' ? 1 - (prediction?.probability ?? 0.5) : prediction?.prediction === 'flat' ? 0.5 : prediction?.probability ?? 0.5);
     const featureCount = context.featureSnapshot ? Object.keys(context.featureSnapshot).length : 0;
-    const lineageComplete = Boolean(prediction?.model_version && context.datasetId && featureCount > 0);
+    const lineageComplete = Boolean(prediction?.model_version && prediction.training_dataset_id && context.datasetId && featureCount > 0);
     const lineageMatches = Boolean(
       prediction
       && prediction.pair === context.symbol
