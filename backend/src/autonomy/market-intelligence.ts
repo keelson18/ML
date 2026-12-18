@@ -5,6 +5,7 @@ import { config } from '../config';
 import { analyze } from '../services/decisionService';
 import { getMarketAvailability, recordProviderTimeframeAvailability, recordProviderTimeframeError, recordProviderUnavailable } from '../services/marketAvailability';
 import { fetchMarketData, MarketDataProviderError } from '../services/marketDataService';
+import { fetchExistingMLPrediction } from '../services/mlPredictionService';
 import { persistMarketAnalysis } from '../services/marketIntelligencePersistence';
 import { evaluateSignalOutcomes } from '../services/signalOutcomeEvaluator';
 import { hasFreshClosedCandleData } from '../trader/market-data-quality';
@@ -136,11 +137,24 @@ export class MarketIntelligenceScheduler {
                 }
               }));
               const higherInput = Object.fromEntries(higherSeries) as HigherTimeframeCandles;
+              let mlPrediction;
+              try {
+                mlPrediction = await fetchExistingMLPrediction(job.symbol, job.timeframe);
+              } catch {
+                // ML is supplementary evidence. A model-service outage must not suppress
+                // otherwise valid deterministic market analysis or signal lifecycle updates.
+                mlPrediction = undefined;
+              }
               const result = await analyze({
                 symbol: job.symbol, timeframe: job.timeframe, candles: closed,
                 candlesByTimeframe: assembleHigherTimeframeCandles(higherInput, job.timeframe, config.marketIntelligenceTimeframes),
                 candleClosure: 'verified_closed', dataState: 'ready',
                 dataSource: { provider: series.dataset.provider, fetchedAt: series.fetchedAt, datasetId: series.dataset.id, marketType: market.marketType },
+                ml: mlPrediction ? {
+                  prediction: mlPrediction,
+                  featureSnapshot: mlPrediction.feature_snapshot,
+                  datasetId: mlPrediction.dataset_id,
+                } : undefined,
               });
               const persisted = await persistMarketAnalysis({
                 symbol: job.symbol, marketType: market.marketType, timeframe: job.timeframe,
