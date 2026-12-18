@@ -190,7 +190,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       : aggregateDirection.direction === 'bearish' && biasScores.sell >= 0.2
         ? 'sell' as const
         : 'neutral' as const;
-    const mlDirection = ml?.result.prediction
+    const mlDirection = ml?.result.usable && ml.result.prediction
       ? ml.result.prediction.prediction === 'up'
         ? 'buy' as const
         : ml.result.prediction.prediction === 'down'
@@ -207,7 +207,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       portfolioApproved: portfolio.result.accountApproved,
       dataQualityBlocked,
       mlDirection,
-      mlLineageComplete: ml?.result.lineageComplete,
+      mlLineageComplete: ml?.result.usable ? ml.result.lineageComplete : undefined,
       historicalSampleQuality: historical?.result.sampleQuality,
     });
     // Preserve the specific reasons from hard gates. Generic gate messages alone
@@ -225,7 +225,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
     const hasMediumContradiction = contradictionResult.result.contradictions.some((item) => item.severity === 'medium');
     const direction = deterministicDirection;
     const optionalEvidence = [
-      ...(ml?.evidence ?? []),
+      ...(ml?.result.usable ? ml.evidence : []),
       ...(historical?.evidence ?? []),
       ...(knowledge?.evidence ?? []),
     ];
