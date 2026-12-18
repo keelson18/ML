@@ -144,6 +144,34 @@ describe('master decision staged behavior', () => {
     expect(result.result.noTradeReasonCode).toBe(NO_TRADE_REASONS.MULTI_TIMEFRAME_DATA_MISSING);
   });
 
+  it('does not let a counter-trend intermediate timeframe veto an aligned dominant daily trend', () => {
+    forceSignal('buy');
+    const price = candles.at(-1)!.close;
+    const plan = { zone: { low: price - 1, high: price }, invalidation: price - 2, targets: [{ price: price + 6 }] };
+    const alignedDaily = candles.map((candle, index) => {
+      const close = 100 + index * 0.4;
+      return { ...candle, time: index * 86_400, open: close - 0.1, high: close + 0.3, low: close - 0.3, close };
+    });
+    const opposingFourHour = candles.map((candle, index) => {
+      const close = 200 - index * 0.4;
+      return { ...candle, time: index * 14_400, open: close + 0.1, high: close + 0.3, low: close - 0.3, close };
+    });
+    const result = masterDecisionEngine.analyze(context({
+      tradePlan: plan, candlesByTimeframe: { '1d': alignedDaily, '4h': opposingFourHour },
+    }));
+    expect(result.result.decisionTrace.higherTimeframe.alignment).toBe('aligned');
+    expect(result.result.decision).toBe('BUY');
+  });
+
+  it('does not require an unavailable higher timeframe for daily analysis', () => {
+    forceSignal('buy');
+    const price = candles.at(-1)!.close;
+    const plan = { zone: { low: price - 1, high: price }, invalidation: price - 2, targets: [{ price: price + 6 }] };
+    const result = masterDecisionEngine.analyze(context({ timeframe: '1d', tradePlan: plan }));
+    expect(result.result.decision).toBe('BUY');
+    expect(result.result.noTradeReasonCode).toBeUndefined();
+  });
+
   it('keeps a supplied plan on the action only when its levels are directionally valid', () => {
     forceSignal('buy');
     const plan = { zone: { low: candles.at(-1)!.close - 1, high: candles.at(-1)!.close }, invalidation: candles.at(-1)!.close - 2, targets: [{ price: candles.at(-1)!.close + 6 }] };
