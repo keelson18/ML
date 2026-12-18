@@ -64,6 +64,19 @@ The supported timeframe list is derived from provider capabilities and the instr
 
 After this workflow is merged into the default branch, open **Actions → Market instrument verification → Run workflow**. Add the Massive and Twelve Data API keys as repository Actions secrets. Choose the all-timeframes option only when the provider quotas and run duration permit it. The JSONL report is uploaded as an artifact even when the probe exits with failures.
 
+
+### Train models across the configured market universe
+
+The repository also provides a controlled batch trainer:
+
+~~~bash
+SUPABASE_URL=... SUPABASE_ANON_KEY=... ML_SERVICE_API_KEY=... npm run ml:train:markets
+~~~
+
+The trainer refreshes Binance.US discovery, skips unsupported mappings, and sends a retrain request for every supported instrument on the configured timeframes. It defaults to 1h, 4h and 1d. The Supabase Edge Function enforces a two-retraining-requests-per-minute limit; the script defaults to a 31-second interval and records each trained/no-edge/failed result. Provider credentials remain on the deployed backend and are never passed from the browser.
+
+A manual **Train market prediction models** GitHub Actions workflow is also included. It requires SUPABASE_URL, SUPABASE_ANON_KEY and ML_SERVICE_API_KEY as repository secrets. Its JSONL artifact reports model versions, evaluation metrics and instruments that could not be trained. A model marked no-edge is a completed training job but is not authorized as directional evidence.
+
 ## AI prediction: current architecture and repaired blockers
 
 The existing ML service is a TypeScript/Supabase Edge Function using logistic regression over 14 OHLCV-derived features. It creates a five-candle forward label, uses a chronological purged train/validation/test split, compares the held-out classifier with a momentum baseline, calibrates expected returns by validation probability bucket, and stores immutable model artifacts.
@@ -85,7 +98,7 @@ This is a real training implementation, but it is not yet a professional multi-r
 - The training fetch is bounded to 1,000 candles. That is insufficient for robust evaluation on many short timeframes and across different market regimes.
 - Expected-return buckets are not the same as calibrated directional probabilities. A separate probability calibration procedure and reliability reporting are still required.
 - The model is not yet trained against a full trade execution label incorporating entry delay, spread, commissions, slippage, stop/target order, market sessions and realistic fill assumptions.
-- The prediction path is connected to authenticated on-demand decisions in this change. Autonomous scheduled signals still need a controlled service-to-service inference and training queue; do not fan out training across every symbol/timeframe on every scanner cycle.
+- Authenticated on-demand decisions and autonomous scheduled signals now attach existing lineage-validated model predictions when available. The scanner uses service-key inference with training disabled, caches missing-model responses, and never launches first-time training across the entire universe during a scan. A separate rate-limited batch-training command/workflow initializes models.
 - Signal outcomes and the AI learning journal exist, but they are not yet a validated feedback loop that safely updates the production model. Outcome labels need leakage controls and a chronological holdout.
 - Provider terms, market-data redistribution rights and commercial display permissions must be confirmed separately for a public product.
 
