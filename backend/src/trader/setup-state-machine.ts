@@ -154,7 +154,9 @@ export function setupFromRangeReversal(input: {
   const tolerance = input.atr * 0.15;
   const bullishTouch = candle.low <= range.low + tolerance && candle.close > range.low + tolerance;
   const bearishTouch = candle.high >= range.high - tolerance && candle.close < range.high - tolerance;
-  if (!bullishTouch && !bearishTouch) return null;
+  // A single candle that rejects both boundaries is directionally ambiguous; do not
+  // let the bullish-first conditional manufacture a one-sided setup from it.
+  if (bullishTouch === bearishTouch) return null;
   const direction: SetupState['direction'] = bullishTouch ? 'bullish' : 'bearish';
   const candleTime = candle.closeTime ? candle.closeTime / 1000 : candle.time + input.timeframeSeconds;
   const touched = startSetup({ type: 'range-reversal', symbol: input.symbol, datasetId: input.datasetId, direction,
