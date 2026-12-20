@@ -48,6 +48,23 @@ describe('versioned SMC setup state machine', () => {
     expect(state?.evidenceIds).toHaveLength(3);
   });
 
+  it('accepts a valid reclaimed sweep whose Unix timestamp is zero', () => {
+    const zone = {
+      id: 'pool-low-epoch', type: 'below_lows', status: 'reclaimed', price: 95, low: 94.9, high: 95.1, tolerance: 0.1,
+      sweep: { sweptAt: 0, reclaimedAt: 0, followThroughAt: 1, wickPenetration: 0.4, penetrationAtr: 0.3, followThrough: true },
+    } as LiquidityZone;
+    const state = setupFromLiquiditySweep({ symbol: 'BTCUSD', datasetId: 'epoch-dataset', timeframeSeconds: 60, zone });
+    expect(state).toMatchObject({ lifecycle: 'triggered', step: 3, direction: 'bullish' });
+  });
+
+  it('rejects invalid setup configuration instead of accepting malformed evidence', () => {
+    const result = startSetup({ type: 'sweep-reversal', symbol: 'BTCUSD', datasetId: 'dataset-a', direction: 'bullish',
+      firstEvidence: evidence('bad-expiry', 'pool_swept', 100), expiresAt: 99, invalidation: 95 });
+    expect(result.accepted).toBe(false);
+    expect(result.state.lifecycle).toBe('invalidated');
+    expect(result.reason).toContain('input is invalid');
+  });
+
   it('confirms a breakout-retest only after a held retest and a later continuation close', () => {
     const event = { type: 'BOS', index: 0, time: 100, confirmationTime: 100, sourceCandleTime: 100, value: 101, level: 100,
       invalidation: 98, strength: 1, lifecycle: 'confirmed_break', description: 'Completed candle closed above confirmed swing.' } as const;
