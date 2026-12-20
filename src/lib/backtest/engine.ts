@@ -70,8 +70,8 @@ export function runBacktest(
     const exit = side === 'buy' ? rawExit * (1 - slippageRate) : rawExit * (1 + slippageRate);
     const size = capital / entry;
     const grossPnl = size * (side === 'buy' ? exit - entry : entry - exit);
-    // Round-trip fees on notional
-    const fees = size * entry * feeRate * 2;
+    // Charge each side on its actual executed notional; exit notional differs when price moves.
+    const fees = size * (entry + exit) * feeRate;
     const pnl = grossPnl - fees;
     const pnlPct = pnl / capital;
 
