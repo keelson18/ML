@@ -42,9 +42,13 @@ describe('trader configuration', () => {
 
   it('requires explicit valid per-symbol spread entries and fails closed by default', () => {
     expect(parseTraderConfig({}).SPREAD_RATES_JSON).toEqual({});
-    expect(parseTraderConfig({ SPREAD_RATES_JSON: '{"BTCUSD":0.0005,"EURUSD":0.0001}' }).SPREAD_RATES_JSON)
+    expect(parseTraderConfig({ SPREAD_RATES_JSON: '' }).SPREAD_RATES_JSON).toEqual({});
+    expect(parseTraderConfig({ SPREAD_RATES_JSON: '   ' }).SPREAD_RATES_JSON).toEqual({});
+    expect(parseTraderConfig({ SPREAD_RATES_JSON: '  {"BTCUSD":0.0005,"EURUSD":0.0001}  ' }).SPREAD_RATES_JSON)
       .toEqual({ BTCUSD: 0.0005, EURUSD: 0.0001 });
     expect(() => parseTraderConfig({ SPREAD_RATES_JSON: '{invalid' })).toThrow('SPREAD_RATES_JSON has an invalid trader configuration value.');
     expect(() => parseTraderConfig({ SPREAD_RATES_JSON: '{"BTCUSD":-0.1}' })).toThrow('SPREAD_RATES_JSON has an invalid trader configuration value.');
+    expect(() => parseTraderConfig({ SPREAD_RATES_JSON: '[]' })).toThrow('SPREAD_RATES_JSON has an invalid trader configuration value.');
+    expect(() => parseTraderConfig({ SPREAD_RATES_JSON: '{"BTCUSD":"0.0005"}' })).toThrow('SPREAD_RATES_JSON has an invalid trader configuration value.');
   });
 });
