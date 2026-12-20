@@ -38,6 +38,13 @@ describe('confirmed market structure', () => {
     expect(result.state).toBe('bearish');
   });
 
+  it('classifies repeated volatility-bounded swing highs and lows as equal liquidity levels', () => {
+    const result = analyzeMarketStructure(wave(120));
+    expect(result.status).toBe('ready');
+    expect(result.events.some((event) => event.type === 'EQH')).toBe(true);
+    expect(result.events.some((event) => event.type === 'EQL')).toBe(true);
+  });
+
   it('does not call a wick-only excursion a confirmed break', () => {
     const candles = wave(120);
     const base = analyzeMarketStructure(candles);
