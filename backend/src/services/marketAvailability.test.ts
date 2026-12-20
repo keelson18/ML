@@ -114,7 +114,13 @@ describe('market availability probe', () => {
     recordProviderTimeframeAvailability('XAUUSD', '1h', 60, 59, '2026-10-15T00:00:00.000Z', 0, false);
     expect(getMarketAvailability().find((market) => market.symbol === 'XAUUSD')).toMatchObject({
       status: 'partially_verified',
-      timeframes: [{ timeframe: '1h', status: 'verified', candleCount: 60, closedCandleCount: 59 }],
+      timeframes: [
+        { timeframe: '4h', status: 'unverified' },
+        { timeframe: '1d', status: 'unverified' },
+        { timeframe: '1h', status: 'verified', candleCount: 60, closedCandleCount: 59 },
+        { timeframe: '15m', status: 'unverified' },
+        { timeframe: '5m', status: 'unverified' },
+      ],
     });
     expect(getMarketAvailability().find((market) => market.symbol === 'USOIL')?.provider).toBe('twelvedata');
   });

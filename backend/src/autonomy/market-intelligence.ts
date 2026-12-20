@@ -1,6 +1,6 @@
 import type { Timeframe } from '../../../src/lib/types';
 import { getCanonicalMarket, getCanonicalMarketUniverse } from '../../../src/lib/markets';
-import { providerSupport } from '../../../src/lib/marketCapabilities';
+import { providerSupport, supportsTimeframe } from '../../../src/lib/marketCapabilities';
 import { config } from '../config';
 import { analyze } from '../services/decisionService';
 import { getMarketAvailability, recordProviderTimeframeAvailability, recordProviderTimeframeError, recordProviderUnavailable } from '../services/marketAvailability';
@@ -87,7 +87,9 @@ export class MarketIntelligenceScheduler {
           registeredMarkets: getCanonicalMarketUniverse().filter((market) => market.isActive).length,
           verifiedMarkets: verifiedSymbols.size,
         };
-        const jobs = markets.flatMap((market) => config.marketIntelligenceTimeframes.map((timeframe) => ({ symbol: market.symbol, timeframe })));
+        const jobs = markets.flatMap((market) => config.marketIntelligenceTimeframes
+          .filter((timeframe) => supportsTimeframe(market, timeframe))
+          .map((timeframe) => ({ symbol: market.symbol, timeframe })));
         let cursor = 0;
         const worker = async () => {
           while (cursor < jobs.length && this.active) {
@@ -179,7 +181,10 @@ export class MarketIntelligenceScheduler {
                 recordProviderTimeframeError(job.symbol, job.timeframe, category);
               }
               this.snapshot = { ...this.snapshot, state: 'degraded', lastError: `${job.symbol} ${job.timeframe}: ${reason}` };
-              this.nextCheckAt.set(key, Date.now() + config.marketIntelligencePollMs);
+              const retryDelay = error instanceof MarketDataProviderError && error.status === 429
+                ? Math.max(config.marketIntelligencePollMs, 60_000)
+                : Math.max(config.marketIntelligencePollMs, 30_000);
+              this.nextCheckAt.set(key, Date.now() + retryDelay);
               console.error(JSON.stringify({ event: 'market_intelligence_job_failed', symbol: job.symbol, timeframe: job.timeframe, reason }));
             }
           }

@@ -392,7 +392,7 @@ export default function Dashboard() {
             <label className="sr-only" htmlFor="global-market-symbol">Market symbol</label>
             <MarketSymbolSelect id="global-market-symbol" ariaLabel="Market symbol" value={symbol} onChange={setSymbol} markets={availableMarkets} className="max-w-36 truncate rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text" />
             <label className="sr-only" htmlFor="global-timeframe">Analysis timeframe</label>
-            <TimeframeSelect id="global-timeframe" ariaLabel="Analysis timeframe" value={timeframe} onChange={setTimeframe} className="rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text" />
+            <TimeframeSelect id="global-timeframe" ariaLabel="Analysis timeframe" value={timeframe} onChange={setTimeframe} className="w-20" />
           </div>}
           <div className="app-header-actions">
             <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme" className="app-header-icon-button !h-8 !w-8 !min-h-8 rounded-lg p-2 text-muted hover:bg-bg hover:text-text" title="Toggle theme">
@@ -410,7 +410,7 @@ export default function Dashboard() {
             <label className="sr-only" htmlFor="mobile-market-symbol">Market symbol</label>
             <MarketSymbolSelect id="mobile-market-symbol" ariaLabel="Market symbol" value={symbol} onChange={setSymbol} markets={availableMarkets} className="min-w-0 flex-1 rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text" />
             <label className="sr-only" htmlFor="mobile-timeframe">Analysis timeframe</label>
-            <TimeframeSelect id="mobile-timeframe" ariaLabel="Analysis timeframe" value={timeframe} onChange={setTimeframe} className="w-16 rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text" />
+            <TimeframeSelect id="mobile-timeframe" ariaLabel="Analysis timeframe" value={timeframe} onChange={setTimeframe} className="w-16" />
           </div>}
           <Suspense fallback={<div className="flex min-h-40 items-center justify-center p-6 text-sm text-muted" role="status">Loading workspace…</div>}>
             {renderContent()}

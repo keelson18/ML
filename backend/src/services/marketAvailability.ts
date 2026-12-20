@@ -1,6 +1,6 @@
 // Holds server-side provider-verification state for registry instruments with existing adapters.
 import { getCanonicalMarket, getCanonicalMarketUniverse, MARKET_UNIVERSE } from '../../../src/lib/markets';
-import { isProviderSupportedMarket, providerSupport } from '../../../src/lib/marketCapabilities';
+import { isProviderSupportedMarket, providerSupport, supportsTimeframe } from '../../../src/lib/marketCapabilities';
 import type { MarketDataProvider, Timeframe } from '../../../src/lib/types';
 import { config } from '../config';
 import { traderConfig } from '../trader/config';
@@ -150,10 +150,17 @@ export function getMarketAvailability(): MarketAvailability[] {
   const canonicalSymbols = new Set(getCanonicalMarketUniverse().map((market) => market.symbol));
   return [...statuses.values()]
     .filter((status) => canonicalSymbols.has(status.symbol))
-    .map((status) => ({
-    ...status,
-    timeframes: status.timeframes?.map((result) => ({ ...result })),
-  }));
+    .map((status) => {
+      const market = getCanonicalMarket(status.symbol);
+      const monitored = [...new Set([...requiredTimeframes, ...config.marketIntelligenceTimeframes])];
+      const checked = new Map((status.timeframes ?? []).map((result) => [result.timeframe, result]));
+      const timeframes = monitored.map((timeframe): TimeframeProbeResult => checked.get(timeframe)
+        ? { ...checked.get(timeframe)! }
+        : !market || !supportsTimeframe(market, timeframe)
+          ? { timeframe, status: 'unavailable', reason: 'This instrument does not support the timeframe.' }
+          : { timeframe, status: 'unverified', reason: 'No provider check has been recorded for this timeframe.' });
+      return { ...status, timeframes };
+    });
 }
 
 function aggregateAvailability(timeframes: TimeframeProbeResult[]): AvailabilityStatus {

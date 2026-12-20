@@ -7,17 +7,26 @@ export interface ProviderBackoffSnapshot {
 export class ProviderBackoff {
   private backoffUntil = 0;
   private last429At: number | null = null;
+  private nextRequestAt = 0;
+  private requestQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly now: () => number = Date.now,
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    private readonly minimumIntervalMs = 0,
   ) {}
 
   async wait(): Promise<void> {
-    for (;;) {
-      const remaining = this.backoffUntil - this.now();
-      if (remaining <= 0) return;
-      await this.sleep(remaining);
+    const previous = this.requestQueue;
+    let release!: () => void;
+    this.requestQueue = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    try {
+      const remaining = Math.max(this.backoffUntil, this.nextRequestAt) - this.now();
+      if (remaining > 0) await this.sleep(remaining);
+      this.nextRequestAt = this.now() + this.minimumIntervalMs;
+    } finally {
+      release();
     }
   }
 

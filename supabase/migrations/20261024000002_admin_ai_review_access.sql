@@ -1,29 +1,45 @@
 -- Restrict model and learning review data to administrators and audit admin notes.
 
-DROP POLICY IF EXISTS "read_models" ON public.models;
-CREATE POLICY "admins_read_models" ON public.models FOR SELECT TO authenticated
-  USING (public.is_current_user_admin());
-DROP POLICY IF EXISTS "users_create_models" ON public.models;
-DROP POLICY IF EXISTS "read_model_versions" ON public.model_versions;
-DROP POLICY IF EXISTS "users_create_research_models" ON public.model_versions;
-CREATE POLICY "admins_read_model_versions" ON public.model_versions FOR SELECT TO authenticated
-  USING (public.is_current_user_admin());
-DROP POLICY IF EXISTS "read_model_evaluations" ON public.model_evaluations;
-DROP POLICY IF EXISTS "users_create_model_evaluations" ON public.model_evaluations;
-CREATE POLICY "admins_read_model_evaluations" ON public.model_evaluations FOR SELECT TO authenticated
-  USING (public.is_current_user_admin());
-DROP POLICY IF EXISTS "read_model_deployments" ON public.model_deployments;
-CREATE POLICY "admins_read_model_deployments" ON public.model_deployments FOR SELECT TO authenticated
-  USING (public.is_current_user_admin());
-
-CREATE POLICY "admins_read_learning_events" ON public.learning_events FOR SELECT TO authenticated
-  USING (public.is_current_user_admin());
-CREATE POLICY "admins_read_learning_experiments" ON public.learning_experiments FOR SELECT TO authenticated
-  USING (public.is_current_user_admin());
-CREATE POLICY "admins_read_learning_outcomes" ON public.learning_outcomes FOR SELECT TO authenticated
-  USING (public.is_current_user_admin());
-CREATE POLICY "admins_read_research_experiments" ON public.research_experiments FOR SELECT TO authenticated
-  USING (public.is_current_user_admin());
+-- Some installations have already removed the legacy model and learning tables.
+-- Guard each table so this migration also applies to those partially reconciled schemas.
+DO $$
+DECLARE
+  v_table text;
+  v_old_policy text;
+  v_new_policy text;
+BEGIN
+  FOR v_table, v_old_policy, v_new_policy IN
+    SELECT * FROM (VALUES
+      ('models', 'read_models', 'admins_read_models'),
+      ('model_versions', 'read_model_versions', 'admins_read_model_versions'),
+      ('model_evaluations', 'read_model_evaluations', 'admins_read_model_evaluations'),
+      ('model_deployments', 'read_model_deployments', 'admins_read_model_deployments'),
+      ('learning_events', NULL, 'admins_read_learning_events'),
+      ('learning_experiments', NULL, 'admins_read_learning_experiments'),
+      ('learning_outcomes', NULL, 'admins_read_learning_outcomes'),
+      ('research_experiments', NULL, 'admins_read_research_experiments')
+    ) AS policies(table_name, old_policy, new_policy)
+  LOOP
+    IF to_regclass('public.' || v_table) IS NOT NULL THEN
+      IF v_old_policy IS NOT NULL THEN
+        EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', v_old_policy, v_table);
+      END IF;
+      IF v_table = 'models' THEN
+        EXECUTE 'DROP POLICY IF EXISTS "users_create_models" ON public.models';
+      ELSIF v_table = 'model_versions' THEN
+        EXECUTE 'DROP POLICY IF EXISTS "users_create_research_models" ON public.model_versions';
+      ELSIF v_table = 'model_evaluations' THEN
+        EXECUTE 'DROP POLICY IF EXISTS "users_create_model_evaluations" ON public.model_evaluations';
+      END IF;
+      EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', v_new_policy, v_table);
+      EXECUTE format(
+        'CREATE POLICY %I ON public.%I FOR SELECT TO authenticated USING (public.is_current_user_admin())',
+        v_new_policy, v_table
+      );
+    END IF;
+  END LOOP;
+END;
+$$;
 
 CREATE OR REPLACE FUNCTION public.admin_create_learning_event(
   p_source_type text,

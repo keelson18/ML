@@ -4,6 +4,7 @@ import { formatMarketPrice, getMarket, getTrackedMarkets } from '../../lib/marke
 import { getDataProvider } from '../../lib/providers';
 import { workspaceApi } from '../../api/workspace';
 import { ALL_MARKET_TYPES, getMarketTypeLabel } from '../../lib/markets';
+import PopupSelect from '../controls/PopupSelect';
 import type { MarketType } from '../../lib/types';
 
 interface Props {
@@ -111,7 +112,7 @@ export default function WatchlistsPage({ userId }: Props) {
             </div>
             <div className="flex flex-wrap gap-2 border-b border-border p-4">
               <label className="flex min-w-48 flex-1 items-center gap-2 rounded-lg border border-border bg-bg px-3"><Search className="h-4 w-4 text-muted" /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search symbol or instrument name" aria-label="Search instruments" className="w-full bg-transparent py-2.5 text-sm text-text outline-none" /></label>
-              <select value={category} onChange={(event) => setCategory(event.target.value as typeof category)} aria-label="Filter instrument category" className="rounded-lg border border-border bg-bg px-3 text-sm text-text"><option value="all">All markets</option>{ALL_MARKET_TYPES.map((marketType) => <option key={marketType} value={marketType}>{getMarketTypeLabel(marketType)}</option>)}</select>
+              <PopupSelect value={category} onChange={(value) => setCategory(value as typeof category)} ariaLabel="Filter instrument category" className="w-44" options={[{ value: 'all', label: 'All markets' }, ...ALL_MARKET_TYPES.map((marketType) => ({ value: marketType, label: getMarketTypeLabel(marketType) }))]} />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

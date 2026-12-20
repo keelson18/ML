@@ -5,6 +5,7 @@ import { authenticatedBackendRequest } from '../../lib/backend-api';
 import PageFrame from '../PageFrame';
 import ResearchBacklogPanel, { type ResearchBacklogItem } from './ResearchBacklogPanel';
 import { filterAndSortResearchBacklog } from './research-backlog-utils';
+import PopupSelect from '../controls/PopupSelect';
 
 type JsonRecord = Record<string, unknown>;
 interface ModelVersion { id: string; version: string; algorithm: string; status: string; metrics: JsonRecord; created_at: string }
@@ -241,9 +242,9 @@ export default function AILearning() {
       <h2 className="text-sm font-semibold">Append-only activity and learning notes</h2>
       <p className="mt-1 text-xs text-muted">System-generated events are distinguished from manually entered learning hypotheses. System records include source service, correlation IDs, links, and available provenance.</p>
       <div className="mt-3 grid gap-2 md:grid-cols-5">
-        <label className="text-xs text-muted">Status or event type<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="mt-1 block w-full rounded-lg border border-border bg-bg px-2 py-2"><option value="all">All</option>{[...new Set(journalRows.flatMap((item) => [item.status, item.type]))].sort().map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
-        <label className="text-xs text-muted">Instrument<select value={symbolFilter} onChange={(event) => setSymbolFilter(event.target.value)} className="mt-1 block w-full rounded-lg border border-border bg-bg px-2 py-2"><option value="all">All instruments</option>{[...new Set(journalRows.map((item) => item.symbol).filter(Boolean))].sort().map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
-        <label className="text-xs text-muted">Timeframe<select value={timeframeFilter} onChange={(event) => setTimeframeFilter(event.target.value)} className="mt-1 block w-full rounded-lg border border-border bg-bg px-2 py-2"><option value="all">All timeframes</option>{[...new Set(journalRows.map((item) => item.timeframe).filter(Boolean))].sort().map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+        <label className="text-xs text-muted">Status or event type<PopupSelect ariaLabel="Status or event type" value={statusFilter} onChange={setStatusFilter} className="mt-1 block w-full" options={[{ value: 'all', label: 'All' }, ...[...new Set(journalRows.flatMap((item) => [item.status, item.type]))].sort().map((item) => ({ value: item, label: item }))]} /></label>
+        <label className="text-xs text-muted">Instrument<PopupSelect ariaLabel="Instrument" value={symbolFilter} onChange={setSymbolFilter} className="mt-1 block w-full" options={[{ value: 'all', label: 'All instruments' }, ...[...new Set(journalRows.map((item) => item.symbol).filter((item): item is string => Boolean(item)))].sort().map((item) => ({ value: item, label: item }))]} /></label>
+        <label className="text-xs text-muted">Timeframe<PopupSelect ariaLabel="Timeframe" value={timeframeFilter} onChange={setTimeframeFilter} className="mt-1 block w-full" options={[{ value: 'all', label: 'All timeframes' }, ...[...new Set(journalRows.map((item) => item.timeframe).filter((item): item is string => Boolean(item)))].sort().map((item) => ({ value: item, label: item }))]} /></label>
         <label className="text-xs text-muted">From<input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} className="mt-1 block w-full rounded-lg border border-border bg-bg px-2 py-2" /></label>
         <label className="text-xs text-muted">Through<input type="date" value={throughDate} onChange={(event) => setThroughDate(event.target.value)} className="mt-1 block w-full rounded-lg border border-border bg-bg px-2 py-2" /></label>
       </div>

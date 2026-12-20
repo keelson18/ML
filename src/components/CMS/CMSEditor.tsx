@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Save, X } from 'lucide-react';
 import type { CMSContent, CMSContentType } from '../../lib/types';
 import { upsertContent } from '../../lib/cms';
+import PopupSelect from '../controls/PopupSelect';
 
 interface Props {
   content?: CMSContent | null;
@@ -105,16 +106,9 @@ export default function CMSEditor({ content, onSaved, onCancel }: Props) {
       <div className="grid grid-cols-2 gap-4">
         <div>
           <label htmlFor="cms-type" className="block text-xs text-muted mb-1">Type</label>
-          <select
-            id="cms-type"
-            value={contentType}
-            onChange={(e) => setContentType(e.target.value as CMSContentType)}
-            className="w-full px-3 py-2 rounded-lg bg-bg border border-border text-text text-sm focus:outline-none focus:border-primary"
-          >
-            {CONTENT_TYPES.map((t) => (
-              <option key={t.value} value={t.value}>{t.label}</option>
-            ))}
-          </select>
+          <PopupSelect id="cms-type" ariaLabel="Content type" value={contentType}
+            onChange={(value) => setContentType(value as CMSContentType)} className="block w-full"
+            options={CONTENT_TYPES} />
         </div>
         <div>
           <label htmlFor="cms-tags" className="block text-xs text-muted mb-1">Tags (comma-separated)</label>

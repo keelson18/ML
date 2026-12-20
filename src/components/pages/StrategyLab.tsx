@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import type { Candle, Signal, Timeframe } from '../../lib/types';
 import { getStrategyAvailability, runAllLibraryStrategiesWithDiagnostics, STRATEGY_CATEGORIES } from '../../lib/strategies/index';
 import { Input } from '../ui';
+import PopupSelect from '../controls/PopupSelect';
 
 interface Props {
   signals: Signal[];
@@ -63,15 +64,10 @@ export default function StrategyLab({ signals, candles, timeframe }: Props) {
             <Input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, category, or rule type" className="mt-1 block min-h-0 w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm text-text placeholder:text-muted/60 shadow-none focus-visible:ring-0" />
           </label>
           <label className="text-xs font-medium text-muted">Category
-            <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)} className="mt-1 block min-w-40 rounded-lg border border-border bg-bg px-3 py-2 text-sm text-text">
-              <option value="all">All categories</option>
-              {STRATEGY_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}
-            </select>
+            <PopupSelect ariaLabel="Strategy category" value={categoryFilter} onChange={setCategoryFilter} className="mt-1 block min-w-40" options={[{ value: 'all', label: 'All categories' }, ...STRATEGY_CATEGORIES.map((category) => ({ value: category, label: category }))]} />
           </label>
           <label className="text-xs font-medium text-muted">Show
-            <select value={availabilityFilter} onChange={(event) => setAvailabilityFilter(event.target.value as typeof availabilityFilter)} className="mt-1 block min-w-40 rounded-lg border border-border bg-bg px-3 py-2 text-sm text-text">
-              <option value="all">All strategies</option><option value="ready">Ready with enough data</option><option value="signals">With active signals</option>
-            </select>
+            <PopupSelect ariaLabel="Strategy availability" value={availabilityFilter} onChange={(value) => setAvailabilityFilter(value as typeof availabilityFilter)} className="mt-1 block min-w-40" options={[{ value: 'all', label: 'All strategies' }, { value: 'ready', label: 'Ready with enough data' }, { value: 'signals', label: 'With active signals' }]} />
           </label>
           <span className="pb-2 text-xs text-muted" aria-live="polite">{visibleStrategies.length} of {availability.length} strategies</span>
         </section>

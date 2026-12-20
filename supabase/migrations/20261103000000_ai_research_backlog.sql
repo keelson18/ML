@@ -49,31 +49,27 @@ BEGIN
   IF p_title IS NULL OR length(trim(p_title)) NOT BETWEEN 1 AND 160
     OR p_question IS NULL OR length(trim(p_question)) NOT BETWEEN 1 AND 2000
     OR p_rationale IS NULL OR length(p_rationale) > 2000
-    OR p_priority IS NULL OR p_priority NOT IN ('critical', 'high', 'medium', 'low')
-    OR p_evidence IS NULL
-    OR CASE WHEN jsonb_typeof(p_evidence) = 'array'
-      THEN jsonb_array_length(p_evidence) NOT BETWEEN 1 AND 20 OR pg_column_size(p_evidence) > 16000
-        OR EXISTS (
-          SELECT 1 FROM jsonb_array_elements(p_evidence) AS evidence_item(value)
-          WHERE CASE WHEN jsonb_typeof(value) = 'object' THEN
-            value - 'source_type' - 'source_id' - 'description' <> '{}'::jsonb
-              OR value->>'source_type' IS NULL
-              OR value->>'source_type' NOT IN ('paper_trade', 'research', 'risk_event', 'data_quality')
-              OR jsonb_typeof(value->'source_id') <> 'string'
-              OR value->>'source_id' IS NULL
-              OR value->>'source_id' !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$'
-              OR jsonb_typeof(value->'description') <> 'string'
-              OR nullif(trim(value->>'description'), '') IS NULL
-              OR length(value->>'description') > 500
-            ELSE true
-          END
-        )
-      ELSE true
-    END THEN
+    OR p_priority IS NULL OR p_priority NOT IN ('critical', 'high', 'medium', 'low') THEN
+    RAISE EXCEPTION 'Invalid research backlog item.' USING errcode = '22023';
+  END IF;
+  IF p_evidence IS NULL OR jsonb_typeof(p_evidence) IS DISTINCT FROM 'array'
+    OR jsonb_array_length(p_evidence) NOT BETWEEN 1 AND 20
+    OR pg_column_size(p_evidence) > 16000 THEN
     RAISE EXCEPTION 'Invalid research backlog item.' USING errcode = '22023';
   END IF;
 
   FOR v_evidence IN SELECT value FROM jsonb_array_elements(p_evidence) AS evidence_item(value) LOOP
+    IF jsonb_typeof(v_evidence) IS DISTINCT FROM 'object'
+      OR v_evidence - 'source_type' - 'source_id' - 'description' <> '{}'::jsonb
+      OR v_evidence->>'source_type' NOT IN ('paper_trade', 'research', 'risk_event', 'data_quality')
+      OR jsonb_typeof(v_evidence->'source_id') <> 'string'
+      OR v_evidence->>'source_id' IS NULL
+      OR v_evidence->>'source_id' !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      OR jsonb_typeof(v_evidence->'description') <> 'string'
+      OR nullif(trim(v_evidence->>'description'), '') IS NULL
+      OR length(v_evidence->>'description') > 500 THEN
+      RAISE EXCEPTION 'Invalid research backlog item.' USING errcode = '22023';
+    END IF;
     CASE v_evidence->>'source_type'
       WHEN 'paper_trade' THEN
         SELECT EXISTS (SELECT 1 FROM public.paper_trades WHERE id = (v_evidence->>'source_id')::uuid) INTO v_source_exists;

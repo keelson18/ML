@@ -4,6 +4,7 @@ import { fetchPublishedContent } from '../../lib/cms';
 import { fetchCalendarEvents, fetchNewsItems, fetchNewsProviderStatus, type CalendarEvent, type NewsItem } from '../../lib/backend-api';
 import type { CMSContent } from '../../lib/types';
 import CMSViewer from '../CMS/CMSViewer';
+import PopupSelect from '../controls/PopupSelect';
 
 type NewsTab = 'market' | 'research' | 'calendar';
 
@@ -64,7 +65,7 @@ export default function NewsPage() {
     </section>}
 
     {tab === 'calendar' && <section className="rounded-xl border border-border bg-surface p-4">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="text-xs font-medium text-muted">Calendar and manual event windows</h2><div className="flex items-center gap-2"><select aria-label="Filter calendar impact" value={impactFilter} onChange={(event) => setImpactFilter(event.target.value)} className="rounded border border-border bg-bg px-2 py-1 text-xs"><option value="all">All impact</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select><span className="rounded-full border border-border px-2 py-1 text-xs capitalize text-muted">Feed health: {providerStatus.calendar}</span></div></div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="text-xs font-medium text-muted">Calendar and manual event windows</h2><div className="flex items-center gap-2"><PopupSelect ariaLabel="Filter calendar impact" value={impactFilter} onChange={setImpactFilter} className="w-36" options={[{ value: 'all', label: 'All impact' }, { value: 'high', label: 'High' }, { value: 'medium', label: 'Medium' }, { value: 'low', label: 'Low' }]} /><span className="rounded-full border border-border px-2 py-1 text-xs capitalize text-muted">Feed health: {providerStatus.calendar}</span></div></div>
       {events.filter((event) => impactFilter === 'all' || event.impact === impactFilter).length ? <div className="space-y-2">{events.filter((event) => impactFilter === 'all' || event.impact === impactFilter).map((event) => <CalendarRow key={`${event.source}:${event.id}`} event={event} />)}</div> : <p className="py-8 text-center text-xs text-muted">{loading ? 'Loading calendar…' : 'No upcoming events match these filters. Calendar providers are unverified.'}</p>}
       <p className="mt-4 border-t border-border pt-3 text-xs text-muted">Headlines and calendar data are informational only. They are not inputs to BUY/SELL decisions.</p>
     </section>}

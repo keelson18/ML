@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import type { MarketType, Timeframe } from '../../lib/types';
 import { MARKET_TYPES, TIMEFRAMES } from '../../lib/types';
+import PopupSelect from './PopupSelect';
 
 const MARKET_ICONS: Record<MarketType, LucideIcon> = {
   crypto: Bitcoin,
@@ -149,9 +150,8 @@ export function TimeframeSelect({ id, className, ariaLabel, value, onChange }: C
   onChange: (timeframe: Timeframe) => void;
 }) {
   return (
-    <select id={id} aria-label={ariaLabel} value={value} onChange={(event) => onChange(event.target.value as Timeframe)} className={className}>
-      {TIMEFRAMES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-    </select>
+    <PopupSelect id={id} ariaLabel={ariaLabel} value={value} onChange={(next) => onChange(next as Timeframe)}
+      className={className} options={TIMEFRAMES.map((item) => ({ value: item.value, label: item.label }))} />
   );
 }
 

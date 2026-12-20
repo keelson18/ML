@@ -4,6 +4,7 @@ import TradingTerminal from './TradingTerminal';
 import type { Signal, Timeframe } from '../lib/types';
 import { getDataProvider } from '../lib/providers';
 import { fetchMultiTimeframeAnalysis, MULTI_TIMEFRAME_ANALYSIS_PANELS, TERMINAL_TIMEFRAMES, type MultiTimeframeSeriesResult } from '../lib/terminal';
+import PopupSelect from './controls/PopupSelect';
 
 interface Props {
   symbol: string;
@@ -59,9 +60,9 @@ export default function MultiTimeframeTerminal({ symbol, theme, signals = [], si
               </div>
               <div className="flex items-center gap-2">
                 <label className="sr-only" htmlFor={`terminal-timeframe-${index}`}>Panel {index + 1} timeframe</label>
-                <select id={`terminal-timeframe-${index}`} value={panel.timeframe} onChange={(event) => updatePanel(index, { timeframe: event.target.value as Timeframe })} className="rounded border border-border bg-bg px-2 py-1 text-xs text-text">
-                  {TERMINAL_TIMEFRAMES.map((option) => <option key={option.timeframe} value={option.timeframe}>{option.label}</option>)}
-                </select>
+                <PopupSelect id={`terminal-timeframe-${index}`} ariaLabel={`Panel ${index + 1} timeframe`} value={panel.timeframe}
+                  onChange={(timeframe) => updatePanel(index, { timeframe: timeframe as Timeframe })} className="w-20"
+                  options={TERMINAL_TIMEFRAMES.map((option) => ({ value: option.timeframe, label: option.label }))} />
                 <button type="button" onClick={() => cycleSize(index)} aria-label={`${panel.size === 'expanded' ? 'Compress' : panel.size === 'compact' ? 'Restore' : 'Expand'} panel ${index + 1}`} className="rounded p-1 text-muted hover:bg-bg hover:text-text">
                   {panel.size === 'expanded' ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
                 </button>

@@ -54,7 +54,9 @@ const inFlightMarketRequests = new Map<string, Map<number, Promise<MarketDataSer
 
 // These states follow provider 429 responses only; plan quotas are enforced by the provider.
 let massiveBackoff = new ProviderBackoff();
-let twelveDataBackoff = new ProviderBackoff();
+// Pace Twelve Data calls globally so concurrent chart and worker traffic do not burst.
+const TWELVEDATA_MIN_REQUEST_INTERVAL_MS = 8_000;
+let twelveDataBackoff = new ProviderBackoff(Date.now, undefined, TWELVEDATA_MIN_REQUEST_INTERVAL_MS);
 let binanceUsBackoff = new ProviderBackoff();
 
 export function getProviderBackoffSnapshots(): { massive: ProviderBackoffSnapshot; twelveData: ProviderBackoffSnapshot; binanceUs: ProviderBackoffSnapshot } {
@@ -65,7 +67,7 @@ export { getBinanceUsDiagnostics, fetchBinanceUsTicker, getBinanceUsMarket, getB
 
 export function resetProviderBackoffsForTests(): void {
   massiveBackoff = new ProviderBackoff();
-  twelveDataBackoff = new ProviderBackoff();
+  twelveDataBackoff = new ProviderBackoff(Date.now, undefined, TWELVEDATA_MIN_REQUEST_INTERVAL_MS);
   binanceUsBackoff = new ProviderBackoff();
 }
 
@@ -294,7 +296,7 @@ async function fetchTwelveDataHistoricalCandles(instrument: Market, timeframe: T
       values?: Array<{ datetime: string; open: string; high: string; low: string; close: string; volume?: string }> }>(response);
     if (!response.ok) {
       const retryAfter = response.headers.get('retry-after');
-      if (response.status === 429) twelveDataBackoff.record429(retryAfterDelayMs(retryAfter));
+      if (response.status === 429) twelveDataBackoff.record429(retryAfterDelayMs(retryAfter, 60_000));
       throw new MarketDataProviderError('Twelve Data', response.status, retryAfter);
     }
     if (!body || body.status === 'error' || !body.values || body.meta?.symbol?.trim().toUpperCase() !== instrument.sourceSymbol.trim().toUpperCase()) {
@@ -515,7 +517,7 @@ async function fetchFromProvider(instrument: Market, timeframe: Timeframe, reque
     }>(response);
     if (!response.ok) {
       const retryAfter = response.headers.get('retry-after');
-      if (response.status === 429) twelveDataBackoff.record429(retryAfterDelayMs(retryAfter));
+      if (response.status === 429) twelveDataBackoff.record429(retryAfterDelayMs(retryAfter, 60_000));
       throw new MarketDataProviderError('Twelve Data', response.status, retryAfter);
     }
     if (!body) throw new Error('Twelve Data returned an empty or invalid response.');
@@ -584,11 +586,11 @@ function parseUtcTimestamp(value: string): number {
   return Date.parse(hasTimezone ? value : `${value.replace(' ', 'T')}Z`);
 }
 
-function retryAfterDelayMs(header: string | null): number {
+function retryAfterDelayMs(header: string | null, fallbackMs = 1_000): number {
   const seconds = Number(header);
   if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
   const date = header ? Date.parse(header) : Number.NaN;
-  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 1_000;
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : fallbackMs;
 }
 
 function limitMarketDataSeries(series: MarketDataSeries, limit: number): MarketDataSeries {

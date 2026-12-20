@@ -15,6 +15,7 @@ import {
   type BacktestRequest, type BacktestResult, type BacktestRun, type BacktestSettings, type BacktestTrade,
 } from '../../lib/backend-api';
 import { Button } from '../ui';
+import PopupSelect from '../controls/PopupSelect';
 
 const DataGrid = lazy(() => import('@mui/x-data-grid').then(({ DataGrid: Grid }) => ({
   default: (props: DataGridProps<TradeGridRow>) => <Grid {...props} />,
@@ -383,11 +384,11 @@ function SettingsPanel(props: {
   const classMarkets = markets.filter((item) => item.marketType === assetClass);
   return <div className="space-y-4">
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <Field id="bt-strategy" label="Strategy"><select id="bt-strategy" className={inputClass()} value="trend-pullback" disabled><option value="trend-pullback">Trend pullback · long only</option></select></Field>
-      <Field id="bt-asset-class" label="Asset class"><select id="bt-asset-class" className={inputClass()} value={assetClass} onChange={(event) => { const next = event.target.value as MarketType; setAssetClass(next); const first = markets.find((item) => item.marketType === next); if (first) props.setSelectedSymbol(first.symbol); }}>{ALL_MARKET_TYPES.map((type) => <option key={type} value={type}>{getMarketTypeLabel(type)}</option>)}</select></Field>
-      <Field id="bt-symbol" label="Symbol"><select id="bt-symbol" className={inputClass()} value={props.selectedSymbol} onChange={(event) => props.setSelectedSymbol(event.target.value)}>
-        {classMarkets.map((item) => <option key={item.symbol} value={item.symbol}>{item.label} · {item.symbol}</option>)}</select></Field>
-      <Field id="bt-timeframe" label="Timeframe"><select id="bt-timeframe" className={inputClass()} value="15m" disabled><option value="15m">15m OHLC</option></select></Field>
+      <Field id="bt-strategy" label="Strategy"><PopupSelect id="bt-strategy" ariaLabel="Strategy" className="w-full" value="trend-pullback" disabled options={[{ value: 'trend-pullback', label: 'Trend pullback · long only' }]} /></Field>
+      <Field id="bt-asset-class" label="Asset class"><PopupSelect id="bt-asset-class" ariaLabel="Asset class" className="w-full" value={assetClass} onChange={(value) => { const next = value as MarketType; setAssetClass(next); const first = markets.find((item) => item.marketType === next); if (first) props.setSelectedSymbol(first.symbol); }} options={ALL_MARKET_TYPES.map((type) => ({ value: type, label: getMarketTypeLabel(type) }))} /></Field>
+      <Field id="bt-symbol" label="Symbol"><PopupSelect id="bt-symbol" ariaLabel="Symbol" className="w-full" value={props.selectedSymbol} onChange={props.setSelectedSymbol}
+        options={classMarkets.map((item) => ({ value: item.symbol, label: `${item.label} · ${item.symbol}` }))} /></Field>
+      <Field id="bt-timeframe" label="Timeframe"><PopupSelect id="bt-timeframe" ariaLabel="Timeframe" className="w-full" value="15m" disabled options={[{ value: '15m', label: '15m OHLC' }]} /></Field>
       <Field id="bt-source" label="Data source"><input id="bt-source" className={inputClass()} value="Configured server provider" readOnly /></Field>
       <Field id="bt-start" label="Start date"><input id="bt-start" className={inputClass()} type="date" value={props.startDate} max={props.endDate} onChange={(event) => props.setStartDate(event.target.value)} /></Field>
       <Field id="bt-end" label="End date (inclusive)" error={!props.rangeValid ? 'Select a valid range up to 180 calendar days.' : undefined}>
@@ -539,9 +540,9 @@ function TradesPanel(props: { trades: BacktestTrade[]; allTrades: BacktestTrade[
   ], [setTradeSelected]);
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center gap-2">
-      <label className="text-xs text-muted" htmlFor="bt-trade-filter">Outcome</label><select id="bt-trade-filter" className="control-input min-h-8 w-auto" value={props.tradeFilter} onChange={(event) => props.setTradeFilter(event.target.value as TradeFilter)}><option value="all">All</option><option value="winners">Winners</option><option value="losers">Losers</option></select>
-      <label className="text-xs text-muted" htmlFor="bt-side-filter">Side</label><select id="bt-side-filter" className="control-input min-h-8 w-auto" value={props.sideFilter} onChange={(event) => props.setSideFilter(event.target.value as 'all' | 'long')}><option value="all">All</option><option value="long">Long only · engine</option></select>
-      <label className="text-xs text-muted" htmlFor="bt-exit-filter">Exit reason</label><select id="bt-exit-filter" className="control-input min-h-8 w-auto" value={props.exitFilter} onChange={(event) => props.setExitFilter(event.target.value)}><option value="all">All reasons</option>{reasons.map((reason) => <option key={reason}>{reason}</option>)}</select>
+      <label className="text-xs text-muted" htmlFor="bt-trade-filter">Outcome</label><PopupSelect id="bt-trade-filter" ariaLabel="Outcome" className="w-32" value={props.tradeFilter} onChange={(value) => props.setTradeFilter(value as TradeFilter)} options={[{ value: 'all', label: 'All' }, { value: 'winners', label: 'Winners' }, { value: 'losers', label: 'Losers' }]} />
+      <label className="text-xs text-muted" htmlFor="bt-side-filter">Side</label><PopupSelect id="bt-side-filter" ariaLabel="Side" className="w-40" value={props.sideFilter} onChange={(value) => props.setSideFilter(value as 'all' | 'long')} options={[{ value: 'all', label: 'All' }, { value: 'long', label: 'Long only · engine' }]} />
+      <label className="text-xs text-muted" htmlFor="bt-exit-filter">Exit reason</label><PopupSelect id="bt-exit-filter" ariaLabel="Exit reason" className="w-44" value={props.exitFilter} onChange={props.setExitFilter} options={[{ value: 'all', label: 'All reasons' }, ...reasons.map((reason) => ({ value: reason, label: reason }))]} />
       <Button type="button" variant="outline" size="sm" disabled={!props.trades.length} onClick={props.exportTrades} className="ml-auto inline-flex min-h-8 items-center gap-1.5 rounded border border-border bg-transparent px-2 text-xs disabled:opacity-50"><Download aria-hidden="true" className="h-3 w-3" />Export CSV</Button>
     </div>
     {!props.allTrades.length ? <EmptyResult message="No completed trades in this run. The Results tab shows why the sample may be empty." /> : !props.trades.length ? <EmptyResult message="No trades match these filters." /> :

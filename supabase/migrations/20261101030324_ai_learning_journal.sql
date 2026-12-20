@@ -1,4 +1,4 @@
-CREATE TABLE public.ai_learning_journal (
+CREATE TABLE IF NOT EXISTS public.ai_learning_journal (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   event_key text NOT NULL UNIQUE CHECK (length(event_key) BETWEEN 1 AND 200),
   user_id uuid REFERENCES auth.users(id) ON DELETE RESTRICT,
@@ -22,16 +22,18 @@ CREATE TABLE public.ai_learning_journal (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX ai_learning_journal_user_created_idx ON public.ai_learning_journal(user_id, created_at DESC);
-CREATE INDEX ai_learning_journal_type_created_idx ON public.ai_learning_journal(event_type, created_at DESC);
-CREATE INDEX ai_learning_journal_symbol_created_idx ON public.ai_learning_journal(symbol, created_at DESC);
+CREATE INDEX IF NOT EXISTS ai_learning_journal_user_created_idx ON public.ai_learning_journal(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ai_learning_journal_type_created_idx ON public.ai_learning_journal(event_type, created_at DESC);
+CREATE INDEX IF NOT EXISTS ai_learning_journal_symbol_created_idx ON public.ai_learning_journal(symbol, created_at DESC);
 
 ALTER TABLE public.ai_learning_journal ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.ai_learning_journal FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.ai_learning_journal TO authenticated;
 
+DROP POLICY IF EXISTS ai_learning_journal_owner_read ON public.ai_learning_journal;
 CREATE POLICY ai_learning_journal_owner_read ON public.ai_learning_journal FOR SELECT TO authenticated
   USING (user_id = auth.uid());
+DROP POLICY IF EXISTS ai_learning_journal_admin_read ON public.ai_learning_journal;
 CREATE POLICY ai_learning_journal_admin_read ON public.ai_learning_journal FOR SELECT TO authenticated
   USING (public.is_current_user_admin());
 
