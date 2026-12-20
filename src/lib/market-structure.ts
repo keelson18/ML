@@ -73,15 +73,18 @@ function validSeries(candles: Candle[]): boolean {
   });
 }
 
-function progression(points: StructurePoint[], kind: 'high' | 'low'): { score: number; relations: StructureEventType[] } {
+function progression(points: StructurePoint[], kind: 'high' | 'low', atrValues: number[]): { score: number; relations: StructureEventType[] } {
   const relations: StructureEventType[] = [];
   for (let index = 1; index < points.length; index++) {
     const current = points[index]!;
     const previous = points[index - 1]!;
-    const delta = (current.value - previous.value) / previous.value;
-    const tolerance = 1e-8;
-    relations.push(Math.abs(delta) <= tolerance ? (kind === 'high' ? 'EQH' : 'EQL')
-      : delta > 0 ? (kind === 'high' ? 'HH' : 'HL') : (kind === 'high' ? 'LH' : 'LL'));
+    // Equal highs/lows are a market-structure concept, not an exact floating-point match.
+    // Normalize the tolerance to volatility at the time the newer pivot became confirmed.
+    const pivotAtr = atrValues[current.confirmationIndex] ?? atrValues.at(-1) ?? 0;
+    const tolerance = Number.isFinite(pivotAtr) && pivotAtr > 0 ? pivotAtr * 0.1 : Math.abs(previous.value) * 1e-6;
+    const difference = current.value - previous.value;
+    relations.push(Math.abs(difference) <= tolerance ? (kind === 'high' ? 'EQH' : 'EQL')
+      : difference > 0 ? (kind === 'high' ? 'HH' : 'HL') : (kind === 'high' ? 'LH' : 'LL'));
   }
   const recent = relations.slice(-3);
   if (recent.length < 2) return { score: 0, relations };
@@ -106,7 +109,7 @@ function eventForRelation(type: StructureEventType, point: StructurePoint, previ
     sourceCandleTime: point.time,
     timeframe: point.timeframe,
     value: point.value,
-    strength: Math.min(1, Math.abs(point.value - previous.value) / previous.value),
+    strength: Math.min(1, Math.abs(point.value - previous.value) / Math.max(Number.EPSILON, Math.abs(previous.value))),
     description: `${type}: confirmed ${point.type} pivot ${point.value.toPrecision(7)} against ${previous.value.toPrecision(7)}.`,
   };
 }
@@ -131,8 +134,9 @@ export function analyzeMarketStructure(candles: Candle[], lookback = MARKET_STRU
     return { ...empty('insufficient', `Confirmed structure requires ${MARKET_STRUCTURE_CONFIG.minimumConfirmedSwingsPerSide} swing highs and lows; found ${highs.length} and ${lows.length}.`), highs, lows };
   }
 
-  const highProgress = progression(highs, 'high');
-  const lowProgress = progression(lows, 'low');
+  const structureAtr = atr(candles);
+  const highProgress = progression(highs, 'high', structureAtr);
+  const lowProgress = progression(lows, 'low', structureAtr);
   const events: StructureEvent[] = [];
   for (let index = 1; index < highs.length; index++) {
     const type = highProgress.relations[index - 1]!;
