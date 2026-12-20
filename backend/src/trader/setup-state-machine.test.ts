@@ -67,6 +67,13 @@ describe('versioned SMC setup state machine', () => {
     expect(state).toMatchObject({ type: 'range-reversal', direction: 'bullish', lifecycle: 'triggered', step: 3 });
   });
 
+  it('rejects a single candle that touches and rejects both range boundaries', () => {
+    const range = { id: 'range-wide', direction: 'range', low: 95, high: 105, mid: 100 } as MarketZone;
+    const state = setupFromRangeReversal({ symbol: 'BTCUSD', datasetId: 'dataset-a', timeframeSeconds: 60, range,
+      candle: { time: 200, open: 100, high: 106, low: 94, close: 100, volume: 1 }, opposingPools: [], atr: 1 });
+    expect(state).toBeNull();
+  });
+
   it('confirms a continuation pullback after aligned trend, POI touch and rejection', () => {
     const state = setupFromContinuationPoi({ symbol: 'BTCUSD', datasetId: 'dataset-a', timeframeSeconds: 60, trendDirection: 'up', trendTime: 90,
       candle: { time: 100, open: 100.1, high: 101, low: 99.5, close: 100.5, volume: 1 },
