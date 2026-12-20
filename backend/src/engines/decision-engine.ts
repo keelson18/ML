@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Side, Signal } from '../../../src/lib/types';
 import type { TrendSnapshot } from '../../../src/lib/trend';
 import { aiReasoningEngine } from './ai-reasoning-engine';
@@ -12,15 +13,35 @@ import { portfolioIntelligenceEngine, type PortfolioEngineContext } from './port
 import { riskIntelligenceEngine, type RiskEngineContext } from './risk-engine';
 import { DECISION_ASSUMPTIONS, type DecisionAssumptions } from './decision-assumptions';
 import { NO_TRADE_REASONS, type NoTradeReasonCode } from './no-trade-reasons';
+import { SMC_CONFIG } from '../../../src/lib/smc';
 
 export type TradeDecisionType = 'BUY' | 'SELL' | 'NO_TRADE';
+
+export interface SMCChartZone {
+  id: string;
+  kind: 'order_block' | 'fair_value_gap' | 'liquidity_pool' | 'dealing_range';
+  configVersion: string;
+  direction: 'bullish' | 'bearish' | 'neutral' | 'range';
+  timeframe: string;
+  startTime: number;
+  endTime: number;
+  low: number;
+  high: number;
+  status: string;
+}
 
 export interface DecisionEngineContext extends EngineContext {
   assumptions: DecisionAssumptions;
   /** Informational market analysis must not load or imply a simulated account. */
   analysisOnly?: boolean;
   entryZone?: { low: number; high: number };
-  tradePlan?: { zone: { low: number; high: number }; invalidation: number; targets: { price: number }[] };
+  tradePlan?: {
+    zone: { low: number; high: number };
+    thesisInvalidation: number;
+    protectiveStop: number;
+    trigger: { kind: 'close_above_level' | 'close_below_level'; level: number };
+    targets: { price: number }[];
+  };
   risk: RiskEngineContext['risk'];
   portfolio: PortfolioEngineContext['portfolio'];
   ml?: {
@@ -76,6 +97,8 @@ interface TradeDecisionBase {
     chartRead: import('./market-context-engine').MarketContextAnalysis['chartRead'];
     aggregateDirection: import('./strategy-engine').StrategyAnalysis['aggregateDirection'];
     detectedPatterns: Array<{ name: string; direction: string; reason: string }>;
+    smcZones: SMCChartZone[];
+    smcConfigVersion: string;
     selectedStrategy: { id: string; name: string; version: string };
     evaluatedStrategies: Array<{ id: string; name: string; version: string; contributed: boolean; status: 'eligible_and_contributed' | 'eligible_no_setup' | 'ineligible_with_reason' | 'failed_with_diagnostic'; reason: string }>;
     strategyFailures: Array<{ id: string; name: string; reason: string }>;
@@ -91,8 +114,9 @@ interface TradeDecisionBase {
 }
 
 export type TradeDecision = TradeDecisionBase & (
-  | { decision: 'NO_TRADE'; entry?: never; entryZone?: never; invalidation?: never; targets?: never }
-  | { decision: 'BUY' | 'SELL'; entry: number; entryZone: { low: number; high: number }; invalidation: number; targets: { price: number }[] }
+  | { decision: 'NO_TRADE'; entry?: never; entryZone?: never; thesisInvalidation?: never; protectiveStop?: never; invalidation?: never; targets?: never }
+  | { decision: 'BUY' | 'SELL'; entry: number; entryZone: { low: number; high: number }; thesisInvalidation: number; protectiveStop: number; invalidation: number; targets: { price: number }[];
+      grossRiskReward: number; netRiskReward: number; estimatedRoundTripCostRate: number }
 );
 
 const ENGINE_NAME = 'master-decision';
@@ -118,35 +142,41 @@ function directionalEvidence(signals: Signal[]): EngineEvidence[] {
 }
 
 function structuralPlan(context: DecisionEngineContext, market: ReturnType<typeof analyzeMarketIntelligence>, direction: 'buy' | 'sell') {
-  const entry = context.candles.at(-1)?.close;
-  if (!entry || context.candleClosure !== 'verified_closed') return undefined;
+  const zone = context.entryZone;
+  const latestClose = context.candles.at(-1)?.close;
+  if (!zone || !Number.isFinite(zone.low) || !Number.isFinite(zone.high) || zone.low <= 0 || zone.high < zone.low
+    || !latestClose || context.candleClosure !== 'verified_closed') return undefined;
+  // Use the conservative edge of the proposed entry zone; the analysis path never assumes a fill.
+  const entry = direction === 'buy' ? zone.high : zone.low;
   const structure = market.structure.result;
-  const invalidation = direction === 'buy'
+  const thesisInvalidation = direction === 'buy'
     ? structure.lows.filter((point) => point.value < entry).sort((a, b) => b.value - a.value)[0]?.value
     : structure.highs.filter((point) => point.value > entry).sort((a, b) => a.value - b.value)[0]?.value;
-  const target = direction === 'buy'
+  const swingTarget = direction === 'buy'
     ? structure.highs.filter((point) => point.value > entry).sort((a, b) => a.value - b.value)[0]?.value
     : structure.lows.filter((point) => point.value < entry).sort((a, b) => b.value - a.value)[0]?.value;
+  const liquidityTarget = direction === 'buy'
+    ? market.liquidity.result.zones.filter((item) => item.status === 'confirmed' && item.type === 'above_highs' && item.price > entry)
+      .sort((a, b) => a.price - b.price)[0]?.price
+    : market.liquidity.result.zones.filter((item) => item.status === 'confirmed' && item.type === 'below_lows' && item.price < entry)
+      .sort((a, b) => b.price - a.price)[0]?.price;
+  const target = liquidityTarget ?? swingTarget;
   const minimumRiskReward = Math.max(context.risk.limits.minRiskReward, context.assumptions.minimumRiskReward);
-  if (invalidation && target) {
-    const risk = Math.abs(entry - invalidation);
+  const breakout = structure.lastBreakout;
+  const triggerLevel = breakout?.level;
+  const triggerKind = direction === 'buy' ? 'close_above_level' as const : 'close_below_level' as const;
+  const triggerConfirmed = breakout?.lifecycle === 'confirmed_break' && triggerLevel !== undefined
+    && (direction === 'buy' ? latestClose > triggerLevel : latestClose < triggerLevel);
+  const currentAtr = market.context.result.atr;
+  if (thesisInvalidation && target && triggerConfirmed && Number.isFinite(currentAtr) && currentAtr && currentAtr > 0) {
+    const protectiveStop = direction === 'buy' ? thesisInvalidation - currentAtr * 0.1 : thesisInvalidation + currentAtr * 0.1;
+    const risk = Math.abs(entry - protectiveStop);
     const reward = Math.abs(target - entry);
-    if (risk > 0 && reward / risk >= minimumRiskReward) {
-      return { zone: { low: entry, high: entry }, invalidation, targets: [{ price: target }] };
+    if (protectiveStop > 0 && risk > 0 && reward / risk >= minimumRiskReward) {
+      return { zone, thesisInvalidation, protectiveStop, trigger: { kind: triggerKind, level: triggerLevel }, targets: [{ price: target }] };
     }
   }
-
-  // Confirmed swing levels are preferred. When the market is trending but its recent
-  // structure has no usable target/stop pair, use a transparent ATR-based fallback
-  // rather than silently suppressing every otherwise valid directional setup.
-  const currentAtr = market.context.result.atr;
-  if (!Number.isFinite(currentAtr) || !currentAtr || currentAtr <= 0) return undefined;
-  const stopDistance = currentAtr * 1.5;
-  const targetDistance = stopDistance * minimumRiskReward;
-  const atrInvalidation = direction === 'buy' ? entry - stopDistance : entry + stopDistance;
-  const atrTarget = direction === 'buy' ? entry + targetDistance : entry - targetDistance;
-  if (atrInvalidation <= 0 || atrTarget <= 0) return undefined;
-  return { zone: { low: entry, high: entry }, invalidation: atrInvalidation, targets: [{ price: atrTarget }] };
+  return undefined;
 }
 
 export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
@@ -251,7 +281,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       modelCalibrated: ml?.result.calibrated,
     });
     const htfAlignment = market.context.result.trend.higherTimeframe.status === 'available' ? market.context.result.trend.higherTimeframe.alignmentWithPrimary : undefined;
-    const htfContexts = market.context.result.trend.multiTimeframe ?? [];
+    const htfContexts = (market.context.result.trend.multiTimeframe ?? []).filter((item) => item.status === 'available');
     // Use the dominant available higher timeframe (1D, then 4H, then 1H) for the hard alignment gate.
     // A single counter-trend intermediate frame must not veto a setup when the dominant frame agrees.
     const hasHigherTimeframeConflict = htfAlignment === 'opposed';
@@ -265,18 +295,46 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
     const validPlan = Boolean(suppliedPlan
       && Number.isFinite(suppliedPlan.zone.low) && Number.isFinite(suppliedPlan.zone.high)
       && suppliedPlan.zone.low > 0 && suppliedPlan.zone.high >= suppliedPlan.zone.low
-      && Number.isFinite(suppliedPlan.invalidation) && suppliedPlan.invalidation > 0
+      && Number.isFinite(suppliedPlan.thesisInvalidation) && suppliedPlan.thesisInvalidation > 0
+      && Number.isFinite(suppliedPlan.protectiveStop) && suppliedPlan.protectiveStop > 0
+      && Number.isFinite(suppliedPlan.trigger.level) && suppliedPlan.trigger.level > 0
       && suppliedPlan.targets.length > 0 && suppliedPlan.targets.every((target) => Number.isFinite(target.price) && target.price > 0)
-      && (direction === 'buy' ? suppliedPlan.invalidation < suppliedPlan.zone.high && suppliedPlan.targets.every((target) => target.price > suppliedPlan.zone.high)
-        : direction === 'sell' ? suppliedPlan.invalidation > suppliedPlan.zone.high && suppliedPlan.targets.every((target) => target.price < suppliedPlan.zone.high) : false));
-    const entryConfirmed = validPlan && context.candleClosure === 'verified_closed';
+      && (direction === 'buy' ? suppliedPlan.trigger.kind === 'close_above_level'
+        && suppliedPlan.thesisInvalidation < suppliedPlan.zone.high && suppliedPlan.protectiveStop < suppliedPlan.thesisInvalidation
+        && suppliedPlan.targets.every((target) => target.price > suppliedPlan.zone.high)
+        : direction === 'sell' ? suppliedPlan.trigger.kind === 'close_below_level'
+          && suppliedPlan.thesisInvalidation > suppliedPlan.zone.low && suppliedPlan.protectiveStop > suppliedPlan.thesisInvalidation
+          && suppliedPlan.targets.every((target) => target.price < suppliedPlan.zone.low) : false));
+    const latestClose = context.candles.at(-1)?.close;
+    const triggerConfirmed = Boolean(validPlan && suppliedPlan && Number.isFinite(latestClose)
+      && (suppliedPlan.trigger.kind === 'close_above_level' ? latestClose! > suppliedPlan.trigger.level : latestClose! < suppliedPlan.trigger.level));
+    const planEntry = suppliedPlan ? direction === 'sell' ? suppliedPlan.zone.low : suppliedPlan.zone.high : undefined;
+    const planRisk = suppliedPlan && planEntry !== undefined ? Math.abs(planEntry - suppliedPlan.protectiveStop) : 0;
+    const planReward = suppliedPlan && planEntry !== undefined
+      ? suppliedPlan.targets.map((target) => direction === 'buy' ? target.price - planEntry : planEntry - target.price).filter((value) => value > 0)
+      : [];
+    const executionCosts = assumptions.executionCosts;
+    const costAssumptionsAvailable = Boolean(executionCosts
+      && [executionCosts.feeRatePerSide, executionCosts.spreadRateRoundTrip, executionCosts.slippageRatePerSide]
+        .every((rate) => Number.isFinite(rate) && rate >= 0 && rate < 1));
+    const estimatedRoundTripCostRate = costAssumptionsAvailable && executionCosts
+      ? executionCosts.feeRatePerSide * 2 + executionCosts.spreadRateRoundTrip + executionCosts.slippageRatePerSide * 2
+      : undefined;
+    const estimatedCostPerUnit = estimatedRoundTripCostRate !== undefined && planEntry !== undefined ? planEntry * estimatedRoundTripCostRate : undefined;
+    const grossRiskReward = planRisk > 0 && planReward.length ? Math.min(...planReward.map((reward) => reward / planRisk)) : undefined;
+    const netRiskReward = planRisk > 0 && estimatedCostPerUnit !== undefined && planReward.length
+      ? Math.min(...planReward.map((reward) => (reward - estimatedCostPerUnit) / (planRisk + estimatedCostPerUnit))) : undefined;
+    const acceptableRiskReward = netRiskReward !== undefined && netRiskReward >= assumptions.minimumRiskReward;
+    const entryConfirmed = validPlan && acceptableRiskReward && triggerConfirmed && context.candleClosure === 'verified_closed';
     const timeframeSupportsHigherContext = ['1m', '3m', '5m', '15m', '30m', '1h', '4h'].includes(context.timeframe);
     const missingHigherTimeframeContext = timeframeSupportsHigherContext && htfContexts.length === 0 && hasDirectionalEvidence && validPlan && entryConfirmed;
     const setupReason = setupEvaluated ? `Eligible strategies produced ${direction} directional evidence; every eligible contribution is included in the trace.` : 'No trend/regime-eligible strategy produced directional setup evidence.';
-    const confirmationReason = validPlan && context.candleClosure === 'verified_closed'
-      ? 'A completed candle and a valid swing- or ATR-based entry, invalidation, and target plan are available.'
-      : !validPlan ? 'No defensible structural entry, invalidation, and target plan is available.'
-        : 'The latest candle is not verified closed.';
+    const confirmationReason = !validPlan ? 'A complete entry zone, trigger, thesis invalidation, protective stop, and target plan is required.'
+      : !costAssumptionsAvailable ? 'Configured fee, spread, and slippage assumptions are required to evaluate net risk/reward.'
+        : !acceptableRiskReward ? `Net risk/reward ${netRiskReward?.toFixed(2) ?? 'n/a'} does not meet the ${assumptions.minimumRiskReward} minimum.`
+        : !triggerConfirmed ? 'The latest candle has not closed through the supplied entry trigger.'
+          : context.candleClosure !== 'verified_closed' ? 'The latest candle is not verified closed.'
+            : 'A completed candle confirmed the entry trigger and the plan has valid structural levels and risk/reward.';
     const accountRiskApproved = risk.result.accountApproved && portfolio.result.accountApproved;
     const proposalRiskApproved = risk.result.approved && portfolio.result.approved;
     const hardRejected = dataQualityBlocked || !accountRiskApproved || !proposalRiskApproved || hasHighContradiction
@@ -286,7 +344,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       : entryConfirmed && confidence >= assumptions.minimumConfidence && !hasHighContradiction && !hasMediumContradiction && !strategyExecutionBlocked && proposalRiskApproved ? directionForAction ?? 'NO_TRADE'
         : 'NO_TRADE';
     const finalReason = decision === 'BUY' || decision === 'SELL'
-      ? `${decision} recommendation: trend/regime-eligible strategy evidence, completed-candle confirmation, a confirmed swing- or ATR-based invalidation/target plan meeting the configured minimum risk/reward, risk approval, and confidence threshold passed.`
+      ? `${decision} recommendation: trend/regime-eligible strategy evidence, a completed entry-trigger close, separate thesis invalidation and protective stop, structural targets meeting the configured net risk/reward after estimated costs, risk approval, and confidence threshold passed.`
       : dataQualityBlocked ? 'No trade: market data quality is blocked.'
           : hasHigherTimeframeConflict ? 'No trade: a supplied higher timeframe opposes the primary directional setup.'
             : missingHigherTimeframeContext ? 'No trade: aligned higher-timeframe context is missing; lower-timeframe evidence is not promoted as confirmed.'
@@ -297,8 +355,11 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
                   ? 'No trade: no directional bias; aggregate strategy confluence and the trend ensemble are neutral.'
                   : 'No trade: directional confluence did not meet its score and support threshold.')
                   : hasMediumContradiction ? 'No trade: opposing evidence prevents confirmation.'
-                    : !validPlan ? 'No trade: directional evidence lacks a defensible structural plan.'
-                      : !entryConfirmed ? 'No trade: the candle close is not confirmed.'
+                    : !validPlan ? 'No trade: directional evidence lacks a complete plan with separate thesis invalidation and protective stop.'
+                      : !costAssumptionsAvailable ? 'No trade: configured fee, spread, and slippage assumptions are required.'
+                        : !acceptableRiskReward ? `No trade: net risk/reward is below the ${assumptions.minimumRiskReward} minimum.`
+                        : !triggerConfirmed ? 'No trade: the latest candle did not confirm the explicit entry trigger.'
+                          : !entryConfirmed ? 'No trade: the latest candle is not verified closed.'
                         : `No trade: confidence score ${confidencePercentage(confidence)}% is below the ${confidencePercentage(assumptions.minimumConfidence)}% action threshold.`;
     const noTradeReasonCode: NoTradeReasonCode | undefined = decision !== 'NO_TRADE' ? undefined
       : dataQualityBlocked ? NO_TRADE_REASONS.DATA_QUALITY_BLOCKED
@@ -310,9 +371,33 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
                   : !hasDirectionalEvidence ? NO_TRADE_REASONS.NO_DIRECTIONAL_EVIDENCE
                     : hasMediumContradiction ? NO_TRADE_REASONS.MEDIUM_SEVERITY_CONTRADICTION
                       : !validPlan ? NO_TRADE_REASONS.NO_STRUCTURAL_PLAN
-                        : !entryConfirmed ? NO_TRADE_REASONS.CANDLE_NOT_CONFIRMED
+                        : !costAssumptionsAvailable ? NO_TRADE_REASONS.COST_ASSUMPTIONS_MISSING
+                          : !acceptableRiskReward ? NO_TRADE_REASONS.RISK_REWARD_BELOW_MINIMUM
+                          : !triggerConfirmed ? NO_TRADE_REASONS.ENTRY_TRIGGER_NOT_CONFIRMED
+                            : !entryConfirmed ? NO_TRADE_REASONS.CANDLE_NOT_CONFIRMED
                           : NO_TRADE_REASONS.CONFIDENCE_BELOW_THRESHOLD;
     const explanation = `${finalReason}${contradictions.length ? ` ${contradictions.join(' ')}` : ''}`;
+    const chartEndTime = context.candles.at(-1)?.time ?? 0;
+    const smcZones: SMCChartZone[] = [
+      ...market.liquidity.result.orderBlocks.map((item): SMCChartZone => ({ id: item.id, kind: 'order_block', configVersion: item.configVersion, direction: item.type,
+        timeframe: item.timeframe ?? context.timeframe, startTime: item.createdAt, endTime: chartEndTime, low: item.low, high: item.high, status: item.lifecycle })),
+      ...market.liquidity.result.fairValueGaps.map((item): SMCChartZone => ({ id: item.id, kind: 'fair_value_gap', configVersion: item.configVersion, direction: item.type,
+        timeframe: item.timeframe ?? context.timeframe, startTime: item.createdAt, endTime: chartEndTime, low: item.bottom, high: item.top, status: item.lifecycle })),
+      ...market.liquidity.result.zones.map((item): SMCChartZone => ({ id: item.id, kind: 'liquidity_pool', configVersion: item.configVersion, direction: 'neutral',
+        timeframe: item.timeframe ?? context.timeframe, startTime: item.createdAt, endTime: chartEndTime, low: item.low, high: item.high, status: item.status })),
+      ...(market.liquidity.result.dealingRange ? [{ id: market.liquidity.result.dealingRange.id, kind: 'dealing_range' as const,
+        configVersion: market.liquidity.result.dealingRange.configVersion,
+        direction: market.liquidity.result.dealingRange.direction, timeframe: market.liquidity.result.dealingRange.timeframe ?? context.timeframe,
+        startTime: market.liquidity.result.dealingRange.createdAt, endTime: chartEndTime, low: market.liquidity.result.dealingRange.low,
+        high: market.liquidity.result.dealingRange.high, status: market.liquidity.result.dealingRange.type }] : []),
+      ...(market.liquidity.result.higherTimeframePois.status === 'available' ? market.liquidity.result.higherTimeframePois.items
+        .filter((item) => item.relationToPrice !== 'distant')
+        .map((item): SMCChartZone => ({ id: item.id, kind: item.kind === 'liquidity' ? 'liquidity_pool' : item.kind, configVersion: item.configVersion, direction: item.direction,
+          timeframe: item.timeframe, startTime: item.startTime, endTime: chartEndTime, low: item.low, high: item.high, status: item.status })) : []),
+    ].filter((zone) => Number.isFinite(zone.startTime) && Number.isFinite(zone.endTime) && zone.startTime < zone.endTime
+      && Number.isFinite(zone.low) && Number.isFinite(zone.high) && zone.low > 0 && zone.high >= zone.low)
+      .sort((left, right) => right.startTime - left.startTime).slice(0, 18);
+
     const decisionTrace: TradeDecision['decisionTrace'] = {
       marketContext: {
         trend: market.context.result.trendState,
@@ -325,6 +410,8 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       chartRead: market.context.result.chartRead,
       aggregateDirection,
       detectedPatterns: market.patterns.result.patterns.map((pattern) => ({ name: pattern.strategy, direction: pattern.side, reason: pattern.reason })),
+      smcZones,
+      smcConfigVersion: SMC_CONFIG.version,
       selectedStrategy: { id: selectedStrategy.id, name: selectedStrategy.name, version: selectedStrategy.version },
       evaluatedStrategies: market.strategy.result.evaluatedStrategies,
       strategyFailures: market.strategy.result.executionFailures.map((failure) => ({ id: failure.strategyId, name: failure.strategy, reason: failure.message })),
@@ -345,7 +432,11 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
           : 'No completed aligned higher-timeframe series supplied; lower-timeframe evidence is not promoted as confirmed.' },
         { name: 'data_quality', passed: !dataQualityBlocked, reason: dataQualityBlocked ? market.dataQuality.result.anomalies.join(' ') || 'Data quality requirements failed.' : 'Closed-candle data quality checks passed.' },
         { name: 'strategy_execution', passed: !strategyExecutionBlocked, reason: strategyExecutionBlocked ? `${market.strategy.result.executionFailures.length} detector failure(s) were reported.` : 'Strategy detectors completed without errors.' },
-        { name: 'structural_plan', passed: validPlan, reason: validPlan ? 'Entry zone, invalidation, and target levels are directionally valid.' : 'A structural entry, invalidation, and target plan is missing or invalid.' },
+        { name: 'structural_plan', passed: validPlan && costAssumptionsAvailable && acceptableRiskReward, reason: !validPlan
+          ? 'A complete plan with separate thesis invalidation, protective stop, trigger and targets is missing or directionally invalid.'
+          : !costAssumptionsAvailable ? 'Fee, spread and slippage assumptions are missing or invalid.'
+            : !acceptableRiskReward ? `Net risk/reward after estimated costs is below the configured ${assumptions.minimumRiskReward} minimum.`
+              : 'Entry zone, explicit trigger, separate thesis invalidation, protective stop, targets and net risk/reward are valid.' },
         { name: 'candle_confirmation', passed: context.candleClosure === 'verified_closed', reason: context.candleClosure === 'verified_closed' ? 'Latest analyzed candle is verified closed.' : 'Latest analyzed candle is not verified closed.' },
         { name: 'risk', passed: accountRiskApproved && proposalRiskApproved, reason: riskApprovalReasons.join(' ') || (context.analysisOnly ? 'Account execution risk is not applicable to informational analysis.' : 'Risk checks passed.') },
         { name: 'confidence', passed: confidence >= assumptions.minimumConfidence, reason: `Score ${confidencePercentage(confidence)}%; action threshold ${confidencePercentage(assumptions.minimumConfidence)}%.` },
@@ -358,18 +449,22 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
     let invalidation: number | undefined;
     let targets: { price: number }[] | undefined;
     if ((decision === 'BUY' || decision === 'SELL') && validPlan) {
-      entry = suppliedPlan!.zone.high;
-      invalidation = suppliedPlan!.invalidation;
+      entry = direction === 'sell' ? suppliedPlan!.zone.low : suppliedPlan!.zone.high;
+      invalidation = suppliedPlan!.protectiveStop;
       targets = suppliedPlan!.targets.map(({ price }) => ({ price }));
     }
 
+    const executionCostsVersion = createHash('sha256')
+      .update(JSON.stringify(assumptions.executionCosts ?? null)).digest('hex').slice(0, 16);
     const engineVersions: Record<string, string> = {
       'master-decision': ENGINE_VERSION,
+      'execution-costs': `execution-costs-v1:${executionCostsVersion}`,
       'data-quality': market.dataQuality.engineVersion,
       'market-context': market.context.engineVersion,
       'trend-config': market.context.result.trend.configVersion,
       'market-structure': market.structure.engineVersion,
       'liquidity-intelligence': market.liquidity.engineVersion,
+      'smc-config': SMC_CONFIG.version,
       'indicator-intelligence': market.indicators.engineVersion,
       'pattern-intelligence': market.patterns.engineVersion,
       'market-regime': market.regime.engineVersion,
@@ -417,7 +512,9 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       timestamp: new Date().toISOString(),
     };
     const result: TradeDecision = decision === 'BUY' || decision === 'SELL'
-      ? { ...resultBase, decision, entry: entry!, entryZone: suppliedPlan!.zone, invalidation: invalidation!, targets: targets! }
+      ? { ...resultBase, decision, entry: entry!, entryZone: suppliedPlan!.zone, thesisInvalidation: suppliedPlan!.thesisInvalidation,
+        protectiveStop: suppliedPlan!.protectiveStop, invalidation: invalidation!, targets: targets!, grossRiskReward: grossRiskReward!,
+        netRiskReward: netRiskReward!, estimatedRoundTripCostRate: estimatedRoundTripCostRate! }
       : { ...resultBase, decision: 'NO_TRADE' };
 
     return {

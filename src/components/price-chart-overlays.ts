@@ -29,7 +29,24 @@ export interface OverlayPriceLines {
   data: Array<{ price: number; color?: string; title?: string }>;
 }
 
-export type ChartOverlay = OverlayLine | OverlayMarkers | OverlayPriceLines;
+export interface OverlayZones {
+  type: 'zones';
+  data: Array<{
+    id: string;
+    kind: 'order_block' | 'fair_value_gap' | 'liquidity_pool' | 'dealing_range';
+    configVersion: string;
+    direction: 'bullish' | 'bearish' | 'neutral' | 'range';
+    timeframe: string;
+    startTime: number;
+    endTime: number;
+    low: number;
+    high: number;
+    status: string;
+    color?: string;
+  }>;
+}
+
+export type ChartOverlay = OverlayLine | OverlayMarkers | OverlayPriceLines | OverlayZones;
 
 export interface PatternAnnotation {
   name: string;
@@ -126,10 +143,23 @@ export interface PlannedPriceLine {
   title: string;
 }
 
+export interface PlannedZone {
+  id: string;
+  data: Array<{ time: Time; value: number }>;
+  low: number;
+  high: number;
+  color: string;
+  label: string;
+  configVersion: string;
+  timeframe: string;
+  status: string;
+}
+
 export interface OverlayPlan {
   lines: PlannedLine[];
   markers: PlannedMarker[];
   priceLines: PlannedPriceLine[];
+  zones: PlannedZone[];
 }
 
 const LINE_WIDTHS: readonly LineWidth[] = [1, 2, 3, 4];
@@ -150,7 +180,7 @@ export function planOverlays(
   overlays: ChartOverlay[] | undefined,
   colors: { primary: string; success: string; danger: string },
 ): OverlayPlan {
-  const plan: OverlayPlan = { lines: [], markers: [], priceLines: [] };
+  const plan: OverlayPlan = { lines: [], markers: [], priceLines: [], zones: [] };
   for (const overlay of overlays ?? []) {
     if (overlay.type === 'line') {
       const data = overlay.data
@@ -177,6 +207,15 @@ export function planOverlays(
           title: line.title ?? '',
         }));
       plan.priceLines.push(...priceLines);
+    } else if (overlay.type === 'zones') {
+      for (const zone of overlay.data) {
+        if (![zone.startTime, zone.endTime, zone.low, zone.high].every(Number.isFinite)
+          || zone.startTime >= zone.endTime || zone.low <= 0 || zone.high < zone.low) continue;
+        const directionColor = zone.direction === 'bullish' ? colors.success : zone.direction === 'bearish' ? colors.danger : colors.primary;
+        plan.zones.push({ id: zone.id, data: [{ time: zone.startTime as Time, value: zone.high }, { time: zone.endTime as Time, value: zone.high }],
+          low: zone.low, high: zone.high, color: zone.color ?? directionColor, label: zone.kind.replaceAll('_', ' '),
+          configVersion: zone.configVersion, timeframe: zone.timeframe, status: zone.status });
+      }
     }
   }
   return plan;

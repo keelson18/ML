@@ -11,6 +11,7 @@ import { candleIndex, candleSeconds } from './candle-math';
 import { getMarket } from '../../../src/lib/markets';
 import { providerSupport, supportsPlanSide } from '../../../src/lib/marketCapabilities';
 import { evaluateMarketSession } from './sessions';
+import { applySetupEvidence, startSetup } from './setup-state-machine';
 
 export interface PlannerResult {
   plan?: TradePlan;
@@ -128,6 +129,26 @@ export function createTradePlan(input: PlannerInput): PlannerResult {
   }
   const setup = detectTrendPullbackSetup(setupCandles, entryZone, invalidation);
   if (!setup.valid) return { bias, regime: analysis.regime.result.regime, keyLevels, qualityScore: 0, reason: `No plan: ${setup.reason}` };
+  const alignedContextTime = Math.max(dailyClose!, fourHourClose!);
+  const setupCloseTime = latestSetup.closeTime ?? latestSetup.time + candleSeconds(traderConfig.SETUP_TIMEFRAME, latestSetup.time);
+  const setupStateStart = startSetup({
+    type: 'continuation-pullback', symbol: input.symbol, datasetId: input.datasetId, direction: 'bullish',
+    firstEvidence: { id: `trend:${input.datasetId}:${alignedContextTime}`, kind: 'trend_aligned', candleTime: alignedContextTime, price: currentPrice, detail: 'Daily and four-hour trend bias aligned.' },
+    expiresAt: (latestTrigger.closeTime ?? latestTrigger.time + candleSeconds(triggerTimeframe, latestTrigger.time))
+      + traderConfig.PLAN_EXPIRY_BARS * candleSeconds(triggerTimeframe, latestTrigger.time),
+    invalidation,
+  });
+  const poiEvidence = applySetupEvidence(setupStateStart.state, {
+    id: `poi:${input.datasetId}:${support}:${latestSetup.time}`, kind: 'poi_touched', candleTime: setupCloseTime,
+    price: latestSetup.close, detail: `Closed 1h candle interacted with support POI ${support}.`,
+  }, setupCloseTime);
+  const setupEvidence = applySetupEvidence(poiEvidence.state, {
+    id: `rejection:${input.datasetId}:${latestSetup.time}`, kind: 'rejection_confirmed', candleTime: setupCloseTime,
+    price: latestSetup.close, detail: setup.reason,
+  }, setupCloseTime);
+  if (setupStateStart.state.lifecycle !== 'waiting' || !poiEvidence.accepted || !setupEvidence.accepted || setupEvidence.state.lifecycle !== 'triggered') {
+    return { bias, regime: analysis.regime.result.regime, keyLevels, qualityScore: 0, reason: `No plan: continuation-pullback lifecycle did not confirm (${setupEvidence.reason}).` };
+  }
   const entryReference = Math.max(entryZone.high, latestSetup.high);
   const risk = entryReference - invalidation;
   // Derive the initial objective from the same explicit levels/volatility used by the decision engines.
@@ -153,6 +174,7 @@ export function createTradePlan(input: PlannerInput): PlannerResult {
     ['market-context', analysis.context.engineVersion], ['trend-config', analysis.context.result.trend.configVersion], ['market-regime', analysis.regime.engineVersion],
     ['market-structure', analysis.structure.engineVersion], ['liquidity-intelligence', analysis.liquidity.engineVersion],
     ['1h-setup', 'trend-pullback-1h-v1'],
+    ['setup-state-machine', setupEvidence.state.version],
     ['pattern-intelligence', analysis.patterns.engineVersion], ['indicator-intelligence', analysis.indicators.engineVersion],
     ['strategy-intelligence', analysis.strategy.engineVersion],
   ]);
@@ -161,13 +183,15 @@ export function createTradePlan(input: PlannerInput): PlannerResult {
   const plan: TradePlan = {
     id: planId, accountId: input.accountId, symbol: input.symbol, side: 'long', setupType: 'trend-pullback', htfBias: bias,
     zone: entryZone, trigger: { kind: 'close_above_level', level: latestSetup.high }, triggerTimeframe,
-    invalidation, targets: [{ price: targetPrice, fractionOfPosition: 1 }],
+    invalidation, thesisInvalidation: support, targets: [{ price: targetPrice, fractionOfPosition: 1 }],
     minRR: targetR, createdAtBar: lastTriggerBar,
     expiresAtBar: lastTriggerBar + Math.min(traderConfig.PLAN_EXPIRY_BARS,
       Math.ceil(traderConfig.SETUP_EXPIRY_BARS * candleSeconds(traderConfig.SETUP_TIMEFRAME, latestSetup.time) / candleSeconds(triggerTimeframe, latestTrigger.time))),
     thesis: `${input.symbol} has aligned bullish 1d and 4h context, a bullish 1h reclaim of ${support}, and awaits a 15m close above ${latestSetup.high}.`,
     falsification: `A closed 4h candle below ${invalidation} invalidates the bullish pullback thesis.`, grade, status: 'WATCHING',
-    contextSnapshot: { currentPrice, support, atr, rr, qualityScore, setupTime: latestSetup.time, setupHigh: latestSetup.high, setupLow: latestSetup.low, triggerLevel: latestSetup.high }, engineVersions, datasetId: input.datasetId,
+    activeEventIds: setupEvidence.state.evidenceIds,
+    contextSnapshot: { currentPrice, support, atr, rr, qualityScore, setupTime: latestSetup.time, setupHigh: latestSetup.high, setupLow: latestSetup.low, triggerLevel: latestSetup.high,
+      setupLifecycle: setupEvidence.state.lifecycle, setupStateVersion: setupEvidence.state.version, setupStateId: setupEvidence.state.id, setupEvidenceCount: setupEvidence.state.evidenceIds.length }, engineVersions, datasetId: input.datasetId,
     createdAt: planTimestamp, updatedAt: planTimestamp,
   };
   return { plan, bias, regime: analysis.regime.result.regime, keyLevels, qualityScore, reason: 'Plan created: aligned bullish trend, pullback level, and risk/reward gate passed.' };

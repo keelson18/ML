@@ -15,6 +15,13 @@ interface ResearchExperiment { id: string; name: string; hypothesis: string; dat
 interface KnowledgeItem { id: string; node_type: string; title: string; content: string; tags: string[]; confidence: number; status: string; version: string; created_at: string; updated_at: string }
 interface ResearchRun { id: string; experiment_id: string; run_version: string; seed: number | null; configuration: JsonRecord; status: string; started_at: string; completed_at: string | null }
 interface ResearchResult { id: string; run_id: string; metrics: JsonRecord; artifacts: JsonRecord; conclusion: string | null; created_at: string }
+interface MarketRegimeCohort { marketType: string; regime: string; runs: number; exposureBars: number; tradeCount: number; netR: number; expectancyR: number | null }
+interface WalkForwardReport {
+  pipelineVersion: string;
+  forwardValidated: false;
+  aggregate: { foldCount: number; tradeCount: number; netR: number; expectancyR: number | null };
+  folds: Array<{ fold: number; testStartIndex: number; testEndIndex: number; tradeCount: number; netR: number; expectancyR: number | null; testDays: number }>;
+}
 interface JournalEvent { id: string; event_key: string; event_type: string; title: string; detail: string; symbol: string | null; timeframe: string | null; source_service: string; correlation_id: string | null; related_records: JsonRecord; evidence: JsonRecord; created_at: string }
 interface ResearchCollection { experiment_id: string; symbol: string; provider: string; continuous: boolean; test_start_time: number; initialized_at: string }
 interface LearningOverview {
@@ -25,6 +32,7 @@ interface LearningOverview {
   knowledge: KnowledgeItem[];
   runs: ResearchRun[];
   results: ResearchResult[];
+  marketRegimeCohorts: MarketRegimeCohort[];
   journal: JournalEvent[];
   collections: ResearchCollection[];
   backlog: ResearchBacklogItem[];
@@ -58,6 +66,9 @@ export default function AILearning() {
   const [fromDate, setFromDate] = useState('');
   const [throughDate, setThroughDate] = useState('');
   const [page, setPage] = useState(0);
+  const [walkForwardReports, setWalkForwardReports] = useState<Record<string, WalkForwardReport>>({});
+  const [walkForwardErrors, setWalkForwardErrors] = useState<Record<string, string>>({});
+  const [walkForwardBusy, setWalkForwardBusy] = useState<string | null>(null);
   const requestId = useRef(0);
   const tabListRef = useRef<HTMLDivElement>(null);
 
@@ -86,6 +97,23 @@ export default function AILearning() {
       if (requestId.current === currentRequest) setLoading(false);
     }
   }, []);
+
+  const runWalkForward = useCallback(async (result: ResearchResult) => {
+    const run = data?.runs.find((item) => item.id === result.run_id);
+    if (!run || walkForwardBusy) return;
+    setWalkForwardBusy(result.id);
+    setWalkForwardErrors((current) => ({ ...current, [result.id]: '' }));
+    try {
+      const report = await authenticatedBackendRequest<WalkForwardReport>(`/api/v1/research/experiments/${encodeURIComponent(run.experiment_id)}/walk-forward`, {
+        method: 'POST', body: JSON.stringify({ runId: run.id, foldCount: 3 }),
+      });
+      setWalkForwardReports((current) => ({ ...current, [result.id]: report }));
+    } catch (cause) {
+      setWalkForwardErrors((current) => ({ ...current, [result.id]: cause instanceof Error ? cause.message : 'Walk-forward replay failed.' }));
+    } finally {
+      setWalkForwardBusy(null);
+    }
+  }, [data?.runs, walkForwardBusy]);
 
   useEffect(() => {
     void load();
@@ -256,19 +284,54 @@ export default function AILearning() {
     {section === 'Performance Review' && <section className="rounded-xl border border-border bg-surface p-4">
       <h2 className="text-sm font-semibold">Forward research results</h2>
       <p className="mt-1 text-xs text-muted">Metrics below are copied from immutable research results. They are not a profitability claim; sample size, test duration, transaction costs, and validation flags must be evaluated together.</p>
+      <div className="mt-4">
+        <h3 className="text-sm font-medium">Market and regime comparison</h3>
+        <p className="mt-1 text-xs text-muted">Holdout bars and trade outcomes grouped using each bar’s available history. Zero-trade regimes are shown with unavailable expectancy.</p>
+        {data?.marketRegimeCohorts.length ? <div className="mt-2 overflow-x-auto rounded-lg border border-border/60">
+          <table className="w-full min-w-[600px] text-left text-xs">
+            <caption className="sr-only">Saved research performance grouped by market class and regime</caption>
+            <thead className="bg-bg/70 text-muted"><tr>
+              <th scope="col" className="px-3 py-2">Market class</th><th scope="col" className="px-3 py-2">Regime</th>
+              <th scope="col" className="px-3 py-2">Runs</th><th scope="col" className="px-3 py-2">Holdout bars</th><th scope="col" className="px-3 py-2">Trades</th>
+              <th scope="col" className="px-3 py-2">Net R</th><th scope="col" className="px-3 py-2">Expectancy R</th>
+            </tr></thead>
+            <tbody>{data.marketRegimeCohorts.map((cohort) => <tr key={`${cohort.marketType}:${cohort.regime}`} className="border-t border-border/60">
+              <th scope="row" className="px-3 py-2 font-medium capitalize">{cohort.marketType.replaceAll('_', ' ')}</th>
+              <td className="px-3 py-2">{cohort.regime.replaceAll('-', ' ')}</td><td className="px-3 py-2">{cohort.runs}</td>
+              <td className="px-3 py-2">{cohort.exposureBars}</td><td className="px-3 py-2">{cohort.tradeCount}</td><td className="px-3 py-2">{cohort.netR.toFixed(2)}</td>
+              <td className="px-3 py-2">{cohort.expectancyR === null ? 'N/A' : cohort.expectancyR.toFixed(3)}</td>
+            </tr>)}</tbody>
+          </table>
+        </div> : <Empty>No saved market and regime cohorts are available yet.</Empty>}
+      </div>
       <div className="mt-3 space-y-3">{results.map((result) => {
         const run = runs.find((item) => item.id === result.run_id);
         const experiment = experiments.find((item) => item.id === run?.experiment_id);
         const validation = (result.artifacts.validation ?? {}) as JsonRecord;
         const baselines = (result.artifacts.baselines ?? {}) as JsonRecord;
-        const usesEquityMetrics = result.artifacts.pipelineVersion === 'chronological-paper-replay-v2';
+        const walkForward = walkForwardReports[result.id];
+        const usesEquityMetrics = typeof result.artifacts.pipelineVersion === 'string'
+          && result.artifacts.pipelineVersion.startsWith('chronological-paper-replay-v');
         return <article key={result.id} className="rounded-lg border border-border/60 bg-bg/50 p-3">
           <h3 className="text-sm font-medium">{experiment?.name ?? `Run ${result.run_id}`}</h3>
-          {/* Legacy runs keep their original R metrics; v2 displays the comparable equity and baseline measures. */}
+          {/* Legacy runs keep their original R metrics; versioned chronological runs include comparable equity and baseline measures. */}
           <p className="mt-1 text-xs text-muted">Validation {recordText(validation)} · Trades {recordText(result.metrics.tradeCount)} · Test days {recordText(result.metrics.testDays)} · Expectancy R {recordText(result.metrics.expectancyR)} · {usesEquityMetrics
             ? `Net return ${recordText(result.metrics.netReturnPct) || 'N/A'}% · Equity drawdown ${recordText(result.metrics.maxDrawdownPct) || 'N/A'}% · Balance drawdown ${recordText(result.metrics.balanceDrawdownPct) || 'N/A'}% · Buy-and-hold ${recordText(baselines.buyAndHoldReturnPct) || 'N/A'}% / ${recordText(baselines.buyAndHoldMaxDrawdownPct) || 'N/A'}% drawdown · Random ${recordText(baselines.randomEntryReturnPct) || 'N/A'}% / ${recordText(baselines.randomEntryMaxDrawdownPct) || 'N/A'}% drawdown · Random positions/run ${recordText(baselines.randomEntryPositionsPerRun) || 'N/A'}`
             : `Legacy drawdown ${recordText(result.metrics.maxDrawdownR)} R; baseline returns unavailable for this pipeline version.`}</p>
           <p className="mt-1 text-xs text-muted">{result.conclusion ?? 'No conclusion recorded.'} · Costs/configuration: {recordText(run?.configuration)}</p>
+          <button type="button" disabled={!run || walkForwardBusy !== null}
+            onClick={() => void runWalkForward(result)}
+            className="mt-2 min-h-8 rounded border border-border px-3 py-1.5 text-xs font-medium disabled:opacity-50">
+            {walkForwardBusy === result.id ? 'Running 3-fold replay…' : 'Run 3-fold walk-forward'}
+          </button>
+          {walkForwardErrors[result.id] && <p role="alert" className="mt-2 text-xs text-danger">{walkForwardErrors[result.id]}</p>}
+          {walkForward && <div role="status" className="mt-2 rounded border border-border/60 p-2 text-xs">
+            <p className="font-medium">{walkForward.aggregate.foldCount} disjoint folds · {walkForward.aggregate.tradeCount} after-cost trades · Net {walkForward.aggregate.netR.toFixed(2)} R · Expectancy {walkForward.aggregate.expectancyR === null ? 'N/A' : `${walkForward.aggregate.expectancyR.toFixed(3)} R`}</p>
+            <p className="mt-1 text-muted">Research sensitivity only; this report is not forward validated or promotion evidence.</p>
+            <ul className="mt-1 space-y-1 text-muted">{walkForward.folds.map((fold) => <li key={fold.fold}>
+              Fold {fold.fold}: bars {fold.testStartIndex}–{fold.testEndIndex}, {fold.tradeCount} trades, {fold.netR.toFixed(2)} R, expectancy {fold.expectancyR === null ? 'N/A' : `${fold.expectancyR.toFixed(3)} R`}.
+            </li>)}</ul>
+          </div>}
         </article>;
       })}{!results.length && <Empty>No immutable research results are available; no effectiveness metric can be calculated.</Empty>}</div>
     </section>}

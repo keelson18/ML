@@ -55,16 +55,26 @@ function aggregate(outcomes: PerformanceOutcome[]): SignalPerformanceSummary {
     maxDrawdown = Math.max(maxDrawdown, peak - equity);
   }
   const total = winners.length + losers.length;
+  // profitFactor: gross profit / gross loss. null only when no completed trades.
+  // When there are only winners and no losers, return null (undefined edge, not infinity).
+  const profitFactor = total === 0 ? null : negativeMagnitude > 0 ? positive / negativeMagnitude : positive > 0 ? null : null;
+  // dateRange from outcome candle times
+  let start: string | null = null;
+  let end: string | null = null;
+  for (const outcome of completed) {
+    if (start === null || outcome.observed_candle_time.localeCompare(start) < 0) start = outcome.observed_candle_time;
+    if (end === null || outcome.observed_candle_time.localeCompare(end) > 0) end = outcome.observed_candle_time;
+  }
   return {
     sampleSize: completed.length,
-    dateRange: { start: null, end: null },
+    dateRange: { start, end },
     openSignals: 0,
     terminalSignals: completed.length,
     winCount: winners.length,
     lossCount: losers.length,
     winRate: total ? winners.length / total : null,
     averageMovePct: moves.length ? moves.reduce((sum, value) => sum + value, 0) / moves.length : 0,
-    profitFactor: negativeMagnitude > 0 ? positive / negativeMagnitude : positive > 0 ? null : null,
+    profitFactor,
     expectancyPct: completed.length ? moves.reduce((sum, value) => sum + value, 0) / completed.length : 0,
     maxDrawdownPct: maxDrawdown,
     averageTimeToOutcomeMinutes: null,

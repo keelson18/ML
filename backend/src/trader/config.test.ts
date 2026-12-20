@@ -39,4 +39,12 @@ describe('trader configuration', () => {
     expect(() => parseTraderConfig({ HTF_TIMEFRAMES: '2m' })).toThrow('HTF_TIMEFRAMES has an invalid trader configuration value.');
     expect(() => parseTraderConfig({ TRIGGER_TIMEFRAMES: '1h,15m' })).toThrow('TRIGGER_TIMEFRAMES has an invalid trader configuration value.');
   });
+
+  it('requires explicit valid per-symbol spread entries and fails closed by default', () => {
+    expect(parseTraderConfig({}).SPREAD_RATES_JSON).toEqual({});
+    expect(parseTraderConfig({ SPREAD_RATES_JSON: '{"BTCUSD":0.0005,"EURUSD":0.0001}' }).SPREAD_RATES_JSON)
+      .toEqual({ BTCUSD: 0.0005, EURUSD: 0.0001 });
+    expect(() => parseTraderConfig({ SPREAD_RATES_JSON: '{invalid' })).toThrow('SPREAD_RATES_JSON has an invalid trader configuration value.');
+    expect(() => parseTraderConfig({ SPREAD_RATES_JSON: '{"BTCUSD":-0.1}' })).toThrow('SPREAD_RATES_JSON has an invalid trader configuration value.');
+  });
 });

@@ -13,11 +13,12 @@ const candles: Candle[] = Array.from({ length: 240 }, (_, index) => {
 const originals = STRATEGY_REGISTRY.map((strategy) => strategy.detect);
 
 function context(overrides: Partial<DecisionEngineContext> = {}): DecisionEngineContext {
+  const observedAt = candles.at(-1)!.time + 3_601;
   return {
     inputContextId: 'decision-engine-test', symbol: 'BTCUSD', timeframe: '1h', candles,
-    assumptions: DECISION_ASSUMPTIONS,
-    observedAt: Date.now() / 1000, candleClosure: 'verified_closed', dataState: 'ready',
-    dataSource: { provider: 'fixture', fetchedAt: Date.now(), datasetId: 'fixture-dataset' },
+    assumptions: { ...DECISION_ASSUMPTIONS, executionCosts: { feeRatePerSide: 0.0005, spreadRateRoundTrip: 0.0003, slippageRatePerSide: 0.0002 } },
+    observedAt, candleClosure: 'verified_closed', dataState: 'ready',
+    dataSource: { provider: 'fixture', fetchedAt: observedAt * 1000, datasetId: 'fixture-dataset' },
     risk: { state: { currentDailyPnL: 0, currentWeeklyPnL: 0, currentDrawdown: 0, currentExposure: 0, currentLeverage: 0 },
       limits: { maxDailyLoss: -0.05, maxWeeklyLoss: -0.1, maxDrawdown: -0.2, maxPortfolioExposure: 0.5, maxLeverage: 1, minRiskReward: 1.5 }, ruleVersion: 'test-risk' },
     portfolio: { value: 10_000, positions: [], limits: { maxExposureRatio: 0.5, maxConcentrationRisk: 1, maxCorrelationRisk: 1 }, ruleVersion: 'test-portfolio' },
@@ -48,7 +49,16 @@ function structuralCandles(side: 'buy' | 'sell'): Candle[] {
 afterEach(() => STRATEGY_REGISTRY.forEach((strategy, index) => { strategy.detect = originals[index]!; }));
 
 describe('master decision staged behavior', () => {
-  it('keeps NO_TRADE when higher-timeframe context is missing despite a valid ATR fallback plan', () => {
+  it('versions execution-cost assumptions so a changed spread gets a distinct persisted decision identity', () => {
+    const first = masterDecisionEngine.analyze(context()).result;
+    const changedSpread = masterDecisionEngine.analyze(context({
+      assumptions: { ...DECISION_ASSUMPTIONS, executionCosts: { feeRatePerSide: 0.0005, spreadRateRoundTrip: 0.0008, slippageRatePerSide: 0.0002 } },
+    })).result;
+    expect(first.engineVersions['execution-costs']).toBeTruthy();
+    expect(changedSpread.engineVersions['execution-costs']).not.toBe(first.engineVersions['execution-costs']);
+  });
+
+  it('keeps NO_TRADE when the market has no complete trigger-confirmed structural plan', () => {
     forceSignal('buy');
     const result = masterDecisionEngine.analyze(context());
     expect(result.result.confidence).toBeGreaterThan(0.5);
@@ -58,8 +68,8 @@ describe('master decision staged behavior', () => {
     expect(result.result.entry).toBeUndefined();
     expect(result.result.invalidation).toBeUndefined();
     expect(result.result.targets).toBeUndefined();
-    expect(result.result.stages.finalDecision.reason).toContain('higher-timeframe context is missing');
-    expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(true);
+    expect(result.result.stages.finalDecision.reason).toContain('complete plan');
+    expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(false);
     expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'higher_timeframe_context')?.passed).toBe(false);
     expect(result.result.decisionTrace.directionalSupport.buy.length).toBeGreaterThan(0);
     expect(result.result.decisionTrace.finalAction.action).toBe('NO_TRADE');
@@ -126,7 +136,9 @@ describe('master decision staged behavior', () => {
 
   it('blocks an action when a supplied higher timeframe opposes the primary setup', () => {
     forceSignal('buy');
-    const plan = { zone: { low: candles.at(-1)!.close - 1, high: candles.at(-1)!.close }, invalidation: candles.at(-1)!.close - 2, targets: [{ price: candles.at(-1)!.close + 6 }] };
+    const price = candles.at(-1)!.close;
+    const plan = { zone: { low: price - 1, high: price }, thesisInvalidation: price - 1.5, protectiveStop: price - 2,
+      trigger: { kind: 'close_above_level' as const, level: price - 0.1 }, targets: [{ price: price + 6 }] };
     const higher = candles.map((candle, index) => {
       const close = 200 - index * 0.4;
       return { ...candle, open: close + 0.1, high: close + 0.3, low: close - 0.3, close };
@@ -139,7 +151,9 @@ describe('master decision staged behavior', () => {
 
   it('returns a stable missing-multi-timeframe reason instead of confirming without HTF context', () => {
     forceSignal('buy');
-    const plan = { zone: { low: candles.at(-1)!.close - 1, high: candles.at(-1)!.close }, invalidation: candles.at(-1)!.close - 2, targets: [{ price: candles.at(-1)!.close + 6 }] };
+    const price = candles.at(-1)!.close;
+    const plan = { zone: { low: price - 1, high: price }, thesisInvalidation: price - 1.5, protectiveStop: price - 2,
+      trigger: { kind: 'close_above_level' as const, level: price - 0.1 }, targets: [{ price: price + 6 }] };
     const result = masterDecisionEngine.analyze(context({ tradePlan: plan }));
     expect(result.result.decision).toBe('NO_TRADE');
     expect(result.result.noTradeReasonCode).toBe(NO_TRADE_REASONS.MULTI_TIMEFRAME_DATA_MISSING);
@@ -148,7 +162,8 @@ describe('master decision staged behavior', () => {
   it('does not let a counter-trend intermediate timeframe veto an aligned dominant daily trend', () => {
     forceSignal('buy');
     const price = candles.at(-1)!.close;
-    const plan = { zone: { low: price - 1, high: price }, invalidation: price - 2, targets: [{ price: price + 6 }] };
+    const plan = { zone: { low: price - 1, high: price }, thesisInvalidation: price - 1.5, protectiveStop: price - 2,
+      trigger: { kind: 'close_above_level' as const, level: price - 0.1 }, targets: [{ price: price + 6 }] };
     const alignedDaily = candles.map((candle, index) => {
       const close = 100 + index * 0.4;
       return { ...candle, time: index * 86_400, open: close - 0.1, high: close + 0.3, low: close - 0.3, close };
@@ -170,37 +185,78 @@ describe('master decision staged behavior', () => {
   it('does not require an unavailable higher timeframe for daily analysis', () => {
     forceSignal('buy');
     const price = candles.at(-1)!.close;
-    const plan = { zone: { low: price - 1, high: price }, invalidation: price - 2, targets: [{ price: price + 6 }] };
+    const plan = { zone: { low: price - 1, high: price }, thesisInvalidation: price - 1.5, protectiveStop: price - 2,
+      trigger: { kind: 'close_above_level' as const, level: price - 0.1 }, targets: [{ price: price + 6 }] };
     const result = masterDecisionEngine.analyze(context({ timeframe: '1d', tradePlan: plan }));
     expect(result.result.decision).toBe('BUY');
     expect(result.result.noTradeReasonCode).toBeUndefined();
   });
 
-  it('uses an ATR-based fallback plan when swing targets are unavailable and higher timeframes align', () => {
+  it('does not invent an ATR target when confirmed structural targets are unavailable', () => {
     forceSignal('buy');
     const alignedHigher = candles.map((candle, index) => ({ ...candle, time: index * 14_400 }));
     const result = masterDecisionEngine.analyze(context({ candlesByTimeframe: { '4h': alignedHigher } }));
-    expect(result.result.decision).toBe('BUY');
-    expect(result.result.entry).toBe(candles.at(-1)!.close);
-    expect(result.result.invalidation).toBeLessThan(result.result.entry!);
-    const targetPrice = result.result.targets?.[0]?.price;
-    expect(targetPrice).toBeGreaterThan(result.result.entry!);
-    const risk = result.result.entry! - result.result.invalidation!;
-    if (targetPrice === undefined) throw new Error('Expected a target price.');
-    const reward = targetPrice - result.result.entry!;
-    expect(reward / risk).toBeGreaterThanOrEqual(DECISION_ASSUMPTIONS.minimumRiskReward);
+    expect(result.result.decision).toBe('NO_TRADE');
+    expect(result.result.entry).toBeUndefined();
+    expect(result.result.invalidation).toBeUndefined();
+    expect(result.result.targets).toBeUndefined();
+    expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(false);
   });
 
   it('keeps a supplied plan on the action only when its levels are directionally valid', () => {
     forceSignal('buy');
-    const plan = { zone: { low: candles.at(-1)!.close - 1, high: candles.at(-1)!.close }, invalidation: candles.at(-1)!.close - 2, targets: [{ price: candles.at(-1)!.close + 6 }] };
+    const price = candles.at(-1)!.close;
+    const plan = { zone: { low: price - 1, high: price }, thesisInvalidation: price - 1.5, protectiveStop: price - 2,
+      trigger: { kind: 'close_above_level' as const, level: price - 0.1 }, targets: [{ price: price + 6 }] };
     const alignedHigher = candles.map((candle, index) => ({ ...candle, time: index * 14_400 }));
     const result = masterDecisionEngine.analyze(context({ tradePlan: plan, candlesByTimeframe: { '4h': alignedHigher } }));
     expect(result.result.decision).toBe('BUY');
     expect(result.result.entry).toBe(plan.zone.high);
-    expect(result.result.invalidation).toBe(plan.invalidation);
+    expect(result.result.invalidation).toBe(plan.protectiveStop);
+    expect(result.result.thesisInvalidation).toBe(plan.thesisInvalidation);
+    expect(result.result.protectiveStop).toBe(plan.protectiveStop);
+    if (result.result.decision !== 'BUY') throw new Error('Expected an actionable buy decision.');
+    expect(result.result.netRiskReward).toBeLessThan(result.result.grossRiskReward);
+    expect(result.result.estimatedRoundTripCostRate).toBeGreaterThan(0);
     expect(result.result.targets).toEqual(plan.targets);
     expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(true);
+  });
+
+  it('requires a closed candle to pass the supplied entry trigger', () => {
+    forceSignal('buy');
+    const price = candles.at(-1)!.close;
+    const result = masterDecisionEngine.analyze(context({
+      tradePlan: { zone: { low: price - 1, high: price }, thesisInvalidation: price - 1.5, protectiveStop: price - 2,
+        trigger: { kind: 'close_above_level', level: price + 0.1 }, targets: [{ price: price + 6 }] },
+      candlesByTimeframe: { '4h': candles.map((item, index) => ({ ...item, time: index * 14_400 })) },
+    }));
+    expect(result.result.decision).toBe('NO_TRADE');
+    expect(result.result.noTradeReasonCode).toBe(NO_TRADE_REASONS.ENTRY_TRIGGER_NOT_CONFIRMED);
+  });
+
+  it('rejects a plan whose gross threshold falls below minimum after configured costs', () => {
+    forceSignal('buy');
+    const price = candles.at(-1)!.close;
+    const result = masterDecisionEngine.analyze(context({
+      tradePlan: { zone: { low: price - 1, high: price }, thesisInvalidation: price - 1.5, protectiveStop: price - 2,
+        trigger: { kind: 'close_above_level', level: price - 0.1 }, targets: [{ price: price + 4 }] },
+      candlesByTimeframe: { '4h': candles.map((item, index) => ({ ...item, time: index * 14_400 })) },
+    }));
+    expect(result.result.decision).toBe('NO_TRADE');
+    expect(result.result.noTradeReasonCode).toBe(NO_TRADE_REASONS.RISK_REWARD_BELOW_MINIMUM);
+  });
+
+  it('requires explicit fee, spread, and slippage assumptions before confirming a plan', () => {
+    forceSignal('buy');
+    const price = candles.at(-1)!.close;
+    const result = masterDecisionEngine.analyze(context({
+      assumptions: DECISION_ASSUMPTIONS,
+      tradePlan: { zone: { low: price - 1, high: price }, thesisInvalidation: price - 1.5, protectiveStop: price - 2,
+        trigger: { kind: 'close_above_level', level: price - 0.1 }, targets: [{ price: price + 6 }] },
+      candlesByTimeframe: { '4h': candles.map((item, index) => ({ ...item, time: index * 14_400 })) },
+    }));
+    expect(result.result.decision).toBe('NO_TRADE');
+    expect(result.result.noTradeReasonCode).toBe(NO_TRADE_REASONS.COST_ASSUMPTIONS_MISSING);
   });
 
   it('covers direction, plan, account-risk, and contradiction combinations without levels on non-actions', () => {
@@ -219,7 +275,9 @@ describe('master decision staged behavior', () => {
         else forceSignal(bias, 0.99, contradiction === 'high' ? { side: bias === 'buy' ? 'sell' : 'buy', confidence: 0.99 } : undefined, sample);
         const entry = sample.at(-1)!.close;
         const plan = hasPlan && bias !== 'neutral'
-          ? { zone: { low: entry - 1, high: entry }, invalidation: bias === 'buy' ? entry - 2 : entry + 2,
+          ? { zone: bias === 'buy' ? { low: entry - 1, high: entry } : { low: entry, high: entry + 1 }, thesisInvalidation: bias === 'buy' ? entry - 1.5 : entry + 1.5,
+              protectiveStop: bias === 'buy' ? entry - 2 : entry + 2,
+              trigger: { kind: bias === 'buy' ? 'close_above_level' as const : 'close_below_level' as const, level: bias === 'buy' ? entry - 0.1 : entry + 0.1 },
               targets: [{ price: bias === 'buy' ? entry + 6 : entry - 6 }] }
           : undefined;
         const contradictionMl = contradiction === 'medium' && bias !== 'neutral' ? {

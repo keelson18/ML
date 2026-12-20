@@ -67,7 +67,11 @@ export function weightedEnsemble(models: ModelOutput[]): EnsembleResult {
   return { prediction, probability, confidence, contributors, agreement };
 }
 
-// Convert ensemble result to MLPrediction format
+// Convert ensemble result to MLPrediction format.
+// NOTE: Ensemble predictions produced here are informational only — they do not
+// carry the prediction-v2 contract fields required for directional ML evidence
+// (schema_version, feature_schema_version, calibrated, probabilities, edge_status).
+// Use the backend ml-predict Edge Function for production predictions.
 export function ensembleToMLPrediction(
   ensemble: EnsembleResult,
   symbol: string,
@@ -75,14 +79,28 @@ export function ensembleToMLPrediction(
   expectedMovePct: number,
   modelVersion: string,
 ): MLPrediction {
+  const buyProb = ensemble.prediction === 'up' ? ensemble.probability : ensemble.prediction === 'down' ? 1 - ensemble.probability : (1 - ensemble.probability) / 2;
+  const sellProb = ensemble.prediction === 'down' ? ensemble.probability : ensemble.prediction === 'up' ? 1 - ensemble.probability : (1 - ensemble.probability) / 2;
+  const noTradeProb = Math.max(0, 1 - buyProb - sellProb);
+  const prediction = ensemble.prediction === 'up' ? 'BUY' as const : ensemble.prediction === 'down' ? 'SELL' as const : 'NO_TRADE' as const;
   return {
     pair: symbol,
     timeframe: timeframe as Timeframe,
-    prediction: ensemble.prediction,
+    prediction,
     probability: ensemble.probability,
+    directional_probability: ensemble.prediction === 'up' ? buyProb : ensemble.prediction === 'down' ? sellProb : noTradeProb,
     expected_move_pct: expectedMovePct * (ensemble.prediction === 'up' ? 1 : ensemble.prediction === 'down' ? -1 : 0),
     model_version: modelVersion,
     confidence: ensemble.confidence,
+    // Ensemble predictions are not calibrated and do not carry a validated edge.
+    schema_version: 'prediction-v2',
+    feature_schema_version: 'market-mtf-regime-v4',
+    probabilities: { buy: buyProb, sell: sellProb, no_trade: noTradeProb },
+    calibrated: false,
+    calibration_method: null,
+    edge_status: 'no-edge',
+    abstention_reasons: ['ensemble-not-calibrated', 'no-validated-edge'],
+    higher_timeframe_alignment: 'unavailable',
   };
 }
 

@@ -25,17 +25,27 @@ async function buildContext(input: AnalyzeInput): Promise<DecisionEngineContext>
   const inputMarket = getMarket(input.symbol);
   if (!inputMarket) throw new Error(`Unsupported canonical market symbol: ${input.symbol}.`);
   const latest = input.candles[input.candles.length - 1];
+  const supportedTrigger = input.plan && (input.plan.trigger.kind === 'close_above_level' || input.plan.trigger.kind === 'close_below_level')
+    ? { kind: input.plan.trigger.kind, level: input.plan.trigger.level } as const : undefined;
   return {
     inputContextId: input.inputContextId ?? `${input.symbol}:${input.timeframe}:${latest?.time ?? Date.now()}`,
     symbol: input.symbol,
     timeframe: input.timeframe,
     candles: input.candles,
-    assumptions: resolveDecisionAssumptions(traderConfig.MIN_RR),
+    assumptions: resolveDecisionAssumptions(traderConfig.MIN_RR, traderConfig.SPREAD_RATES_JSON[input.symbol] === undefined ? undefined : {
+      feeRatePerSide: traderConfig.FEE_RATE,
+      spreadRateRoundTrip: traderConfig.SPREAD_RATES_JSON[input.symbol]!,
+      slippageRatePerSide: traderConfig.SLIPPAGE_RATE,
+    }),
     candlesByTimeframe: input.candlesByTimeframe,
     observedAt: Math.floor(Date.now() / 1000),
     analysisOnly: true,
     entryZone: input.plan?.zone,
-    tradePlan: input.plan ? { zone: input.plan.zone, invalidation: input.plan.invalidation, targets: input.plan.targets.map(({ price }) => ({ price })) } : undefined,
+    tradePlan: input.plan && supportedTrigger ? {
+      zone: input.plan.zone, thesisInvalidation: input.plan.thesisInvalidation ?? input.plan.invalidation,
+      protectiveStop: input.plan.invalidation, trigger: supportedTrigger,
+      targets: input.plan.targets.map(({ price }) => ({ price })),
+    } : undefined,
     candleClosure: input.candleClosure ?? 'unknown',
     dataState: input.dataState ?? 'degraded',
     dataSource: input.dataSource,

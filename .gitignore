@@ -24,3 +24,5 @@ dist-ssr
 .bolt/
 .builder/
 supabase/.temp/
+
+docs

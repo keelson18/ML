@@ -9,8 +9,12 @@ export interface DecisionAssumptions {
   minimumConfidence: number;
   minimumRiskReward: number;
   verifiedCandleClosureRequired: true;
+  executionCosts?: { feeRatePerSide: number; spreadRateRoundTrip: number; slippageRatePerSide: number };
 }
 
-export function resolveDecisionAssumptions(minimumRiskReward: number = DECISION_ASSUMPTIONS.minimumRiskReward): DecisionAssumptions {
-  return { ...DECISION_ASSUMPTIONS, minimumRiskReward };
+export function resolveDecisionAssumptions(
+  minimumRiskReward: number = DECISION_ASSUMPTIONS.minimumRiskReward,
+  executionCosts?: DecisionAssumptions['executionCosts'],
+): DecisionAssumptions {
+  return { ...DECISION_ASSUMPTIONS, minimumRiskReward, ...(executionCosts ? { executionCosts } : {}) };
 }

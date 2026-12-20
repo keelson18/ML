@@ -4,6 +4,7 @@ import { adx } from '../../../src/lib/indicators/adx';
 import { indicatorIntelligenceEngine } from './indicator-engine';
 import { marketContextEngine } from './market-context-engine';
 import { marketRegimeEngine } from './regime-engine';
+import { liquidityIntelligenceEngine } from './liquidity-engine';
 
 function wave(count: number, drift = 0): Candle[] {
   return Array.from({ length: count }, (_, index) => {
@@ -47,6 +48,38 @@ describe('trend and regime ensemble', () => {
     expect(trend.multiTimeframe).toEqual(expect.arrayContaining([
       expect.objectContaining({ timeframe: '4h', status: 'available', alignmentWithPrimary: 'aligned' }),
     ]));
+  });
+
+  it('excludes a higher-timeframe candle that overlaps the primary candle and explains insufficient history', () => {
+    const primary = wave(140, 0.18);
+    const latestPrimary = primary.at(-1)!;
+    const overlappingStart = latestPrimary.time - 3_600;
+    const fourHour = wave(50, 0.3).map((candle, index) => ({ ...candle, time: overlappingStart - (49 - index) * 14_400 }));
+    const trend = marketContextEngine.analyze({ ...context(primary), candlesByTimeframe: { '4h': fourHour.slice(-1) } }).result.trend;
+    expect(trend.higherTimeframe).toMatchObject({ status: 'unavailable' });
+    expect(trend.higherTimeframe.status === 'unavailable' && trend.higherTimeframe.reason).toMatch(/complete by the primary candle close/);
+    expect(trend.multiTimeframe).toEqual([expect.objectContaining({ timeframe: '4h', status: 'unavailable' })]);
+  });
+
+  it('keeps historical trend and SMC POI snapshots unchanged when future HTF data is appended', () => {
+    const primary = wave(140, 0.18).map((candle, index) => ({ ...candle, time: 1_700_000_000 + index * 3_600 }));
+    const latestPrimary = primary.at(-1)!;
+    const higher = wave(60, 0.3).map((candle, index) => ({
+      ...candle, time: latestPrimary.time - 60 * 14_400 + index * 14_400,
+      closeTime: latestPrimary.time - 60 * 14_400 + (index + 1) * 14_400,
+    }));
+    const future = { ...higher.at(-1)!, time: latestPrimary.time + 3_600, closeTime: latestPrimary.time + 18_000 };
+    const baseContext = { ...context(primary), candlesByTimeframe: { '4h': higher } };
+    const withFutureContext = { ...context(primary), candlesByTimeframe: { '4h': [...higher, future] } };
+
+    const trendBeforeFuture = marketContextEngine.analyze(baseContext).result.trend;
+    const trendWithFuture = marketContextEngine.analyze(withFutureContext).result.trend;
+    expect(trendWithFuture.higherTimeframe).toEqual(trendBeforeFuture.higherTimeframe);
+    expect(trendWithFuture.multiTimeframe).toEqual(trendBeforeFuture.multiTimeframe);
+
+    const poiBeforeFuture = liquidityIntelligenceEngine.analyze(baseContext).result.higherTimeframePois;
+    const poiWithFuture = liquidityIntelligenceEngine.analyze(withFutureContext).result.higherTimeframePois;
+    expect(poiWithFuture).toEqual(poiBeforeFuture);
   });
 
   it('preserves a directional trend classification during a relative volatility spike', () => {

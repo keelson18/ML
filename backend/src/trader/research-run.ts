@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { Candle, Timeframe } from '../../../src/lib/types';
 import { candleSeconds } from './candle-math';
-import { replayClosedCandles, ReplayCancelledError, type ReplayResult } from './replay';
+import { replayClosedCandles, ReplayCancelledError, type ReplayResult, type ReplayTrade } from './replay';
 import { createTradePlan, getPlannerPriceLevels } from './planner';
+import type { TradePlan } from './types';
 import { traderConfig } from './config';
 import { seededRandomEntryRuns } from './research';
 import { getMarket } from '../../../src/lib/markets';
@@ -10,6 +11,7 @@ import { supportsPlanSide } from '../../../src/lib/marketCapabilities';
 import { evaluateMarketSession } from './sessions';
 import { reducePaperPosition, simulatePaperOrder, type PaperAccountState } from '../engines/paper-execution';
 import { analyzeMarketIntelligence } from '../engines/orchestrator';
+import { marketRegimeEngine, type MarketRegime } from '../engines/regime-engine';
 
 export interface ResearchSeriesSnapshot {
   timeframe: Timeframe;
@@ -25,6 +27,7 @@ export interface ResearchRunInput {
   series: ResearchSeriesSnapshot[];
   trainingEndIndex: number;
   testStartIndex: number;
+  testEndIndex?: number;
   experimentCreatedAt: string;
   feeRate: number;
   slippageRate: number;
@@ -39,11 +42,14 @@ export interface ResearchRunInput {
   shouldCancel?: () => boolean;
   /** Test-only override; production uses the server-configured seeded baseline run count. */
   randomRuns?: number;
+  /** Internal walk-forward folds omit random-baseline replays to keep the fold study bounded. */
+  skipRandomBaseline?: boolean;
 }
 
 export interface ResearchRunArtifact {
   pipelineVersion: string;
   symbol: string;
+  marketType: string;
   triggerTimeframe: Timeframe;
   datasetId: string;
   datasetVersions: Array<{ timeframe: Timeframe; provider: string; dataVersion: string; fetchedAt: number }>;
@@ -54,13 +60,40 @@ export interface ResearchRunArtifact {
   split: { trainingEndIndex: number; testStartIndex: number; trainingEndTime: number; testStartTime: number; testEndTime: number };
   costs: { feeRate: number; slippageRate: number };
   metrics: { barsProcessed: number; tradeCount: number; expectancyR: number | null; profitFactor: number | null; maxDrawdownR: number; netR: number; testDays: number; netReturnPct: number | null; maxDrawdownPct: number | null; balanceDrawdownPct: number; finalBalance: number; finalEquity: number | null; openPositionCount: number };
+  regimeCohorts: ResearchRegimeCohort[];
   baselines: { buyAndHoldReturnPct: number | null; buyAndHoldMaxDrawdownPct: number | null; randomEntryReturnPct: number | null; randomEntryMaxDrawdownPct: number | null; randomEntryPositionsPerRun: number | null; randomRuns: number };
   validation: { passed: boolean; promotionEligible: boolean; reasons: string[] };
   replay: Pick<ReplayResult, 'trades' | 'openPositions' | 'equityCurve' | 'finalPlans'>;
   snapshot: Array<{ timeframe: Timeframe; candles: Candle[] }>;
 }
 
-const PIPELINE_VERSION = 'chronological-paper-replay-v2';
+export interface ResearchRegimeCohort {
+  regime: MarketRegime;
+  exposureBars: number;
+  tradeCount: number;
+  netR: number;
+  expectancyR: number | null;
+  profitFactor: number | null;
+}
+
+export function aggregateMarketRegimeCohorts(entries: Array<{ marketType: string; cohorts: ResearchRegimeCohort[] }>) {
+  const groups = new Map<string, { marketType: string; regime: MarketRegime; runs: number; exposureBars: number; tradeCount: number; netR: number }>();
+  for (const entry of entries) {
+    for (const cohort of entry.cohorts) {
+      const key = `${entry.marketType}:${cohort.regime}`;
+      const group = groups.get(key) ?? { marketType: entry.marketType, regime: cohort.regime, runs: 0, exposureBars: 0, tradeCount: 0, netR: 0 };
+      group.runs += 1;
+      group.exposureBars += cohort.exposureBars;
+      group.tradeCount += cohort.tradeCount;
+      group.netR += cohort.netR;
+      groups.set(key, group);
+    }
+  }
+  return [...groups.values()].sort((left, right) => left.marketType.localeCompare(right.marketType) || left.regime.localeCompare(right.regime))
+    .map((group) => ({ ...group, expectancyR: group.tradeCount > 0 ? group.netR / group.tradeCount : null }));
+}
+
+const PIPELINE_VERSION = 'chronological-paper-replay-v6-regime-exposure';
 
 function hash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -116,6 +149,52 @@ function summarize(result: ReplayResult, testStartIndex: number, bars: Candle[],
     finalEquity: equityComplete ? finalEquity : null,
     openPositionCount: result.openPositions.length,
   };
+}
+
+export function summarizeRegimeCohorts(input: { trades: Array<Pick<ReplayTrade, 'planId' | 'rMultipleAfterCosts'>>;
+  plans: Array<Pick<TradePlan, 'id' | 'createdAtBar'>>; bars: Candle[];
+  symbol: string; timeframe: Timeframe; testStartIndex: number; shouldCancel?: () => boolean }) {
+  const plans = new Map(input.plans.map((plan) => [plan.id, plan]));
+  const groups = new Map<MarketRegime, { exposureBars: number; outcomes: number[] }>();
+  const regimesByBar = new Map<number, MarketRegime>();
+  const regimeAt = (barIndex: number): MarketRegime => {
+    const existing = regimesByBar.get(barIndex);
+    if (existing) return existing;
+    const regime = marketRegimeEngine.analyze({
+      inputContextId: `research-cohort:${input.symbol}:${input.timeframe}:${barIndex}`,
+      symbol: input.symbol,
+      timeframe: input.timeframe,
+      candles: input.bars.slice(0, barIndex + 1),
+      candleClosure: 'verified_closed',
+      dataState: 'ready',
+    }).result.regime;
+    regimesByBar.set(barIndex, regime);
+    return regime;
+  };
+  for (let barIndex = input.testStartIndex; barIndex < input.bars.length; barIndex += 1) {
+    if (input.shouldCancel?.()) throw new ReplayCancelledError();
+    const regime = regimeAt(barIndex);
+    const group = groups.get(regime) ?? { exposureBars: 0, outcomes: [] };
+    group.exposureBars += 1;
+    groups.set(regime, group);
+  }
+  for (const trade of input.trades) {
+    const plan = plans.get(trade.planId);
+    const entryBarIndex = plan?.createdAtBar;
+    if (entryBarIndex === undefined || entryBarIndex < input.testStartIndex || entryBarIndex >= input.bars.length) continue;
+    const regime = regimeAt(entryBarIndex);
+    const group = groups.get(regime) ?? { exposureBars: 0, outcomes: [] };
+    group.outcomes.push(trade.rMultipleAfterCosts);
+    groups.set(regime, group);
+  }
+  return [...groups.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([regime, group]) => {
+    const values = group.outcomes;
+    const winners = values.filter((value) => value > 0).reduce((sum, value) => sum + value, 0);
+    const losses = Math.abs(values.filter((value) => value < 0).reduce((sum, value) => sum + value, 0));
+    const netR = values.reduce((sum, value) => sum + value, 0);
+    return { regime, exposureBars: group.exposureBars, tradeCount: values.length, netR,
+      expectancyR: values.length ? netR / values.length : null, profitFactor: losses > 0 ? winners / losses : null };
+  });
 }
 
 // Randomize only the entry time; retain the planner's support, ATR stop, and resistance/minimum-R target rules.
@@ -206,7 +285,11 @@ export function runResearchReplay(input: ResearchRunInput): ResearchRunArtifact 
       }
     }
   }
-  const bars = trigger.candles;
+  const requestedEndIndex = input.testEndIndex ?? trigger.candles.length - 1;
+  if (!Number.isInteger(requestedEndIndex) || requestedEndIndex < 0 || requestedEndIndex >= trigger.candles.length) {
+    throw new Error('Research test end boundary is invalid.');
+  }
+  const bars = trigger.candles.slice(0, requestedEndIndex + 1);
   const randomRuns = input.randomRuns ?? traderConfig.MIN_RANDOM_BASELINE_RUNS;
   if (!Number.isInteger(randomRuns) || randomRuns < 1 || randomRuns > 10_000) throw new Error('Random baseline run count must be an integer from 1 to 10,000.');
   if (!Number.isInteger(input.trainingEndIndex) || !Number.isInteger(input.testStartIndex)
@@ -219,7 +302,7 @@ export function runResearchReplay(input: ResearchRunInput): ResearchRunArtifact 
   const datasetVersions = input.series.map(({ timeframe, provider, dataVersion, fetchedAt }) => ({ timeframe, provider, dataVersion, fetchedAt }))
     .sort((left, right) => left.timeframe.localeCompare(right.timeframe));
   const datasetId = `research:${hash(input.series.map(({ timeframe, provider, candles }) => ({ timeframe, provider, candles })))}`;
-  const engineVersions: Record<string, string> = {};
+  const engineVersions: Record<string, string> = { 'market-regime-cohort': marketRegimeEngine.version };
   const plannerAt = (allowedFrom: number, allowedThrough: number) => {
     const evaluatedSetups = new Set<string>();
     return (history: Candle[], index: number) => {
@@ -263,6 +346,9 @@ export function runResearchReplay(input: ResearchRunInput): ResearchRunArtifact 
     plansAt: plannerAt(input.testStartIndex, bars.length - 1),
   });
   const metrics = summarize(replay, input.testStartIndex, bars, input.triggerTimeframe, input.initialEquity);
+  const regimeCohorts = summarizeRegimeCohorts({ trades: replay.trades, plans: replay.finalPlans,
+    bars, symbol: input.symbol, timeframe: input.triggerTimeframe, testStartIndex: input.testStartIndex,
+    shouldCancel: input.shouldCancel });
   const buyAndHold = buyAndHoldBaseline({ bars, startIndex: input.testStartIndex,
     feeRate: input.feeRate, slippageRate: input.slippageRate, initialEquity: input.initialEquity });
   const market = getMarket(input.symbol);
@@ -275,7 +361,7 @@ export function runResearchReplay(input: ResearchRunInput): ResearchRunArtifact 
   const randomCandidateCount = eligibleRandomIndices.length;
   const randomMetrics: Array<{ netReturnPct: number; maxDrawdownPct: number; positions: number }> = [];
   let randomBaselineComplete = randomCandidateCount > 0;
-  if (randomCandidateCount > 0) {
+  if (randomCandidateCount > 0 && !input.skipRandomBaseline) {
     const picks = seededRandomEntryRuns({ candleCount: randomCandidateCount, entriesPerRun: 1,
       runs: randomRuns, seed: traderConfig.RESEARCH_RANDOM_SEED });
     const higherTimeframe = input.series.find((series) => series.timeframe === '4h')!;
@@ -336,6 +422,7 @@ export function runResearchReplay(input: ResearchRunInput): ResearchRunArtifact 
   return {
     pipelineVersion: PIPELINE_VERSION,
     symbol: input.symbol,
+    marketType: getMarket(input.symbol)?.marketType ?? 'unknown',
     triggerTimeframe: input.triggerTimeframe,
     datasetId,
     datasetVersions,
@@ -346,6 +433,7 @@ export function runResearchReplay(input: ResearchRunInput): ResearchRunArtifact 
     split: { trainingEndIndex: input.trainingEndIndex, testStartIndex: input.testStartIndex, trainingEndTime, testStartTime, testEndTime },
     costs: { feeRate: input.feeRate, slippageRate: input.slippageRate },
     metrics,
+    regimeCohorts,
     baselines: { buyAndHoldReturnPct: buyAndHold?.returnPct ?? null,
       buyAndHoldMaxDrawdownPct: buyAndHold?.maxDrawdownPct ?? null,
       randomEntryReturnPct, randomEntryMaxDrawdownPct, randomEntryPositionsPerRun, randomRuns },
@@ -354,4 +442,45 @@ export function runResearchReplay(input: ResearchRunInput): ResearchRunArtifact 
       equityCurve: replay.equityCurve, finalPlans: replay.finalPlans },
     snapshot: input.series.map(({ timeframe, candles }) => ({ timeframe, candles })),
   };
+}
+
+export function runResearchWalkForward(input: Omit<ResearchRunInput, 'trainingEndIndex' | 'testEndIndex'> & {
+  foldCount: number; testEndIndex: number;
+}): {
+  pipelineVersion: 'chronological-walk-forward-v1'; symbol: string; datasetId: string; codeRevision: string;
+  folds: Array<{ fold: number; trainingEndIndex: number; testStartIndex: number; testEndIndex: number;
+    tradeCount: number; netR: number; expectancyR: number | null; testDays: number; regimeCohorts: ResearchRegimeCohort[] }>;
+  aggregate: { foldCount: number; tradeCount: number; netR: number; expectancyR: number | null };
+  forwardValidated: false;
+} {
+  const trigger = input.series.find((series) => series.timeframe === input.triggerTimeframe);
+  if (!trigger || !Number.isInteger(input.foldCount) || input.foldCount < 2 || input.foldCount > 10
+    || !Number.isInteger(input.testStartIndex) || !Number.isInteger(input.testEndIndex)
+    || input.testStartIndex < 2 || input.testEndIndex <= input.testStartIndex || input.testEndIndex >= trigger.candles.length) {
+    throw new Error('Walk-forward requires 2 to 10 folds inside a valid test interval.');
+  }
+  const intervalLength = input.testEndIndex - input.testStartIndex + 1;
+  if (Math.floor(intervalLength / input.foldCount) < 20) {
+    throw new Error('Each walk-forward fold needs at least 20 test candles.');
+  }
+  const folds: Array<{ fold: number; trainingEndIndex: number; testStartIndex: number; testEndIndex: number;
+    tradeCount: number; netR: number; expectancyR: number | null; testDays: number; regimeCohorts: ResearchRegimeCohort[] }> = [];
+  for (let fold = 0; fold < input.foldCount; fold += 1) {
+    if (input.shouldCancel?.()) throw new ReplayCancelledError();
+    const testStartIndex = input.testStartIndex + Math.floor(intervalLength * fold / input.foldCount);
+    const testEndIndex = input.testStartIndex + Math.floor(intervalLength * (fold + 1) / input.foldCount) - 1;
+    const artifact = runResearchReplay({ ...input, trainingEndIndex: testStartIndex - 1, testStartIndex, testEndIndex,
+      randomRuns: 1, skipRandomBaseline: true });
+    folds.push({ fold: fold + 1, trainingEndIndex: testStartIndex - 1, testStartIndex, testEndIndex,
+      tradeCount: artifact.metrics.tradeCount, netR: artifact.metrics.netR,
+      expectancyR: artifact.metrics.expectancyR, testDays: artifact.metrics.testDays,
+      regimeCohorts: artifact.regimeCohorts });
+  }
+  const tradeCount = folds.reduce((sum, fold) => sum + fold.tradeCount, 0);
+  const netR = folds.reduce((sum, fold) => sum + fold.netR, 0);
+  return { pipelineVersion: 'chronological-walk-forward-v1', symbol: input.symbol,
+    datasetId: `research:${hash(input.series.map(({ timeframe, provider, candles }) => ({ timeframe, provider, candles })))}`,
+    codeRevision: input.codeRevision, folds,
+    aggregate: { foldCount: folds.length, tradeCount, netR, expectancyR: tradeCount ? netR / tradeCount : null },
+    forwardValidated: false };
 }

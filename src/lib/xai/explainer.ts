@@ -31,19 +31,16 @@ export function explainTrade(
   // Market context
   reasoning.push(`Market is in a ${structure.state} phase (strength: ${(structure.trendStrength * 100).toFixed(0)}%)`);
 
-  // Primary signal
-  const topContributor = recommendation.contributors
-    .filter((c) => c.side === recommendation.side)
-    .sort((a, b) => b.weight - a.weight)[0];
+  // Primary signal — use the highest-confidence signal in the recommendation direction
+  const sameDirection = signals.filter((s) => s.side === recommendation.side);
+  const oppositeDirection = signals.filter((s) => s.side !== 'neutral' && s.side !== recommendation.side);
+  const topSignal = sameDirection.sort((a, b) => b.confidence - a.confidence)[0];
 
-  if (topContributor) {
-    reasoning.push(`Primary driver: ${topContributor.source} — ${topContributor.reason}`);
+  if (topSignal) {
+    reasoning.push(`Primary driver: ${topSignal.strategy} — ${topSignal.reason}`);
   }
 
   // Confluence
-  const sameDirection = signals.filter((s) => s.side === recommendation.side);
-  const oppositeDirection = signals.filter((s) => s.side !== 'neutral' && s.side !== recommendation.side);
-
   if (sameDirection.length >= 2) {
     reasoning.push(`${sameDirection.length} signals align in the ${recommendation.side} direction`);
   }
@@ -51,10 +48,10 @@ export function explainTrade(
     reasoning.push(`${oppositeDirection.length} signals suggest caution (${oppositeDirection.map((s) => s.strategy).join(', ')})`);
   }
 
-  // Confidence breakdown
-  const confidenceBreakdown = recommendation.contributors.map((c) => ({
-    factor: c.source,
-    contribution: c.weight * c.confidence,
+  // Confidence breakdown from signals
+  const confidenceBreakdown = sameDirection.map((s) => ({
+    factor: s.strategy,
+    contribution: s.confidence,
   }));
 
   // Summary

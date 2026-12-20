@@ -26,7 +26,7 @@ export function analyzeMarketIntelligence(context: EngineContext): MarketIntelli
     dataQuality: dataQualityEngine.analyze(context),
     context: marketContext,
     indicators: indicatorIntelligenceEngine.analyze(context),
-    liquidity: liquidityIntelligenceEngine.analyze(context),
+    liquidity: liquidityIntelligenceEngine.analyze({ ...context, trendSnapshot: marketContext.result.trend }),
     patterns: patternIntelligenceEngine.analyze(context),
     regime: marketRegimeEngine.analyze({ ...context, marketContext }),
     structure: marketStructureEngine.analyze(context),

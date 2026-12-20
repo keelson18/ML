@@ -33,6 +33,8 @@ export function runBacktest(
   signalFn: (c: Candle[]) => Signal[],
   initialCapital = 10000,
   holdBars = 5,
+  feeRate = 0.001,
+  slippageRate = 0.0005,
 ): BacktestResult {
   const trades: BacktestTrade[] = [];
   const equity: number[] = [initialCapital];
@@ -41,6 +43,9 @@ export function runBacktest(
 
   if (!Number.isFinite(initialCapital) || initialCapital <= 0 || !Number.isInteger(holdBars) || holdBars < 1) {
     throw new Error('Initial capital and holding period must be positive values.');
+  }
+  if (!Number.isFinite(feeRate) || feeRate < 0 || feeRate >= 1 || !Number.isFinite(slippageRate) || slippageRate < 0 || slippageRate >= 1) {
+    throw new Error('Fee and slippage rates must be finite values in [0, 1).');
   }
   if (candles.length < minCandles + holdBars + 2) {
     return { trades, equity, metrics: { totalReturn: 0, maxDrawdown: 0, winRate: 0, totalTrades: 0 } };
@@ -55,14 +60,20 @@ export function runBacktest(
 
     const entryCandle = candles[i + 1];
     const exitCandle = candles[i + holdBars + 1];
-    const entry = entryCandle.open;
-    const exit = exitCandle.close;
-    if (!Number.isFinite(entry) || !Number.isFinite(exit) || entry <= 0 || exit <= 0) continue;
+    const rawEntry = entryCandle.open;
+    const rawExit = exitCandle.close;
+    if (!Number.isFinite(rawEntry) || !Number.isFinite(rawExit) || rawEntry <= 0 || rawExit <= 0) continue;
 
     const side = activeSignal.side;
-    const pnlPct = side === 'buy' ? (exit - entry) / entry : (entry - exit) / entry;
+    // Apply slippage to fill prices
+    const entry = side === 'buy' ? rawEntry * (1 + slippageRate) : rawEntry * (1 - slippageRate);
+    const exit = side === 'buy' ? rawExit * (1 - slippageRate) : rawExit * (1 + slippageRate);
     const size = capital / entry;
-    const pnl = size * (side === 'buy' ? exit - entry : entry - exit);
+    const grossPnl = size * (side === 'buy' ? exit - entry : entry - exit);
+    // Round-trip fees on notional
+    const fees = size * entry * feeRate * 2;
+    const pnl = grossPnl - fees;
+    const pnlPct = pnl / capital;
 
     const tradeSide = side === 'neutral' ? 'buy' : side as 'buy' | 'sell';
     trades.push({
@@ -80,13 +91,11 @@ export function runBacktest(
       reason: activeSignal.reason,
     });
 
-    // Update equity
     capital += pnl;
     equity.push(capital);
     i += holdBars;
   }
 
-  // Calculate metrics
   const wins = trades.filter((t) => t.pnl > 0);
   const winRate = trades.length > 0 ? wins.length / trades.length : 0;
   const totalReturn = (capital - initialCapital) / initialCapital;

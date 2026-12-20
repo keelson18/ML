@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createChart,
   createSeriesMarkers,
+  BaselineSeries,
   CandlestickSeries,
   LineSeries,
   ColorType,
@@ -38,11 +39,22 @@ function toCandleBar(candle: Candle) {
   };
 }
 
+function withOpacity(color: string, opacity: number): string {
+  const rgb = color.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
+  if (rgb) return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${opacity})`;
+  const hex = color.match(/^#([\da-f]{6})$/i);
+  if (hex) {
+    const value = Number.parseInt(hex[1]!, 16);
+    return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${opacity})`;
+  }
+  return color;
+}
+
 export default function PriceChart({ candles, theme, overlays = [] }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const overlaySeriesRef = useRef<ISeriesApi<'Line'>[]>([]);
+  const overlaySeriesRef = useRef<Array<ISeriesApi<'Line'> | ISeriesApi<'Baseline'>>>([]);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const appliedCandlesRef = useRef<Candle[]>([]);
@@ -132,6 +144,23 @@ export default function PriceChart({ candles, theme, overlays = [] }: Props) {
         priceLineVisible: false,
       });
       series.setData(line.data);
+      overlaySeriesRef.current.push(series);
+    }
+    for (const zone of plan.zones) {
+      const series = chart.addSeries(BaselineSeries, {
+        baseValue: { type: 'price', price: zone.low },
+        topFillColor1: withOpacity(zone.color, 0.22),
+        topFillColor2: withOpacity(zone.color, 0.08),
+        topLineColor: zone.color,
+        bottomFillColor1: 'rgba(0,0,0,0)',
+        bottomFillColor2: 'rgba(0,0,0,0)',
+        bottomLineColor: 'rgba(0,0,0,0)',
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        title: `${zone.label} · ${zone.timeframe} · ${zone.configVersion} · ${zone.status}`,
+      });
+      series.setData(zone.data);
       overlaySeriesRef.current.push(series);
     }
     if (plan.markers.length) markersRef.current?.setMarkers(plan.markers);

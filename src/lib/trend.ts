@@ -57,15 +57,11 @@ export interface TrendSnapshot {
   candleTime: number | null;
   asOf: string;
   reasons: string[];
-  higherTimeframe: { status: 'unavailable'; reason: string } | { status: 'available'; direction: TrendDirection; strength: TrendStrength; regime: MarketBehaviour; alignmentWithPrimary: 'aligned' | 'opposed' | 'neutral' };
-  multiTimeframe?: Array<{
-    timeframe: import('./types').Timeframe;
-    status: 'available';
-    direction: TrendDirection;
-    strength: TrendStrength;
-    regime: MarketBehaviour;
-    alignmentWithPrimary: 'aligned' | 'opposed' | 'neutral';
-  }>;
+  higherTimeframe: { status: 'unavailable'; reason: string } | { status: 'available'; timeframe: import('./types').Timeframe; direction: TrendDirection; strength: TrendStrength; regime: MarketBehaviour; alignmentWithPrimary: 'aligned' | 'opposed' | 'neutral' };
+  multiTimeframe?: Array<
+    | { timeframe: import('./types').Timeframe; status: 'unavailable'; reason: string }
+    | { timeframe: import('./types').Timeframe; status: 'available'; direction: TrendDirection; strength: TrendStrength; regime: MarketBehaviour; alignmentWithPrimary: 'aligned' | 'opposed' | 'neutral' }
+  >;
 }
 
 /** Centralized starting points; confidence remains an evidence score, not a probability. */

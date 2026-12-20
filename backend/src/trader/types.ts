@@ -23,6 +23,7 @@ export interface TradePlan {
   htfBias: HtfBias;
   zone: { low: number; high: number };
   trigger: TriggerRule;
+  thesisInvalidation?: number;
   triggerTimeframe?: Timeframe;
   invalidation: number;
   targets: PlannedTarget[];

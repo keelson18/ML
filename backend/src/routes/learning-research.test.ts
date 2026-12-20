@@ -132,6 +132,67 @@ describe('learning and research persistence routes', () => {
     await app.close();
   });
 
+  it('aggregates persisted regime cohorts across market classes in the admin overview', async () => {
+    const rows: Record<string, unknown[]> = {
+      research_runs: [
+        { id: 'run-crypto', configuration: { symbol: 'BTCUSD' } },
+        { id: 'run-commodity', configuration: { symbol: 'XAUUSD' } },
+      ],
+      research_results: [
+        { run_id: 'run-crypto', metrics: { regimeCohorts: [{ regime: 'trending', exposureBars: 80, tradeCount: 2, netR: 1, expectancyR: 0.5, profitFactor: 2 }] } },
+        { run_id: 'run-commodity', metrics: { regimeCohorts: [{ regime: 'trending', exposureBars: 40, tradeCount: 4, netR: -1, expectancyR: -0.25, profitFactor: 0.5 }] } },
+      ],
+    };
+    dbMocks.getSupabaseClientWithToken.mockReturnValue({ from: (table: string) => {
+      const builder = {
+        select: () => builder,
+        order: () => builder,
+        limit: async () => ({ data: rows[table] ?? [], error: null }),
+      };
+      return builder;
+    } });
+    const app = await createApp();
+    const response = await app.inject({ url: '/api/v1/admin/ai/overview', headers: { authorization: 'Bearer admin-token' } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().marketRegimeCohorts).toEqual([
+      { marketType: 'commodity', regime: 'trending', runs: 1, exposureBars: 40, tradeCount: 4, netR: -1, expectancyR: -0.25 },
+      { marketType: 'crypto', regime: 'trending', runs: 1, exposureBars: 80, tradeCount: 2, netR: 1, expectancyR: 0.5 },
+    ]);
+    await app.close();
+  });
+
+  it('runs bounded walk-forward folds from an authenticated owner’s immutable research result', async () => {
+    const candles = (count: number, step: number) => Array.from({ length: count }, (_, index) => ({
+      time: 1_700_000_000 + index * step, open: 100, high: 101, low: 99, close: 100, volume: 10,
+    }));
+    const snapshot = [
+      { timeframe: '15m', candles: candles(120, 900) }, { timeframe: '1h', candles: candles(80, 3_600) },
+      { timeframe: '4h', candles: candles(60, 14_400) }, { timeframe: '1d', candles: candles(60, 86_400) },
+    ];
+    const artifacts = {
+      symbol: 'BTCUSD', triggerTimeframe: '15m', snapshot,
+      datasetVersions: snapshot.map((series) => ({ timeframe: series.timeframe, provider: 'fixture', dataVersion: 'v1', fetchedAt: 1_800_000_000_000 })),
+      split: { testStartIndex: 20 }, costs: { feeRate: 0.001, slippageRate: 0.0005 }, codeRevision: 'test-revision',
+    };
+    dbMocks.getSupabaseClientWithToken.mockReturnValue({ from: (table: string) => {
+      const builder = {
+        select: () => builder,
+        eq: () => builder,
+        maybeSingle: async () => ({ data: table === 'research_experiments'
+          ? { id: TEST_ID, created_at: '2020-01-01T00:00:00.000Z' }
+          : table === 'research_runs' ? { id: TEST_ID } : { artifacts }, error: null }),
+      };
+      return builder;
+    } });
+    const app = await createApp();
+    const response = await app.inject({ method: 'POST', url: `/api/v1/research/experiments/${TEST_ID}/walk-forward`,
+      headers: { authorization: 'Bearer owner-token' }, payload: { runId: TEST_ID, foldCount: 2 } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ pipelineVersion: 'chronological-walk-forward-v1', forwardValidated: false,
+      aggregate: { foldCount: 2 }, folds: [expect.objectContaining({ fold: 1 }), expect.objectContaining({ fold: 2 })] });
+    await app.close();
+  });
+
   it('creates an evidence-linked admin backlog item through the audited database function', async () => {
     const app = await createApp();
     const evidence = { source_type: 'research', source_id: TEST_ID, description: 'The saved research result has insufficient holdout samples.' };

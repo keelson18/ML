@@ -6,7 +6,8 @@ import { getMarket } from '../../../src/lib/markets';
 import { marketSessionModel, providerSupport } from '../../../src/lib/marketCapabilities';
 import { fetchMarketData } from '../services/marketDataService';
 import { selectClosedCandles } from '../trader/candle-math';
-import { runResearchReplay } from '../trader/research-run';
+import { aggregateMarketRegimeCohorts, runResearchReplay, runResearchWalkForward, type ResearchRegimeCohort, type ResearchRunArtifact, type ResearchSeriesSnapshot } from '../trader/research-run';
+import type { MarketRegime } from '../engines/regime-engine';
 import { traderConfig } from '../trader/config';
 import { evaluateMarketSession, expectedSessionGaps, marketSessionCalendarFor } from '../trader/sessions';
 import { SETUP_TYPES } from '../trader/constants';
@@ -64,7 +65,13 @@ const runResearchSchema = z.object({
   timeframe: z.literal('15m'),
   historyLimit: z.number().int().min(200).max(1000).default(1000),
 }).strict();
+const walkForwardSchema = z.object({ runId: z.string().uuid(), foldCount: z.number().int().min(2).max(10).default(3) }).strict();
 const promoteResearchSchema = z.object({ runId: z.string().uuid() }).strict();
+const marketRegimes = new Set<MarketRegime>(['strong-uptrend', 'strong-downtrend', 'weak-trend', 'trending', 'ranging', 'high-volatility', 'low-volatility', 'volatility-expansion', 'volatility-contraction', 'breakout', 'transition', 'uncertain', 'compression', 'volatile']);
+
+function jsonRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
 
 function observationContainsSensitiveKey(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(observationContainsSensitiveKey);
@@ -126,6 +133,27 @@ export async function learningResearchRoutes(app: FastifyInstance) {
         throw new Error('AI Learning records unavailable.');
       }
       if (backlog.error) request.log.warn({ code: backlog.error.code }, 'Research backlog is unavailable; other AI Learning records remain available');
+      const configurations = new Map((runs.data ?? []).map((run) => [run.id, jsonRecord(run.configuration)]));
+      const cohortEntries = (results.data ?? []).flatMap((row) => {
+        const symbol = configurations.get(row.run_id)?.symbol;
+        const marketType = typeof symbol === 'string' ? getMarket(symbol)?.marketType : undefined;
+        const cohorts = jsonRecord(row.metrics)?.regimeCohorts;
+        if (!marketType || !Array.isArray(cohorts)) return [];
+        const valid: ResearchRegimeCohort[] = cohorts.flatMap((value) => {
+          const cohort = jsonRecord(value);
+          if (!cohort || typeof cohort.regime !== 'string' || !marketRegimes.has(cohort.regime as MarketRegime)
+            || !Number.isInteger(cohort.exposureBars) || (cohort.exposureBars as number) < 0
+            || !Number.isInteger(cohort.tradeCount) || (cohort.tradeCount as number) < 0
+            || !Number.isFinite(cohort.netR)
+            || (cohort.expectancyR !== null && !Number.isFinite(cohort.expectancyR))) return [];
+          return [{ regime: cohort.regime as MarketRegime, exposureBars: cohort.exposureBars as number,
+            tradeCount: cohort.tradeCount as number,
+            netR: cohort.netR as number, expectancyR: cohort.expectancyR as number,
+            profitFactor: Number.isFinite(cohort.profitFactor) ? cohort.profitFactor as number : null }];
+        });
+        return valid.length ? [{ marketType, cohorts: valid }] : [];
+      });
+      const marketRegimeCohorts = aggregateMarketRegimeCohorts(cohortEntries);
       return {
         versions: versions.data ?? [],
         strategyVersions: strategies.data ?? [],
@@ -134,6 +162,7 @@ export async function learningResearchRoutes(app: FastifyInstance) {
         knowledge: knowledge.data ?? [],
         runs: runs.data ?? [],
         results: results.data ?? [],
+        marketRegimeCohorts,
         journal: journal.data ?? [],
         collections: collections.data ?? [],
         backlog: backlog.data ?? [],
@@ -407,13 +436,14 @@ export async function learningResearchRoutes(app: FastifyInstance) {
       }
       // Pipeline version participates in identity so new metric semantics create a new immutable run.
       const runVersion = createHash('sha256').update(JSON.stringify({ experimentId: experiment.id, datasetId: artifact.datasetId, configHash: artifact.configHash, codeRevision: artifact.codeRevision, pipelineVersion: artifact.pipelineVersion })).digest('hex');
+      const reportedMetrics = { ...artifact.metrics, regimeCohorts: artifact.regimeCohorts };
       const { data: runId, error: persistError } = await service.rpc('record_research_run', {
         p_experiment_id: experiment.id,
         p_user_id: request.authenticatedUserId,
         p_run_version: runVersion,
         p_seed: traderConfig.RESEARCH_RANDOM_SEED,
         p_configuration: { symbol: parsed.data.symbol, triggerTimeframe, historyLimit: parsed.data.historyLimit, parameters, codeRevision: artifact.codeRevision, pipelineVersion: artifact.pipelineVersion, datasetVersions: artifact.datasetVersions },
-        p_metrics: { ...artifact.metrics, validation: artifact.validation, datasetId: artifact.datasetId, configHash: artifact.configHash },
+        p_metrics: { ...reportedMetrics, validation: artifact.validation, datasetId: artifact.datasetId, configHash: artifact.configHash },
         p_artifacts: artifact,
         p_conclusion: artifact.validation.passed ? 'Server-side chronological replay passed configured evidence checks.' : `Not validated: ${artifact.validation.reasons.join(' ')}`,
       });
@@ -431,9 +461,9 @@ export async function learningResearchRoutes(app: FastifyInstance) {
         sourceService: 'learning-research-api',
         correlationId: request.id,
         relatedRecords: { experimentId: experiment.id, runId },
-        evidence: { datasetId: artifact.datasetId, metrics: artifact.metrics, validation: artifact.validation },
+        evidence: { datasetId: artifact.datasetId, metrics: reportedMetrics, validation: artifact.validation },
       });
-      return reply.code(201).send({ runId, runVersion, datasetId: artifact.datasetId, metrics: artifact.metrics, validation: artifact.validation, journalStatus: journalRecorded ? 'recorded' : 'failed' });
+      return reply.code(201).send({ runId, runVersion, datasetId: artifact.datasetId, metrics: reportedMetrics, validation: artifact.validation, journalStatus: journalRecorded ? 'recorded' : 'failed' });
     } catch (error) {
       request.log.warn({ userId: request.authenticatedUserId, reason: error instanceof Error ? error.message : 'unknown' }, 'Research replay failed');
       await writeJournalEvent(request, {
@@ -449,6 +479,50 @@ export async function learningResearchRoutes(app: FastifyInstance) {
         relatedRecords: { experimentId: experimentId.data },
       });
       return reply.code(503).send({ error: 'Research replay could not be completed or persisted.' });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>('/api/v1/research/experiments/:id/walk-forward', {
+    preHandler: app.requireAuth, config: { rateLimit: { max: 2, timeWindow: config.rateLimitWindowMs } },
+  }, async (request, reply) => {
+    if (!request.authenticatedUserId || !request.accessToken) return reply.code(401).send({ error: 'Authentication required.' });
+    const experimentId = z.string().uuid().safeParse(request.params.id);
+    const parsed = walkForwardSchema.safeParse(request.body);
+    if (!experimentId.success || !parsed.success) return reply.code(400).send({ error: 'Invalid walk-forward request.' });
+    try {
+      const client = getSupabaseClientWithToken(request.accessToken);
+      const { data: experiment, error: experimentError } = await client.from('research_experiments')
+        .select('id,created_at').eq('id', experimentId.data).eq('user_id', request.authenticatedUserId).maybeSingle();
+      if (experimentError || !experiment) return reply.code(404).send({ error: 'Research experiment was not found.' });
+      const { data: run, error: runError } = await client.from('research_runs').select('id')
+        .eq('id', parsed.data.runId).eq('experiment_id', experiment.id).maybeSingle();
+      if (runError || !run) return reply.code(404).send({ error: 'Research run was not found.' });
+      const { data: saved, error: savedError } = await client.from('research_results')
+        .select('artifacts').eq('run_id', run.id).maybeSingle();
+      if (savedError || !saved) return reply.code(409).send({ error: 'Immutable research artifacts are unavailable.' });
+      const artifact = saved.artifacts as ResearchRunArtifact;
+      const trigger = artifact?.snapshot?.find((series) => series.timeframe === artifact.triggerTimeframe);
+      if (!trigger || !artifact.snapshot.length || !Number.isInteger(artifact.split?.testStartIndex)
+        || artifact.split.testStartIndex < 2 || trigger.candles.length <= artifact.split.testStartIndex
+        || !Number.isFinite(artifact.costs?.feeRate) || !Number.isFinite(artifact.costs?.slippageRate)
+        || !artifact.symbol || !artifact.codeRevision || !artifact.datasetVersions?.length) {
+        return reply.code(409).send({ error: 'Saved research artifact cannot support chronological folds.' });
+      }
+      const series: ResearchSeriesSnapshot[] = artifact.snapshot.flatMap((item) => {
+        const provenance = artifact.datasetVersions.find((version) => version.timeframe === item.timeframe);
+        return provenance ? [{ timeframe: item.timeframe, provider: provenance.provider,
+          dataVersion: provenance.dataVersion, fetchedAt: provenance.fetchedAt, candles: item.candles }] : [];
+      });
+      if (series.length !== artifact.snapshot.length) return reply.code(409).send({ error: 'Saved research provenance is incomplete.' });
+      const walkForward = runResearchWalkForward({ symbol: artifact.symbol, triggerTimeframe: artifact.triggerTimeframe,
+        series, testStartIndex: artifact.split.testStartIndex, testEndIndex: trigger.candles.length - 1,
+        experimentCreatedAt: experiment.created_at, feeRate: artifact.costs.feeRate,
+        slippageRate: artifact.costs.slippageRate, codeRevision: artifact.codeRevision,
+        foldCount: parsed.data.foldCount });
+      return reply.code(200).send(walkForward);
+    } catch (error) {
+      request.log.warn({ userId: request.authenticatedUserId, reason: error instanceof Error ? error.message : 'unknown' }, 'Walk-forward replay failed');
+      return reply.code(422).send({ error: error instanceof Error ? error.message : 'Walk-forward replay could not be completed.' });
     }
   });
 

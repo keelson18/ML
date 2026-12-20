@@ -8,6 +8,9 @@ export const NO_TRADE_REASONS = {
   NO_DIRECTIONAL_EVIDENCE: 'no_directional_evidence',
   NO_STRUCTURAL_PLAN: 'no_structural_plan',
   CANDLE_NOT_CONFIRMED: 'candle_not_confirmed',
+  ENTRY_TRIGGER_NOT_CONFIRMED: 'entry_trigger_not_confirmed',
+  RISK_REWARD_BELOW_MINIMUM: 'risk_reward_below_minimum',
+  COST_ASSUMPTIONS_MISSING: 'cost_assumptions_missing',
   CONFIDENCE_BELOW_THRESHOLD: 'confidence_below_threshold',
   MULTI_TIMEFRAME_DATA_MISSING: 'multi_timeframe_data_missing',
 } as const;

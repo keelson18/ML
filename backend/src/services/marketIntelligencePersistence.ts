@@ -3,6 +3,7 @@ import type { MarketType, Timeframe } from '../../../src/lib/types';
 import type { TradeDecision } from '../engines/decision-engine';
 import { getSupabaseClient } from '../db';
 import { candleSeconds } from '../trader/candle-math';
+import { marketAnalysisIdempotencyKey } from './market-analysis-id';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const HORIZON_BARS = 24;
@@ -27,7 +28,9 @@ export async function persistMarketAnalysis(input: PersistAnalysisInput): Promis
   const client = getSupabaseClient();
   const candleIso = new Date(input.candleTime * 1000).toISOString();
   const decisionVersion = input.decision.engineVersions['master-decision'] ?? 'unknown';
-  const idempotencyKey = hash([input.symbol, input.timeframe, candleIso, decisionVersion].join('|'));
+  const idempotencyKey = marketAnalysisIdempotencyKey({
+    symbol: input.symbol, timeframe: input.timeframe, candleTime: candleIso, engineVersions: input.decision.engineVersions,
+  });
   const run = {
     idempotency_key: idempotencyKey,
     symbol: input.symbol,

@@ -175,14 +175,18 @@ export const marketContextEngine: IntelligenceEngine<MarketContextAnalysis> = {
     const asOf = new Date().toISOString();
     const { snapshot, structure, atrValue, rsiValue } = makeTrend(context, asOf);
     const htfSeries = context.candlesByTimeframe;
-    const primaryLatestTime = context.candles.at(-1)?.time ?? Number.POSITIVE_INFINITY;
-    const multiTimeframe = (['1d', '4h', '1h'] as const).flatMap((timeframe) => {
-      const series = htfSeries?.[timeframe]?.filter((candle) =>
-        candle.time < primaryLatestTime
-        && (candle.closeTime !== undefined
-          ? candle.closeTime <= primaryLatestTime
-          : (candle.time + candleSeconds(timeframe, candle.time)) * 1000 <= primaryLatestTime * 1000));
-      if (!series || series.length < 50) return [];
+    const primary = context.candles.at(-1);
+    const primaryCloseTime = primary ? (primary.closeTime ?? (primary.time + candleSeconds(context.timeframe, primary.time)) * 1000) : Number.POSITIVE_INFINITY;
+    const multiTimeframe = (['1d', '4h', '1h'] as const).flatMap<NonNullable<TrendSnapshot['multiTimeframe']>[number]>((timeframe) => {
+      const supplied = htfSeries?.[timeframe];
+      if (!supplied) return [];
+      const series = supplied.filter((candle) => {
+        const closeTime = candle.closeTime ?? (candle.time + candleSeconds(timeframe, candle.time)) * 1000;
+        return closeTime <= primaryCloseTime;
+      });
+      if (series.length < 50) return [{ timeframe, status: 'unavailable' as const,
+        reason: series.length ? `Only ${series.length} completed ${timeframe} candles were available by the primary candle close; 50 are required.`
+          : `No ${timeframe} candle was complete by the primary candle close.` }];
       const htf = makeTrend({ ...context, candles: series, timeframe, candlesByTimeframe: undefined }, asOf).snapshot;
       return [{
         timeframe,
@@ -197,16 +201,13 @@ export const marketContextEngine: IntelligenceEngine<MarketContextAnalysis> = {
     });
     if (multiTimeframe.length) {
       snapshot.multiTimeframe = multiTimeframe;
-      const preferred = multiTimeframe.find((item) => item.timeframe === '1d')
-        ?? multiTimeframe.find((item) => item.timeframe === '4h')
-        ?? multiTimeframe[0]!;
-      snapshot.higherTimeframe = {
-        status: 'available',
-        direction: preferred.direction,
-        strength: preferred.strength,
-        regime: preferred.regime,
-        alignmentWithPrimary: preferred.alignmentWithPrimary,
-      };
+      const preferred = multiTimeframe.find((item) => item.status === 'available' && item.timeframe === '1d')
+        ?? multiTimeframe.find((item) => item.status === 'available' && item.timeframe === '4h')
+        ?? multiTimeframe.find((item) => item.status === 'available');
+      snapshot.higherTimeframe = preferred?.status === 'available'
+        ? { status: 'available', timeframe: preferred.timeframe, direction: preferred.direction, strength: preferred.strength,
+          regime: preferred.regime, alignmentWithPrimary: preferred.alignmentWithPrimary }
+        : { status: 'unavailable', reason: multiTimeframe.map((item) => item.status === 'unavailable' ? item.reason : '').filter(Boolean).join(' ') || 'No usable completed higher-timeframe series was supplied.' };
     }
     const latest = context.candles.at(-1);
     const volatilityState = snapshot.volatility;

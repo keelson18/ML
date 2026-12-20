@@ -7,6 +7,13 @@ const timeframeValues = TIMEFRAMES.map(({ value }) => value) as [string, ...stri
 const csv = (fallback: string, allowedValues: readonly string[]) => z.string().default(fallback)
   .transform((value) => value.split(',').map((entry) => entry.trim()).filter(Boolean))
   .pipe(z.array(z.enum(allowedValues as [string, ...string[]])).min(1));
+const spreadRatesJson = z.string().default('{}').transform((value, context) => {
+  try { return JSON.parse(value) as unknown; }
+  catch {
+    context.addIssue({ code: 'custom', message: 'must be valid JSON' });
+    return z.NEVER;
+  }
+}).pipe(z.record(z.string().regex(/^[A-Z0-9._-]{3,30}$/), z.number().finite().min(0).max(1)));
 
 const traderConfigSchema = z.object({
   TRADER_STARTING_EQUITY: z.coerce.number().finite().positive().default(100_000),
@@ -27,6 +34,7 @@ const traderConfigSchema = z.object({
   MIN_RR: z.coerce.number().finite().positive().default(2),
   FEE_RATE: z.coerce.number().finite().min(0).max(1).default(0.001),
   SLIPPAGE_RATE: z.coerce.number().finite().min(0).max(1).default(0.0005),
+  SPREAD_RATES_JSON: spreadRatesJson,
   HTF_TIMEFRAMES: csv('4h,1d', timeframeValues),
   SETUP_TIMEFRAME: z.literal('1h').default('1h'),
   TRIGGER_TIMEFRAMES: csv('15m,1h', timeframeValues).refine((values) => values[0] === '15m'),

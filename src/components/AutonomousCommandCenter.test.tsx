@@ -39,10 +39,10 @@ describe('AutonomousCommandCenter authoritative decision display', () => {
       reasoning: 'Trigger candle did not close.', explanation: 'Trigger candle did not close.', timestamp: new Date().toISOString(),
       stages: { setupDetection: { status: 'evaluated', reason: 'A setup was detected.' }, entryConfirmation: { status: 'not_confirmed', reason: 'No close.' }, riskApproval: { status: 'not_applicable', reasons: [] }, finalDecision: { action: 'NO_TRADE', reason: 'Trigger candle did not close.' } },
       decisionTrace: {
-        marketContext: { trend: 'neutral', volatility: 'normal', momentum: 'neutral', session: 'unknown', regime: 'ranging' }, trendSnapshot,
+        marketContext: { trend: 'neutral', volatility: 'normal', momentum: 'neutral', session: 'unknown', regime: 'ranging' }, trendSnapshot, smcConfigVersion: 'smc-2.0.0',
         chartRead: { bias: 'neutral', location: 'mid-range', suggestedSetup: null, summary: 'Neutral range.' },
         aggregateDirection: { direction: 'neutral', score: 0, supporting: [], opposing: [], trendCarry: false, reason: 'No strategy signals.' },
-        detectedPatterns: [], selectedStrategy: { id: 'trend-following', name: 'Trend pullback', version: '1.0.0' }, evaluatedStrategies: [], strategyFailures: [],
+        detectedPatterns: [], smcZones: [], selectedStrategy: { id: 'trend-following', name: 'Trend pullback', version: '1.0.0' }, evaluatedStrategies: [], strategyFailures: [],
         directionalSupport: { buy: [], sell: [] }, countedEvidence: [], higherTimeframe: { available: false, reason: 'Unavailable.' }, conflicts: [], gates: [],
         assumptions: DECISION_ASSUMPTIONS, finalAction: { action: 'NO_TRADE', reason: 'Trigger candle did not close.' },
       },

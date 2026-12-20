@@ -23,8 +23,8 @@ describe('price chart overlays', () => {
   });
 
   it('produces an empty plan without overlays', () => {
-    expect(planOverlays(undefined, colors)).toEqual({ lines: [], markers: [], priceLines: [] });
-    expect(planOverlays([], colors)).toEqual({ lines: [], markers: [], priceLines: [] });
+    expect(planOverlays(undefined, colors)).toEqual({ lines: [], markers: [], priceLines: [], zones: [] });
+    expect(planOverlays([], colors)).toEqual({ lines: [], markers: [], priceLines: [], zones: [] });
   });
 
   it('plans line, marker, and price-line overlays with theme colors', () => {
@@ -62,6 +62,15 @@ describe('price chart overlays', () => {
     expect(toLineWidth(0)).toBe(1);
     expect(toLineWidth(99)).toBe(4);
     expect(planOverlays([{ type: 'priceLines', data: [{ price: Number.NaN }] }], colors).priceLines).toEqual([]);
+  });
+
+  it('keeps SMC zones bounded by their source and chart times with readable lifecycle metadata', () => {
+    const plan = planOverlays([{ type: 'zones', data: [
+      { id: 'ob-1', kind: 'order_block', configVersion: 'smc-2.0.0', direction: 'bullish', timeframe: '4h', startTime: 100, endTime: 200, low: 10, high: 12, status: 'active' },
+      { id: 'invalid', kind: 'fair_value_gap', configVersion: 'smc-2.0.0', direction: 'bearish', timeframe: '1h', startTime: 200, endTime: 100, low: 12, high: 11, status: 'invalidated' },
+    ] }], colors);
+    expect(plan.zones).toEqual([{ id: 'ob-1', data: [{ time: 100, value: 12 }, { time: 200, value: 12 }], low: 10, high: 12,
+      color: colors.success, label: 'order block', configVersion: 'smc-2.0.0', timeframe: '4h', status: 'active' }]);
   });
 
   it('builds a moving-average overlay from closed candle closes', () => {
