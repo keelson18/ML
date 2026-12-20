@@ -7,10 +7,20 @@ const timeframeValues = TIMEFRAMES.map(({ value }) => value) as [string, ...stri
 const csv = (fallback: string, allowedValues: readonly string[]) => z.string().default(fallback)
   .transform((value) => value.split(',').map((entry) => entry.trim()).filter(Boolean))
   .pipe(z.array(z.enum(allowedValues as [string, ...string[]])).min(1));
-const spreadRatesJson = z.string().default('{}').transform((value, context) => {
-  try { return JSON.parse(value) as unknown; }
-  catch {
-    context.addIssue({ code: 'custom', message: 'must be valid JSON' });
+const spreadRatesJson = z.string().default('{}').transform((raw, context) => {
+  // Treat an unset/blank value as no calibrated spreads. This is fail-closed:
+  // symbols without a configured spread remain ineligible for execution.
+  const value = raw.replace(/^\\uFEFF/, '').trim();
+  if (!value) return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      context.addIssue({ code: 'custom', message: 'must be a JSON object mapping symbols to numeric spread fractions' });
+      return z.NEVER;
+    }
+    return parsed;
+  } catch {
+    context.addIssue({ code: 'custom', message: 'must contain valid JSON (for example: {"BTCUSD":0.0005})' });
     return z.NEVER;
   }
 }).pipe(z.record(z.string().regex(/^[A-Z0-9._-]{3,30}$/), z.number().finite().min(0).max(1)));
@@ -72,8 +82,10 @@ export type TraderConfig = z.infer<typeof traderConfigSchema> & { eventBlackoutM
 export function parseTraderConfig(source: NodeJS.ProcessEnv = process.env): TraderConfig {
   const result = traderConfigSchema.safeParse(source);
   if (!result.success) {
-    const variable = result.error.issues[0]?.path[0] ?? 'trader configuration';
-    throw new Error(`${String(variable)} has an invalid trader configuration value.`);
+    const issue = result.error.issues[0];
+    const variable = issue?.path[0] ?? 'trader configuration';
+    const detail = issue?.message ?? 'value did not match the expected schema';
+    throw new Error(`${String(variable)} has an invalid trader configuration value: ${detail}.`);
   }
   return { ...result.data, eventBlackoutMinImpact: 'medium' };
 }
