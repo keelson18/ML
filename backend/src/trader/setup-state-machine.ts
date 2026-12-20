@@ -58,12 +58,19 @@ export function startSetup(input: {
 }): SetupTransition {
   const expected = orderedEvidence[input.type][0]!;
   const id = `setup-${createHash('sha256').update([SETUP_STATE_MACHINE_VERSION, input.symbol, input.datasetId, input.type, input.direction, input.firstEvidence.id].join(':')).digest('hex').slice(0, 32)}`;
+  const invalidInput = !input.symbol.trim() || !input.datasetId.trim() || !input.firstEvidence.id.trim()
+    || !Number.isFinite(input.firstEvidence.candleTime) || !Number.isFinite(input.firstEvidence.price)
+    || !Number.isFinite(input.expiresAt) || !Number.isFinite(input.invalidation)
+    || input.expiresAt < input.firstEvidence.candleTime;
   const state: SetupState = {
     id, version: SETUP_STATE_MACHINE_VERSION, type: input.type, symbol: input.symbol, datasetId: input.datasetId,
     direction: input.direction, lifecycle: 'waiting', step: 0, nextEvidence: expected, evidenceIds: [],
     lastEvidenceTime: Number.NEGATIVE_INFINITY, expiresAt: input.expiresAt,
-    invalidation: input.invalidation, reason: `Waiting for ${expected}.`,
+    invalidation: input.invalidation, reason: invalidInput ? 'Setup input is invalid; symbol, dataset, evidence, expiry and invalidation must be valid.' : `Waiting for ${expected}.`,
   };
+  if (invalidInput) {
+    return { state: { ...state, lifecycle: 'invalidated', nextEvidence: null }, accepted: false, reason: state.reason };
+  }
   return applySetupEvidence(state, input.firstEvidence, input.firstEvidence.candleTime);
 }
 
@@ -102,7 +109,7 @@ export function setupFromLiquiditySweep(input: {
   symbol: string; datasetId: string; timeframeSeconds: number; zone: LiquidityZone;
 }): SetupState | null {
   const sweep = input.zone.sweep;
-  if (!sweep?.reclaimedAt || input.zone.status !== 'reclaimed') return null;
+  if (!sweep || sweep.reclaimedAt === undefined || input.zone.status !== 'reclaimed') return null;
   const direction: SetupState['direction'] = input.zone.type === 'above_highs' ? 'bearish' : 'bullish';
   const first = { id: `${input.zone.id}:sweep:${sweep.sweptAt}`, kind: 'pool_swept' as const, candleTime: sweep.sweptAt,
     price: input.zone.price, detail: `Price penetrated ${input.zone.type} by ${sweep.penetrationAtr.toFixed(2)} ATR.` };
@@ -154,7 +161,9 @@ export function setupFromRangeReversal(input: {
   const tolerance = input.atr * 0.15;
   const bullishTouch = candle.low <= range.low + tolerance && candle.close > range.low + tolerance;
   const bearishTouch = candle.high >= range.high - tolerance && candle.close < range.high - tolerance;
-  if (!bullishTouch && !bearishTouch) return null;
+  // A single candle that rejects both boundaries is directionally ambiguous; do not
+  // let the bullish-first conditional manufacture a one-sided setup from it.
+  if (bullishTouch === bearishTouch) return null;
   const direction: SetupState['direction'] = bullishTouch ? 'bullish' : 'bearish';
   const candleTime = candle.closeTime ? candle.closeTime / 1000 : candle.time + input.timeframeSeconds;
   const touched = startSetup({ type: 'range-reversal', symbol: input.symbol, datasetId: input.datasetId, direction,
