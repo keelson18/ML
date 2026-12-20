@@ -134,7 +134,7 @@ export function analyzeMarketStructure(candles: Candle[], lookback = MARKET_STRU
     return { ...empty('insufficient', `Confirmed structure requires ${MARKET_STRUCTURE_CONFIG.minimumConfirmedSwingsPerSide} swing highs and lows; found ${highs.length} and ${lows.length}.`), highs, lows };
   }
 
-  const structureAtr = atr(candles);
+  const structureAtr = atr(candles, 14);
   const highProgress = progression(highs, 'high', structureAtr);
   const lowProgress = progression(lows, 'low', structureAtr);
   const events: StructureEvent[] = [];
