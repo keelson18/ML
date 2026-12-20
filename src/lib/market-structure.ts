@@ -99,7 +99,12 @@ function progression(points: StructurePoint[], kind: 'high' | 'low', atrValues: 
   return { score: weights ? weighted / weights : 0, relations };
 }
 
-function eventForRelation(type: StructureEventType, point: StructurePoint, previous: StructurePoint): StructureEvent {
+function eventForRelation(type: StructureEventType, point: StructurePoint, previous: StructurePoint, atrValues: number[]): StructureEvent {
+  const pivotAtr = atrValues[point.confirmationIndex];
+  const move = Math.abs(point.value - previous.value);
+  const strength = Number.isFinite(pivotAtr) && pivotAtr! > 0
+    ? Math.min(1, move / pivotAtr!)
+    : Math.min(1, move / Math.max(Number.EPSILON, Math.abs(previous.value)));
   return {
     type,
     index: point.confirmationIndex,
@@ -109,7 +114,7 @@ function eventForRelation(type: StructureEventType, point: StructurePoint, previ
     sourceCandleTime: point.time,
     timeframe: point.timeframe,
     value: point.value,
-    strength: Math.min(1, Math.abs(point.value - previous.value) / Math.max(Number.EPSILON, Math.abs(previous.value))),
+    strength,
     description: `${type}: confirmed ${point.type} pivot ${point.value.toPrecision(7)} against ${previous.value.toPrecision(7)}.`,
   };
 }
@@ -140,13 +145,13 @@ export function analyzeMarketStructure(candles: Candle[], lookback = MARKET_STRU
   const events: StructureEvent[] = [];
   for (let index = 1; index < highs.length; index++) {
     const type = highProgress.relations[index - 1]!;
-    if (type !== 'EQH') events.push(eventForRelation(type, highs[index]!, highs[index - 1]!));
-    else events.push({ ...eventForRelation(type, highs[index]!, highs[index - 1]!), strength: 0.5, description: 'Confirmed equal highs.' });
+    if (type !== 'EQH') events.push(eventForRelation(type, highs[index]!, highs[index - 1]!, structureAtr));
+    else events.push({ ...eventForRelation(type, highs[index]!, highs[index - 1]!, structureAtr), strength: 0.5, description: 'Confirmed equal highs.' });
   }
   for (let index = 1; index < lows.length; index++) {
     const type = lowProgress.relations[index - 1]!;
-    if (type !== 'EQL') events.push(eventForRelation(type, lows[index]!, lows[index - 1]!));
-    else events.push({ ...eventForRelation(type, lows[index]!, lows[index - 1]!), strength: 0.5, description: 'Confirmed equal lows.' });
+    if (type !== 'EQL') events.push(eventForRelation(type, lows[index]!, lows[index - 1]!, structureAtr));
+    else events.push({ ...eventForRelation(type, lows[index]!, lows[index - 1]!, structureAtr), strength: 0.5, description: 'Confirmed equal lows.' });
   }
 
   const bullish = highProgress.score >= 0.4 && lowProgress.score >= 0.4;
