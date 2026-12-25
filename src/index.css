@@ -838,3 +838,35 @@ small { font-size: var(--fs-xs); }
   .app-workspace .page-heading h1, .app-workspace .dashboard-page h1 { font-size: 1.55rem; }
   .app-workspace table { font-size: 12px; }
 }
+
+
+/* Quiet price metadata: keep timestamps informative without warning-pill styling. */
+.app-workspace .dashboard-price-state {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: rgb(var(--muted));
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.app-workspace .app-sidebar {
+  box-shadow: 8px 0 28px rgb(20 35 50 / 0.025);
+}
+.app-workspace .sidebar-link.is-active {
+  background: linear-gradient(100deg, rgb(var(--primary) / 0.12), rgb(var(--primary) / 0.045));
+  box-shadow: inset 3px 0 0 rgb(var(--primary));
+}
+@media (max-width: 1023px) {
+  .app-workspace .mobile-tab-bar {
+    border-top-color: rgb(var(--border) / 0.7);
+    background: rgb(var(--surface) / 0.84);
+    backdrop-filter: blur(22px) saturate(155%);
+  }
+  .app-workspace .mobile-more-sheet {
+    background: radial-gradient(ellipse at 100% 0%, rgb(var(--primary) / 0.11), transparent 40%), rgb(var(--surface) / 0.96);
+    backdrop-filter: blur(22px) saturate(145%);
+  }
+}
