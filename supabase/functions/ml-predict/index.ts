@@ -469,17 +469,7 @@ Deno.serve(async (req: Request) => {
       }
       const authHeader = req.headers.get('Authorization') ?? '';
       const token = userId ? authHeader.slice('Bearer '.length) : '';
-      let modelState: ModelState | undefined;
-      if (allowTraining) {
-        modelState = await ensureModel(supabase, pair, timeframe, token);
-      } else {
-        modelState = await loadPersistedModel(supabase, pair, timeframe);
-        if (!modelState) return jsonResponse({ error: 'No trained model is available for this instrument and timeframe.' }, 404, headers);
-        if (Date.now() - Date.parse(modelState.trainedAt) > MODEL_MAX_AGE_MS) modelState.metrics.noEdge = true;
-        modelStates.set(modelKey(pair, timeframe), modelState);
-      }
-      if (!modelState) return jsonResponse({ error: 'A trained model is unavailable.' }, 503, headers);
-      const { candles: providerCandles, provider, quoteCurrency, datasetId: providerDatasetId } = await fetchCandles(pair, timeframe, 1000, token);
+      const { candles: providerCandles, provider, quoteCurrency, datasetId: providerDatasetId } = await fetchCandles(pair, timeframe, Array.isArray(expectedCandles) ? expectedCandles.length : 1000, token);
       const candles = selectClosedCandles(providerCandles, timeframe as Timeframe, Date.now());
       const datasetId = await fingerprintCandleDataset(pair, timeframe, candles);
       if (expectedCandles !== undefined) {
@@ -493,6 +483,16 @@ Deno.serve(async (req: Request) => {
           return jsonResponse({ error: 'Prediction candle series does not match the verified provider chart dataset.' }, 409, headers);
         }
       }
+      let modelState: ModelState | undefined;
+      if (allowTraining) {
+        modelState = await ensureModel(supabase, pair, timeframe, token);
+      } else {
+        modelState = await loadPersistedModel(supabase, pair, timeframe);
+        if (!modelState) return jsonResponse({ error: 'No trained model is available for this instrument and timeframe.' }, 404, headers);
+        if (Date.now() - Date.parse(modelState.trainedAt) > MODEL_MAX_AGE_MS) modelState.metrics.noEdge = true;
+        modelStates.set(modelKey(pair, timeframe), modelState);
+      }
+      if (!modelState) return jsonResponse({ error: 'A trained model is unavailable.' }, 503, headers);
       const { features, valid } = computeFeatures(candles, true);
       if (!valid || features.length === 0) return jsonResponse({ error: 'Insufficient data' }, 422, headers);
       const last = features[features.length - 1];
