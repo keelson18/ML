@@ -63,14 +63,14 @@ describe('ML prediction service', () => {
   });
 
   it('rejects a prediction whose exact candle-series fingerprint differs', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(await prediction('BTCUSD', '1h')), { status: 200 }));
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ ...(await prediction('BTCUSD', '1h')), dataset_id: 'sha256:wrong' }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     await expect(fetchMLPrediction('BTCUSD', '1h', 'user-access-token', candles))
       .rejects.toMatchObject({ status: 409 });
   });
 
   it('rejects mismatched prediction symbols instead of passing them into the decision engine', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(prediction('ETHUSD', '1h')), { status: 200 })));
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify(await prediction('ETHUSD', '1h')), { status: 200 })));
     await expect(fetchMLPrediction('BTCUSD', '1h', 'user-access-token', candles))
       .rejects.toMatchObject({ status: 502 });
   });
