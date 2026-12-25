@@ -6,7 +6,7 @@ const baseContext = {
   inputContextId: 'ctx-1',
   symbol: 'BTCUSD',
   timeframe: '1h' as const,
-  candles: [{ time: 1_800_000_000, open: 100, high: 101, low: 99, close: 100, volume: 10 }],
+  candles: Array.from({ length: 60 }, (_, index) => ({ time: 1_800_000_000 + index * 3600, open: 100, high: 101, low: 99, close: 100, volume: 10 })),
   datasetId: 'pending-fingerprint',
   featureSnapshot: { candleCount: 100 },
 };
@@ -38,7 +38,7 @@ async function prediction(overrides: Record<string, unknown> = {}) {
 }
 
 describe('ML intelligence engine', () => {
-  it('accepts only fresh, lineage-matched predictions with a validated edge', () => {
+  it('accepts only fresh, lineage-matched predictions with a validated edge', async () => {
     const datasetId = await fingerprintCandleDataset('BTCUSD', '1h', baseContext.candles);
     const result = mlIntelligenceEngine.analyze({ ...baseContext, datasetId, prediction: await prediction() });
 
@@ -47,7 +47,7 @@ describe('ML intelligence engine', () => {
     expect(result.confidence).toBe(0.7);
   });
 
-  it('uses directional confidence for bearish predictions rather than raw P(up)', () => {
+  it('uses directional confidence for bearish predictions rather than raw P(up)', async () => {
     const result = mlIntelligenceEngine.analyze({
       ...baseContext,
       prediction: await prediction({ prediction: 'SELL', probability: 0.7, probabilities: { buy: 0.1, sell: 0.7, no_trade: 0.2 }, directional_probability: 0.7 }),
@@ -58,7 +58,7 @@ describe('ML intelligence engine', () => {
     expect(result.evidence[0]?.score).toBe(0.7);
   });
 
-  it('downgrades mismatched lineage and no-edge predictions', () => {
+  it('downgrades mismatched lineage and no-edge predictions', async () => {
     const mismatched = mlIntelligenceEngine.analyze({
       ...baseContext,
       prediction: await prediction({ dataset_id: 'other-dataset', edge_status: 'no-edge' }),
