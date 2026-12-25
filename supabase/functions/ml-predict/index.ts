@@ -446,7 +446,7 @@ Deno.serve(async (req: Request) => {
         console.warn(`[ml] unauthenticated prediction attempt from ${req.headers.get('x-forwarded-for') ?? 'unknown'}`);
         return jsonResponse({ error: 'Authentication required' }, 401, headers);
       }
-      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown; trainIfMissing?: unknown }>(req, MAX_ML_REQUEST_BYTES);
+      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown; trainIfMissing?: unknown; expectedDataEnd?: unknown }>(req, MAX_ML_REQUEST_BYTES);
       if (!parsedRequest.ok) return jsonResponse({ error: parsedRequest.status === 413 ? 'Request body is too large.' : 'A valid JSON request body is required.' }, parsedRequest.status, headers);
       if (!parsedRequest.value || typeof parsedRequest.value !== 'object' || Array.isArray(parsedRequest.value)) {
         return jsonResponse({ error: 'A valid JSON object is required.' }, 400, headers);
@@ -454,7 +454,8 @@ Deno.serve(async (req: Request) => {
       const { pair, timeframe, trainIfMissing } = parsedRequest.value;
       if (typeof pair !== 'string' || !/^[A-Z0-9]{2,20}$/.test(pair)
         || typeof timeframe !== 'string' || !['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'].includes(timeframe)
-        || (trainIfMissing !== undefined && typeof trainIfMissing !== 'boolean')) {
+        || (trainIfMissing !== undefined && typeof trainIfMissing !== 'boolean')
+        || (expectedDataEnd !== undefined && (!Number.isSafeInteger(expectedDataEnd) || Number(expectedDataEnd) <= 0))) {
         return jsonResponse({ error: 'A valid pair, timeframe and optional training flag are required' }, 400, headers);
       }
       const allowTraining = trainIfMissing !== false;
@@ -475,6 +476,10 @@ Deno.serve(async (req: Request) => {
       }
       if (!modelState) return jsonResponse({ error: 'A trained model is unavailable.' }, 503, headers);
       const { candles, provider, quoteCurrency, datasetId } = await fetchCandles(pair, timeframe, 1000, token);
+      const inferenceDataEnd = candles.at(-1)?.time;
+      if (expectedDataEnd !== undefined && inferenceDataEnd !== expectedDataEnd) {
+        return jsonResponse({ error: 'Prediction data does not match the requested chart candle boundary.' }, 409, headers);
+      }
       const { features, valid } = computeFeatures(candles, true);
       if (!valid || features.length === 0) return jsonResponse({ error: 'Insufficient data' }, 422, headers);
       const last = features[features.length - 1];
