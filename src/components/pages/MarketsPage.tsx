@@ -19,7 +19,6 @@ export default function MarketsPage() {
   const [selectedType, setSelectedType] = useState<MarketType>('crypto');
   const [page, setPage] = useState(0);
   const [quotes, setQuotes] = useState<Record<string, Quote>>({});
-  const [checkedSymbols, setCheckedSymbols] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -52,7 +51,6 @@ export default function MarketsPage() {
       if (requestId.current !== id) return;
       const usable = results.filter((result): result is typeof result & { quote: Quote } => result.quote !== null);
       setQuotes(Object.fromEntries(usable.map(({ symbol, quote }) => [symbol, quote])));
-      setCheckedSymbols(new Set(results.map(({ symbol }) => symbol)));
       if (usable.length !== results.length) setError(`${results.length - usable.length} quote(s) are unavailable from configured providers.`);
     }).finally(() => { if (requestId.current === id) setLoading(false); });
   }, [visibleMarkets]);
