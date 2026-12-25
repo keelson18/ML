@@ -9,6 +9,7 @@ const PRIMARY: { tab: SidebarTab; label: string; icon: typeof Activity; adminOnl
 ];
 
 const MORE: { tab: SidebarTab; label: string; icon: typeof Activity; adminOnly?: boolean }[] = [
+  { tab: 'charts', label: 'Charts', icon: TrendingUp },
   { tab: 'terminal', label: 'Trading Terminal', icon: TrendingUp },
   { tab: 'markets', label: 'Markets', icon: BarChart3 },
   { tab: 'strategies', label: 'Strategies', icon: Zap },
