@@ -197,7 +197,7 @@ export default function Dashboard() {
 
   // Load historical candles + subscribe to live kline stream
   useEffect(() => {
-    if (sidebarTab === 'admin') return;
+    if (authLoading || !user || sidebarTab === 'admin') return;
     let disposed = false;
     const cacheKey = `${symbol}:${timeframe}`;
     const cached = candleCacheRef.current.get(cacheKey);
@@ -288,7 +288,7 @@ export default function Dashboard() {
       unsub();
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [dataProvider, symbol, timeframe, reloadKey, sidebarTab]);
+  }, [dataProvider, symbol, timeframe, reloadKey, sidebarTab, authLoading, user?.id]);
 
   useEffect(() => {
     let cancelled = false;
