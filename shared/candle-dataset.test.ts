@@ -27,7 +27,7 @@ describe('candle dataset fingerprint', () => {
   it('changes when candle ordering or timeframe changes', async () => {
     const original = await fingerprintCandleDataset('BTCUSD', '1h', candles);
     const reordered = [...candles].reverse();
-    expect(await fingerprintCandleDataset('BTCUSD', '1h', reordered)).rejects.toThrow();
+    await expect(fingerprintCandleDataset('BTCUSD', '1h', reordered)).rejects.toThrow();
     expect(await fingerprintCandleDataset('BTCUSD', '4h', candles)).not.toBe(original);
   });
 
