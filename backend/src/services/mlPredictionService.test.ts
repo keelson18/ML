@@ -9,7 +9,7 @@ const original = {
   mlServiceApiKey: config.mlServiceApiKey,
 };
 
-const candles = Array.from({ length: 60 }, (_, index) => ({ time: 1_800_000_000 + index * 3600, open: 100, high: 101, low: 99, close: 100, volume: 10 }));
+const candles = Array.from({ length: 240 }, (_, index) => ({ time: 1_800_000_000 + index * 3600, open: 100, high: 101, low: 99, close: 100, volume: 10 }));
 
 async function prediction(pair: string, timeframe: string) {
   return {
