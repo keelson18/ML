@@ -1,5 +1,6 @@
 export interface CandleFingerprintInput {
   time: number;
+  closeTime?: number;
   open: number;
   high: number;
   low: number;
@@ -20,14 +21,15 @@ export async function fingerprintCandleDataset(
   let previousTime = 0;
   const rows = candles.map((candle, index) => {
     const values = [candle.time, candle.open, candle.high, candle.low, candle.close, candle.volume];
-    if (!values.every(Number.isFinite) || !Number.isSafeInteger(candle.time) || candle.time <= previousTime
+    if (!values.every(Number.isFinite) || (candle.closeTime !== undefined && (!Number.isSafeInteger(candle.closeTime) || candle.closeTime <= candle.time))
+      || !Number.isSafeInteger(candle.time) || candle.time <= previousTime
       || candle.open <= 0 || candle.high <= 0 || candle.low <= 0 || candle.close <= 0 || candle.volume < 0
       || candle.high < Math.max(candle.open, candle.close, candle.low)
       || candle.low > Math.min(candle.open, candle.close, candle.high)) {
       throw new Error(`Invalid candle dataset row at index ${index}.`);
     }
     previousTime = candle.time;
-    return values;
+    return [candle.time, candle.closeTime ?? null, candle.open, candle.high, candle.low, candle.close, candle.volume];
   });
   const canonical = JSON.stringify(['quantum-candle-dataset-v1', symbol, timeframe, rows]);
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
