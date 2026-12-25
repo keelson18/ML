@@ -301,7 +301,7 @@ export default function Dashboard() {
     if (sidebarTab === 'settings') return <SettingsPage />;
 
     if (sidebarTab === 'markets') return <MarketsPage />;
-    if (sidebarTab === 'charts') return <ChartsPage symbol={symbol} marketType={marketType} timeframe={timeframe} markets={availableMarkets} theme={theme} onMarketTypeChange={handleMarketTypeChange} onSymbolChange={setSymbol} onTimeframeChange={setTimeframe} />;
+    if (sidebarTab === 'charts') return <ChartsPage symbol={symbol} marketType={marketType} timeframe={timeframe} markets={availableMarkets} theme={theme} candles={candles} loading={loading} error={dataError} stale={dataStale} marketDataStatus={marketDataStatus} lastUpdateAt={lastUpdateAt} onMarketTypeChange={handleMarketTypeChange} onSymbolChange={setSymbol} onTimeframeChange={setTimeframe} onRetry={() => setReloadKey((key) => key + 1)} />;
     if (sidebarTab === 'ai-analysis') return <SignalIntelligence symbol={symbol} timeframe={timeframe} decision={serverDecision} onOpenChart={(nextSymbol, nextTimeframe) => { setSymbol(nextSymbol); setTimeframe(nextTimeframe); navigateToTab('terminal'); }} />;
     if (sidebarTab === 'strategies') return <StrategyLab signals={signals} candles={decisionCandles} timeframe={timeframe} />;
     if (sidebarTab === 'backtesting') return <BacktestingCenter candles={decisionCandles} timeframe={timeframe} symbol={symbol} theme={theme} marketLoading={loading} marketError={dataError} onRetryMarketData={() => setReloadKey((key) => key + 1)} />;
