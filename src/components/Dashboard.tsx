@@ -103,7 +103,7 @@ export default function Dashboard() {
   const inAdminWorkspace = sidebarTab === 'admin' || sidebarTab === 'ai-learning';
   const perfOverlayEnabled = isPerfOverlayEnabled(window.location.search, isAdmin, import.meta.env.DEV);
   const navigateToTab = (tab: SidebarTab, replace = false) => {
-    const nextTab = (tab === 'admin' || tab === 'ai-learning') && !isAdmin ? 'dashboard' : tab;
+    const nextTab = (tab === 'admin' || tab === 'ai-learning' || tab === 'backtesting') && !isAdmin ? 'dashboard' : tab;
     const path = pathForSidebarTab(nextTab);
     if (window.location.pathname !== path) {
       window.history[replace ? 'replaceState' : 'pushState']({}, '', path);
@@ -128,7 +128,7 @@ export default function Dashboard() {
       return;
     }
     const requestedTab = sidebarTabFromPath(window.location.pathname);
-    if ((requestedTab === 'admin' || requestedTab === 'ai-learning') && profile.role !== 'admin') {
+    if ((requestedTab === 'admin' || requestedTab === 'ai-learning' || requestedTab === 'backtesting') && profile.role !== 'admin') {
       window.history.replaceState({}, '', pathForSidebarTab('dashboard'));
       setSidebarTab('dashboard');
     }
@@ -137,7 +137,7 @@ export default function Dashboard() {
   useEffect(() => {
     const handlePopState = () => {
       const requestedTab = sidebarTabFromPath(window.location.pathname);
-      if ((requestedTab === 'admin' || requestedTab === 'ai-learning') && !isAdmin) {
+      if ((requestedTab === 'admin' || requestedTab === 'ai-learning' || requestedTab === 'backtesting') && !isAdmin) {
         window.history.replaceState({}, '', pathForSidebarTab('dashboard'));
         setSidebarTab('dashboard');
         return;
