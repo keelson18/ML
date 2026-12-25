@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Activity, RefreshCw, Wifi, WifiOff } from 'lucide-react';
-import type { Candle, Market, MarketType, Timeframe } from '../lib/types';
-import { fetchCanonicalMarketData, type MarketDataResponse } from '../lib/backend-api';
+import type { Candle, Market, MarketType, Timeframe } from '../../lib/types';
+import { fetchCanonicalMarketData, type MarketDataResponse } from '../../lib/backend-api';
 import PriceChart from '../PriceChart';
 import { MarketSymbolSelect, MarketTypeSelect, TimeframeSelect } from '../controls/MarketControls';
 
@@ -94,14 +94,14 @@ export default function ChartsPage({
             <p className="mt-1 text-xs text-muted">{provider} · {source}</p>
           </div>
           <div className="flex items-center gap-2 text-xs text-muted">
-            {marketData?.stale ? <WifiOff className="h-4 w-4 text-warning" /> : <Wifi className="h-4 w-4 text-success" />}
+            {marketData?.stale || marketData?.marketDataStatus === 'OFFLINE' || !marketData ? <WifiOff className="h-4 w-4 text-warning" /> : <Wifi className="h-4 w-4 text-success" />}
             <span>{marketData?.stale ? 'STALE DATA' : freshness}</span>
           </div>
         </div>
         <div className="h-[min(68vh,680px)] min-h-[380px] p-2 sm:p-3">
           {candles.length > 0
             ? <PriceChart candles={candles} theme={theme} />
-            : <div className="flex h-full items-center justify-center text-sm text-muted" role={error ? 'status' : 'status'}>
+            : <div className="flex h-full items-center justify-center text-sm text-muted" role="status">
                 {loading ? 'Loading canonical market candles…' : error ? 'Chart data could not be loaded.' : 'No candles are available for this instrument and timeframe.'}
               </div>}
         </div>
