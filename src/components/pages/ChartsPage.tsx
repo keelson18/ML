@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Activity, RefreshCw, Wifi, WifiOff } from 'lucide-react';
+import { Activity, RefreshCw } from 'lucide-react';
 import type { Candle, Market, MarketType, Timeframe } from '../../lib/types';
 import PriceChart from '../PriceChart';
 import { movingAverageOverlay, type ChartOverlay } from '../price-chart-overlays';
@@ -48,7 +48,6 @@ export default function ChartsPage({
   }, [candles, theme, showSma20, showSma50]);
 
   const latest = candles.at(-1);
-  const freshness = stale || error ? 'STALE / OFFLINE' : marketDataStatus;
   const updatedAt = lastUpdateAt ? new Date(lastUpdateAt).toLocaleString() : 'Not available';
 
   return (
@@ -57,7 +56,7 @@ export default function ChartsPage({
         <div className="min-w-0">
           <span className="dashboard-eyebrow"><Activity className="h-3.5 w-3.5" /> Market workspace</span>
           <h1 id="charts-page-title" className="text-2xl font-semibold text-text">Charts</h1>
-          <p className="mt-1 text-sm text-muted">Live chart view using the same canonical market feed as the trading workspace.</p>
+          <p className="mt-1 text-sm text-muted">Price chart using the same canonical market feed as the trading workspace.</p>
         </div>
         <button type="button" onClick={onRetry}
           className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-text hover:border-primary/50 disabled:cursor-not-allowed disabled:opacity-50">
@@ -100,12 +99,7 @@ export default function ChartsPage({
             </div>
             <p className="mt-1 text-xs text-muted">Canonical backend candles · live updates where the provider supports streaming</p>
           </div>
-          <div className="flex items-center gap-2 text-xs text-muted">
-            {stale || error || marketDataStatus === 'OFFLINE'
-              ? <WifiOff className="h-4 w-4 text-warning" />
-              : <Wifi className="h-4 w-4 text-success" />}
-            <span>{freshness}</span>
-          </div>
+
         </div>
         <div className="h-[min(68vh,680px)] min-h-[380px] p-2 sm:p-3">
           {candles.length > 0
@@ -116,7 +110,7 @@ export default function ChartsPage({
         </div>
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2 text-xs text-muted sm:px-4">
           <span>{candles.length.toLocaleString()} candles · Last close {latest ? latest.close : '—'}</span>
-          <span>Last provider update: {updatedAt}</span>
+          <span>Updated: {updatedAt}</span>
         </footer>
       </div>
     </section>
