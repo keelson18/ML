@@ -48,7 +48,7 @@ export default function Dashboard() {
   const { user, profile, signOut, loading: authLoading } = useAuth();
   const { theme, toggle } = useTheme();
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => getInitialSidebarTab(window.location.pathname, profile?.role));
-  const initialWorkspaceResolvedRef = useRef(false);
+  const initialWorkspaceResolvedUserIdRef = useRef<string | null>(null);
   const [marketType, setMarketType] = useState<MarketType>('crypto');
   const [symbol, setSymbol] = useState<string>(getDefaultMarketSymbol());
   const [availabilityRevision, setAvailabilityRevision] = useState(0);
@@ -117,8 +117,12 @@ export default function Dashboard() {
   // still null during the first render, while still allowing an intentional switch
   // from Admin Control Centre into the Trading Workspace for the rest of the session.
   useEffect(() => {
-    if (authLoading || !user || !profile || initialWorkspaceResolvedRef.current) return;
-    initialWorkspaceResolvedRef.current = true;
+    if (!user) {
+      initialWorkspaceResolvedUserIdRef.current = null;
+      return;
+    }
+    if (authLoading || !profile || initialWorkspaceResolvedUserIdRef.current === user.id) return;
+    initialWorkspaceResolvedUserIdRef.current = user.id;
     if (shouldOpenAdminWorkspaceOnInitialLoad(window.location.pathname, profile.role)) {
       window.history.replaceState({}, '', pathForSidebarTab('admin'));
       setSidebarTab('admin');
