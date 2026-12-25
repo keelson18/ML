@@ -19,7 +19,7 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, ca
   const confidence = serverDecision && !candlesStale ? confidencePercent(serverDecision.confidence, serverDecision.confidencePct) : null;
   const decision = candlesStale ? 'DATA UNAVAILABLE' : serverDecision?.decision ?? (serverDecisionError || !loading && candles.length === 0 ? 'DATA UNAVAILABLE' : 'ANALYSING');
   const decisionTone = decision === 'BUY' ? 'buy' : decision === 'SELL' ? 'sell' : 'consolidation';
-  const decisionReason = candlesStale ? 'A fresh market update is required before this analysis can be used. The previous decision is withheld.'
+  const decisionReason = candlesStale ? 'This analysis is temporarily unavailable until the market feed can be verified. The previous decision is withheld.'
     : serverDecision?.stages?.finalDecision.reason
       ?? serverDecision?.reasoning
       ?? (serverDecisionError ? `Analysis unavailable: ${serverDecisionError.replace(/[.!?]+$/, '')}.` : 'Waiting for the canonical decision analysis.');
