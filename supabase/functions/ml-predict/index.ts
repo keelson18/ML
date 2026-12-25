@@ -73,7 +73,7 @@ const TRAINING_LEARNING_RATE = 0.1;
 const MODEL_CACHE_TTL_MS = 60_000;
 const MODEL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const MODEL_RETRAIN_RETRY_MS = 6 * 60 * 60 * 1000;
-const MAX_ML_REQUEST_BYTES = 8_192;
+const MAX_ML_REQUEST_BYTES = 512 * 1024;
 
 class MarketDataServiceError extends Error {
   constructor(readonly status: number) {
@@ -447,7 +447,7 @@ Deno.serve(async (req: Request) => {
         console.warn(`[ml] unauthenticated prediction attempt from ${req.headers.get('x-forwarded-for') ?? 'unknown'}`);
         return jsonResponse({ error: 'Authentication required' }, 401, headers);
       }
-      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown; trainIfMissing?: unknown; expectedDataEnd?: unknown }>(req, MAX_ML_REQUEST_BYTES);
+      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown; trainIfMissing?: unknown; expectedCandles?: unknown }>(req, MAX_ML_REQUEST_BYTES);
       if (!parsedRequest.ok) return jsonResponse({ error: parsedRequest.status === 413 ? 'Request body is too large.' : 'A valid JSON request body is required.' }, parsedRequest.status, headers);
       if (!parsedRequest.value || typeof parsedRequest.value !== 'object' || Array.isArray(parsedRequest.value)) {
         return jsonResponse({ error: 'A valid JSON object is required.' }, 400, headers);
