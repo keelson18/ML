@@ -11,6 +11,8 @@ import { readJsonRequest, readJsonSafe } from "../../../shared/http.ts";
 import { resolveCorsOrigin } from "../../../shared/cors.ts";
 import { computeMlFeatures, type MlCandle } from "../../../shared/ml-features.ts";
 import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
+import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
+import type { Timeframe } from "../../../src/lib/types.ts";
 import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_V4, predictSoftmax, predictionMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
 import { calibratedExpectedMove, calibrateExpectedReturns, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
 
@@ -477,11 +479,18 @@ Deno.serve(async (req: Request) => {
       }
       if (!modelState) return jsonResponse({ error: 'A trained model is unavailable.' }, 503, headers);
       const { candles: providerCandles, provider, quoteCurrency, datasetId: providerDatasetId } = await fetchCandles(pair, timeframe, 1000, token);
-      const candles = expectedCandles === undefined ? providerCandles : expectedCandles as Candle[];
-      const inferenceDataEnd = candles.at(-1)?.time;
+      const candles = selectClosedCandles(providerCandles, timeframe as Timeframe, Date.now());
       const datasetId = await fingerprintCandleDataset(pair, timeframe, candles);
-      if (expectedCandles !== undefined && providerCandles.at(-1)?.time !== inferenceDataEnd) {
-        return jsonResponse({ error: 'Prediction candle boundary is not current in the provider feed.' }, 409, headers);
+      if (expectedCandles !== undefined) {
+        let requestedDatasetId: string;
+        try {
+          requestedDatasetId = await fingerprintCandleDataset(pair, timeframe, expectedCandles as Candle[]);
+        } catch {
+          return jsonResponse({ error: 'The supplied chart candle series is invalid.' }, 400, headers);
+        }
+        if (requestedDatasetId !== datasetId) {
+          return jsonResponse({ error: 'Prediction candle series does not match the verified provider chart dataset.' }, 409, headers);
+        }
       }
       const { features, valid } = computeFeatures(candles, true);
       if (!valid || features.length === 0) return jsonResponse({ error: 'Insufficient data' }, 422, headers);
