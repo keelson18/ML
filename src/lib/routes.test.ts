@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getInitialSidebarTab, pathForSidebarTab, sidebarTabFromPath } from './routes';
+import { getInitialSidebarTab, pathForSidebarTab, shouldOpenAdminWorkspaceOnInitialLoad, sidebarTabFromPath } from './routes';
 
 describe('authenticated workspace routing', () => {
   it('lands administrators in the separate admin workspace after sign-in', () => {
@@ -22,5 +22,20 @@ describe('authenticated workspace routing', () => {
     expect(pathForSidebarTab('charts')).toBe('/charts');
     expect(getInitialSidebarTab('/charts', 'user')).toBe('charts');
     expect(getInitialSidebarTab('/charts', 'admin')).toBe('charts');
+  });
+});
+
+
+describe('initial workspace handoff', () => {
+  it('opens the admin control centre for an administrator arriving at the app root', () => {
+    expect(shouldOpenAdminWorkspaceOnInitialLoad('/', 'admin')).toBe(true);
+    expect(shouldOpenAdminWorkspaceOnInitialLoad('/login', 'admin')).toBe(true);
+  });
+
+  it('does not override explicit trading workspace links or ordinary users', () => {
+    expect(shouldOpenAdminWorkspaceOnInitialLoad('/markets', 'admin')).toBe(false);
+    expect(shouldOpenAdminWorkspaceOnInitialLoad('/terminal', 'admin')).toBe(false);
+    expect(shouldOpenAdminWorkspaceOnInitialLoad('/', 'user')).toBe(false);
+    expect(shouldOpenAdminWorkspaceOnInitialLoad('/', null)).toBe(false);
   });
 });
