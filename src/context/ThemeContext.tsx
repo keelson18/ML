@@ -10,7 +10,7 @@ interface ThemeCtx {
   toggle: () => void;
 }
 
-const Ctx = createContext<ThemeCtx>({ theme: 'dark', syncError: null, toggle: () => {} });
+const Ctx = createContext<ThemeCtx>({ theme: 'light', syncError: null, toggle: () => {} });
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
@@ -19,7 +19,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       const saved = localStorage.getItem('qi-theme');
       if (saved === 'dark' || saved === 'light') return saved;
     } catch {
-      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      return 'light';
     }
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
