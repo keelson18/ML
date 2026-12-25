@@ -41,10 +41,10 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, ca
       <aside className="command-panel evidence-panel">
         <PanelTitle label="DECISION EVIDENCE" icon={<ShieldCheck className="h-3.5 w-3.5" />} />
         <div className="evidence-meter"><div><span>CONFIDENCE SCORE</span><strong className={confidence === null ? 'text-muted' : confidenceColor(confidence)}>{confidence === null ? 'UNAVAILABLE' : `${confidence.toFixed(1)}% · ${confidenceTier(confidence).toUpperCase()}`}</strong></div><small>{serverDecision ? 'Backend decision-engine score; not a calibrated probability.' : 'Waiting for authoritative backend analysis.'}</small></div>
-        {(serverDecision?.supportingEvidence ?? []).map((item, index) => <Meter key={`${item.source}-${index}`} label={item.source} value={Math.max(0, Math.min(100, Math.round((item.score ?? 0) * 100)))} detail={item.explanation} />)}
+        {(!candlesStale ? serverDecision?.supportingEvidence ?? [] : []).map((item, index) => <Meter key={`${item.source}-${index}`} label={item.source} value={Math.max(0, Math.min(100, Math.round((item.score ?? 0) * 100)))} detail={item.explanation} />)}
         {!serverDecision?.supportingEvidence?.length && <div className="command-empty compact">Backend decision evidence will appear after analysis.</div>}
-        {serverDecision?.contradictions?.length ? <div className="mt-3 border-t border-border/60 pt-3"><p className="text-xs font-semibold text-warning">Conflicting evidence</p><ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-muted">{serverDecision.contradictions.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul></div> : null}
-        {serverDecision?.decisionTrace && <details className="mt-3 border-t border-border/60 pt-3 text-xs">
+        {!candlesStale && serverDecision?.contradictions?.length ? <div className="mt-3 border-t border-border/60 pt-3"><p className="text-xs font-semibold text-warning">Conflicting evidence</p><ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-muted">{serverDecision.contradictions.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul></div> : null}
+        {!candlesStale && serverDecision?.decisionTrace && <details className="mt-3 border-t border-border/60 pt-3 text-xs">
           <summary className="cursor-pointer font-semibold">Decision trace</summary>
           <div className="mt-3 space-y-3 text-muted">
             <p>Context: {serverDecision.decisionTrace.marketContext.trend} trend, {serverDecision.decisionTrace.marketContext.volatility} volatility, {serverDecision.decisionTrace.marketContext.momentum} momentum; {serverDecision.decisionTrace.marketContext.regime} regime.</p>
