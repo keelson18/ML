@@ -62,6 +62,14 @@ describe('ML prediction service', () => {
     expect(JSON.parse(String(request.body))).toMatchObject({ pair: 'BTCUSD', timeframe: '1h', trainIfMissing: true, expectedCandles: candles });
   });
 
+  it('does not call inference when the chart series is shorter than the model lookback', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(fetchMLPrediction('BTCUSD', '1h', 'user-access-token', candles.slice(0, 209)))
+      .rejects.toMatchObject({ status: 422 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('rejects a prediction whose exact candle-series fingerprint differs', async () => {
     const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ ...(await prediction('BTCUSD', '1h')), dataset_id: 'sha256:wrong' }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
