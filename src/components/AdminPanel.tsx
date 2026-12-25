@@ -11,7 +11,7 @@ import SystemHealth from './Admin/SystemHealth';
 import { getSupportedProductMarkets } from '../lib/markets';
 import PopupSelect from './controls/PopupSelect';
 
-type AdminTab = 'health' | 'metrics' | 'users' | 'models' | 'cms' | 'logs' | 'markets' | 'events' | 'settings';
+export type AdminTab = 'health' | 'metrics' | 'users' | 'models' | 'cms' | 'logs' | 'markets' | 'events' | 'settings';
 
 const TABS: { key: AdminTab; label: string; icon: typeof Activity }[] = [
   { key: 'health', label: 'System Health', icon: Activity },
@@ -25,13 +25,21 @@ const TABS: { key: AdminTab; label: string; icon: typeof Activity }[] = [
   { key: 'settings', label: 'Settings', icon: Settings },
 ];
 
-export default function AdminPanel() {
-  const [activeTab, setActiveTab] = useState<AdminTab>('health');
+interface AdminPanelProps {
+  activeTab?: AdminTab;
+  onActiveTabChange?: (tab: AdminTab) => void;
+  navigationMode?: 'tabs' | 'external';
+}
+
+export default function AdminPanel({ activeTab: controlledTab, onActiveTabChange, navigationMode = 'tabs' }: AdminPanelProps) {
+  const [internalTab, setInternalTab] = useState<AdminTab>('health');
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = onActiveTabChange ?? setInternalTab;
 
   return (
     <AdminRoute>
-      <div className="admin-shell bg-surface border border-border rounded-xl overflow-hidden">
-        <header className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 border-b border-border bg-gradient-to-r from-primary/5 via-surface to-surface">
+      <div className={navigationMode === 'external' ? 'min-w-0' : 'admin-shell bg-surface border border-border rounded-xl overflow-hidden'}>
+        {navigationMode !== 'external' && <header className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 border-b border-border bg-gradient-to-r from-primary/5 via-surface to-surface">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-primary/15 flex items-center justify-center">
               <Shield className="w-5 h-5 text-primary" />
@@ -45,9 +53,9 @@ export default function AdminPanel() {
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-2 rounded-full border border-border bg-bg px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted">Informational signals only</span>
           </div>
-        </header>
+        </header>}
 
-        <div role="tablist" aria-label="Admin sections" className="flex overflow-x-auto border-b border-border bg-bg/50">
+        {navigationMode !== 'external' && <div role="tablist" aria-label="Admin sections" className="flex overflow-x-auto border-b border-border bg-bg/50">
           {TABS.map((tab) => {
             const Icon = tab.icon;
             return (
@@ -81,7 +89,7 @@ export default function AdminPanel() {
               </button>
             );
           })}
-        </div>
+        </div>}
 
         <div id="admin-tab-panel" role="tabpanel" aria-labelledby={`admin-tab-${activeTab}`} tabIndex={0} className="p-4 md:p-6 min-h-[420px]">
           {activeTab === 'health' && <SystemHealth />}
