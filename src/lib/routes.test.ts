@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getInitialSidebarTab } from './routes';
+import { getInitialSidebarTab, pathForSidebarTab, sidebarTabFromPath } from './routes';
 
 describe('authenticated workspace routing', () => {
   it('lands administrators in the separate admin workspace after sign-in', () => {
@@ -15,5 +15,12 @@ describe('authenticated workspace routing', () => {
   it('does not initialize admin-only routes for ordinary users', () => {
     expect(getInitialSidebarTab('/admin', 'user')).toBe('dashboard');
     expect(getInitialSidebarTab('/ai-learning', 'user')).toBe('dashboard');
+  });
+
+  it('resolves the dedicated charts route for desktop and mobile navigation', () => {
+    expect(sidebarTabFromPath('/charts')).toBe('charts');
+    expect(pathForSidebarTab('charts')).toBe('/charts');
+    expect(getInitialSidebarTab('/charts', 'user')).toBe('charts');
+    expect(getInitialSidebarTab('/charts', 'admin')).toBe('charts');
   });
 });
