@@ -6,8 +6,6 @@ import { movingAverageOverlay, type ChartOverlay } from '../price-chart-overlays
 import { resolveThemeColors } from '../price-chart-colors';
 import { MarketSymbolSelect, MarketTypeSelect, TimeframeSelect } from '../controls/MarketControls';
 
-type MarketDataStatus = 'LIVE' | 'DELAYED' | 'END_OF_DAY' | 'HISTORICAL' | 'MARKET CLOSED' | 'OFFLINE';
-
 interface Props {
   symbol: string;
   marketType: MarketType;
@@ -17,8 +15,6 @@ interface Props {
   candles: Candle[];
   loading: boolean;
   error: string | null;
-  stale: boolean;
-  marketDataStatus: MarketDataStatus;
   lastUpdateAt: number | null;
   onMarketTypeChange: (marketType: MarketType) => void;
   onSymbolChange: (symbol: string) => void;
