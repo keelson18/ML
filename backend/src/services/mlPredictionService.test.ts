@@ -27,7 +27,7 @@ function prediction(pair: string, timeframe: string) {
     model_version: 'model-v1', training_dataset_id: 'train-dataset-v1',
     feature_snapshot: { return1: -0.01, rsi14: 0.3 },
     confidence: 'low', edge_status: 'candidate',
-    dataset_id: 'live-dataset-v1', data_fetched_at: Date.now(),
+    dataset_id: 'live-dataset-v1', data_end: 1_800_000_000, data_fetched_at: Date.now(),
     prediction_timestamp: new Date().toISOString(),
   };
 }
@@ -49,11 +49,18 @@ describe('ML prediction service', () => {
   it('requests authenticated predictions with first-use training enabled and validates model lineage', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(prediction('BTCUSD', '1h')), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
-    const result = await fetchMLPrediction('BTCUSD', '1h', 'user-access-token');
+    const result = await fetchMLPrediction('BTCUSD', '1h', 'user-access-token', 1_800_000_000);
     expect(result).toMatchObject({ pair: 'BTCUSD', prediction: 'SELL', directional_probability: 0.7 });
     const request = fetchMock.mock.calls[0]![1] as RequestInit;
     expect(request.headers).toMatchObject({ Authorization: 'Bearer user-access-token', apikey: 'test-anon-key' });
-    expect(JSON.parse(String(request.body))).toMatchObject({ pair: 'BTCUSD', timeframe: '1h', trainIfMissing: true });
+    expect(JSON.parse(String(request.body))).toMatchObject({ pair: 'BTCUSD', timeframe: '1h', trainIfMissing: true, expectedDataEnd: 1_800_000_000 });
+  });
+
+  it('rejects predictions computed from a different last closed candle', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(prediction('BTCUSD', '1h')), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(fetchMLPrediction('BTCUSD', '1h', 'user-access-token', 1_800_000_001))
+      .rejects.toMatchObject({ status: 409 });
   });
 
   it('rejects mismatched prediction symbols instead of passing them into the decision engine', async () => {
