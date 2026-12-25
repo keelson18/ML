@@ -30,7 +30,7 @@ async function prediction(overrides: Record<string, unknown> = {}) {
     confidence: 'high' as const,
     edge_status: 'approved' as const,
     dataset_id: await fingerprintCandleDataset('BTCUSD', '1h', baseContext.candles),
-    data_end: 1_800_000_000,
+    data_end: baseContext.candles.at(-1)!.time,
     data_fetched_at: Date.now(),
     prediction_timestamp: new Date().toISOString(),
     ...overrides,
@@ -50,6 +50,7 @@ describe('ML intelligence engine', () => {
   it('uses directional confidence for bearish predictions rather than raw P(up)', async () => {
     const result = mlIntelligenceEngine.analyze({
       ...baseContext,
+      datasetId: await fingerprintCandleDataset('BTCUSD', '1h', baseContext.candles),
       prediction: await prediction({ prediction: 'SELL', probability: 0.7, probabilities: { buy: 0.1, sell: 0.7, no_trade: 0.2 }, directional_probability: 0.7 }),
     });
     expect(result.result.usable).toBe(true);
