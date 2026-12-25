@@ -12,6 +12,7 @@ interface Props {
 const NAV_ITEMS: { key: SidebarTab; label: string; icon: typeof Activity; adminOnly?: boolean }[] = [
   { key: 'dashboard', label: 'Dashboard', icon: Activity },
   { key: 'markets', label: 'Markets', icon: BarChart3 },
+  { key: 'charts', label: 'Charts', icon: TrendingUp },
   { key: 'terminal', label: 'Trading Terminal', icon: TrendingUp },
   { key: 'ai-analysis', label: 'Signal Intelligence', icon: Brain },
   { key: 'strategies', label: 'Strategies', icon: Zap },
@@ -24,7 +25,7 @@ const NAV_ITEMS: { key: SidebarTab; label: string; icon: typeof Activity; adminO
 ];
 
 const NAV_GROUPS = [
-  { label: 'Operate', keys: ['dashboard', 'markets', 'terminal', 'watchlists'] as SidebarTab[] },
+  { label: 'Operate', keys: ['dashboard', 'markets', 'charts', 'terminal', 'watchlists'] as SidebarTab[] },
   { label: 'Research', keys: ['ai-analysis', 'strategies', 'backtesting', 'news', 'ai-learning'] as SidebarTab[] },
   { label: 'Control', keys: ['admin', 'settings'] as SidebarTab[] },
 ];
@@ -49,7 +50,6 @@ export default function Sidebar({ activeTab, onTabChange, isAdmin }: Props) {
           })}
         </div>)}
       </nav>
-
     </aside>
   );
 }
