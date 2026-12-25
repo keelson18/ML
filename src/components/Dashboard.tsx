@@ -323,8 +323,6 @@ export default function Dashboard() {
     return ((last - first) / first) * 100;
   }, [candles]);
 
-  const priceState = marketDataStatus === 'MARKET CLOSED' ? 'MARKET CLOSED'
-    : dataError || dataStale ? 'OFFLINE' : marketDataStatus;
   const lastUpdateLabel = lastUpdateAt ? new Date(lastUpdateAt).toLocaleString() : 'not available';
 
   const renderContent = () => {
@@ -348,7 +346,7 @@ export default function Dashboard() {
               {/* Resolve the panel by its current timeframe because panel selections can change. */}
               {MULTI_TIMEFRAME_ANALYSIS_PANELS.map(({ timeframe: frame, label }) => <button key={frame} type="button" onClick={() => document.querySelector<HTMLElement>(`[data-timeframe="${frame}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })} aria-label={`Show ${label} chart`} className="rounded px-2 py-1 text-xs font-medium text-muted hover:bg-bg hover:text-text">{label}</button>)}
             </div>
-            <span className="text-lg font-semibold tabular-nums ml-auto text-text flex items-center gap-2">{formatMarketPrice(symbol, livePrice)}<span className="dashboard-price-state" role="status" title={`Last update: ${lastUpdateLabel}`}>{priceState}</span></span>
+            <span className="text-lg font-semibold tabular-nums ml-auto text-text flex items-center gap-2">{formatMarketPrice(symbol, livePrice)}</span>
           </div>
           <div className="terminal-chart-frame bg-surface border border-border rounded-xl overflow-hidden relative">
           <MultiTimeframeTerminal symbol={symbol} theme={theme} />
@@ -363,12 +361,12 @@ export default function Dashboard() {
           <div className="dashboard-title">
             <span className="dashboard-eyebrow"><Activity className="w-3.5 h-3.5" /> Market overview</span>
             <h1>Dashboard</h1>
-            <p>Real-time market context, autonomous decisions, and signal confidence.</p>
+            <p>Market context, strategy analysis, and signal confidence.</p>
           </div>
           <div className="dashboard-market-price">
             <span className="dashboard-price-label">{symbol} <span>·</span> {timeframe}</span>
             <strong>{formatMarketPrice(symbol, livePrice)}</strong>
-            <span className="dashboard-price-state" role="status" title={`Last update: ${lastUpdateLabel}`}>{priceState} · {lastUpdateLabel}</span>
+            <span className="dashboard-price-state" title={`Last update: ${lastUpdateLabel}`}>Updated {lastUpdateLabel}</span>
             <div className="dashboard-price-change">
               {priceChange !== null && <span className={priceChange >= 0 ? 'is-positive' : 'is-negative'}>
                 {priceChange >= 0 ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
@@ -391,7 +389,7 @@ export default function Dashboard() {
 
         {dataError && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning" role="alert">
-            <span>Market data unavailable: {dataError}{candles.length > 0 && ' Showing last good candles (stale).'}</span>
+            <span>Market data unavailable: {dataError}{candles.length > 0 && ' Showing the last available candles.'}</span>
             <button type="button" onClick={() => setReloadKey((key) => key + 1)} className="rounded border border-warning/40 px-2 py-1 font-medium hover:bg-warning/10">Retry</button>
           </div>
         )}
