@@ -22,3 +22,15 @@ export function sidebarTabFromPath(pathname: string): SidebarTab {
 export function pathForSidebarTab(tab: SidebarTab): string {
   return SIDEBAR_PATHS[tab];
 }
+
+/**
+ * Resolve the first authenticated workspace. Administrators land in the separate
+ * control centre after sign-in, while direct links to ordinary user pages remain usable.
+ * Non-admin users cannot initialize an admin-only route.
+ */
+export function getInitialSidebarTab(pathname: string, role?: string | null): SidebarTab {
+  const requested = sidebarTabFromPath(pathname);
+  if ((requested === 'admin' || requested === 'ai-learning') && role !== 'admin') return 'dashboard';
+  if (role === 'admin' && (pathname === '/' || pathname === '/login')) return 'admin';
+  return requested;
+}
