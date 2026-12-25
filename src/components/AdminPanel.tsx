@@ -91,7 +91,7 @@ export default function AdminPanel({ activeTab: controlledTab, onActiveTabChange
           })}
         </div>}
 
-        <div id="admin-tab-panel" role="tabpanel" aria-labelledby={`admin-tab-${activeTab}`} tabIndex={0} className="p-4 md:p-6 min-h-[420px]">
+        <div id="admin-tab-panel" role="tabpanel" aria-labelledby={navigationMode === 'tabs' ? `admin-tab-${activeTab}` : undefined} aria-label={navigationMode === 'external' ? 'Administration section' : undefined} tabIndex={0} className="p-4 md:p-6 min-h-[420px]">
           {activeTab === 'health' && <SystemHealth />}
           {activeTab === 'metrics' && <SystemMetrics />}
           {activeTab === 'users' && <UserManagement />}
