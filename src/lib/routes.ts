@@ -31,7 +31,7 @@ export function pathForSidebarTab(tab: SidebarTab): string {
  */
 export function getInitialSidebarTab(pathname: string, role?: string | null): SidebarTab {
   const requested = sidebarTabFromPath(pathname);
-  if ((requested === 'admin' || requested === 'ai-learning') && role !== 'admin') return 'dashboard';
+  if ((requested === 'admin' || requested === 'ai-learning' || requested === 'backtesting') && role !== 'admin') return 'dashboard';
   if (role === 'admin' && (pathname === '/' || pathname === '/login')) return 'admin';
   return requested;
 }
