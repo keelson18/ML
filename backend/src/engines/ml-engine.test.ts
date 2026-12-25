@@ -5,7 +5,7 @@ const baseContext = {
   inputContextId: 'ctx-1',
   symbol: 'BTCUSD',
   timeframe: '1h' as const,
-  candles: [],
+  candles: [{ time: 1_800_000_000, open: 100, high: 101, low: 99, close: 100, volume: 10 }],
   datasetId: 'dataset-1',
   featureSnapshot: { candleCount: 100 },
 };
@@ -29,6 +29,7 @@ function prediction(overrides: Record<string, unknown> = {}) {
     confidence: 'high' as const,
     edge_status: 'approved' as const,
     dataset_id: 'dataset-1',
+    data_end: 1_800_000_000,
     data_fetched_at: Date.now(),
     prediction_timestamp: new Date().toISOString(),
     ...overrides,
