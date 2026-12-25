@@ -12,6 +12,11 @@ describe('authenticated workspace routing', () => {
     expect(getInitialSidebarTab('/terminal', 'admin')).toBe('terminal');
   });
 
+  it('keeps AI Learning inside the separate admin workspace', () => {
+    expect(getInitialSidebarTab('/ai-learning', 'admin')).toBe('ai-learning');
+    expect(getInitialSidebarTab('/ai-learning', 'user')).toBe('dashboard');
+  });
+
   it('does not initialize admin-only routes for ordinary users', () => {
     expect(getInitialSidebarTab('/admin', 'user')).toBe('dashboard');
     expect(getInitialSidebarTab('/ai-learning', 'user')).toBe('dashboard');
