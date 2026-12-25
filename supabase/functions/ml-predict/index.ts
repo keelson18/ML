@@ -14,7 +14,7 @@ import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
 import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
 import type { Timeframe } from "../../../src/lib/types.ts";
 import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_V4, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, trainSoftmax, type TemperatureCalibration } from "../../../shared/ml-multiclass.ts";
-import { calibratedExpectedMove, calibrateExpectedReturns, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
+import { calibratedExpectedMove, calibrateExpectedReturns, compareWithBaseline, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
 
 function corsHeaders(origin: string | undefined): Record<string, string> {
   return {
@@ -681,29 +681,8 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
   const testPredictions = testProbabilities.map((probabilities) => probabilities.indexOf(Math.max(...probabilities)));
   const testMetrics = predictionMetrics(testPredictions, test.y);
   const baselinePredictions = test.x.map((features) => features[0]! > 0 ? 2 : features[0]! < 0 ? 0 : 1);
-  let modelWins = 0;
-  let baselineWins = 0;
-  testPredictions.forEach((prediction, index) => {
-    const modelCorrect = prediction === test.y[index];
-    const baselineCorrect = baselinePredictions[index] === test.y[index];
-    if (modelCorrect && !baselineCorrect) modelWins += 1;
-    if (baselineCorrect && !modelCorrect) baselineWins += 1;
-  });
-  const discordantPairs = modelWins + baselineWins;
-  const modelWinsLowerBound = discordantPairs === 0 ? 0 : modelWins / discordantPairs;
   const baselineAccuracy = baselinePredictions.filter((prediction, index) => prediction === test.y[index]).length / testPredictions.length;
-  const comparison: PairedBaselineComparison = {
-    modelWins,
-    baselineWins,
-    discordantPairs,
-    modelAccuracy: testMetrics.accuracy,
-    baselineAccuracy,
-    modelWinsLowerBound,
-    beatsBaseline: testMetrics.samples >= 100
-      && discordantPairs >= 20
-      && modelWinsLowerBound > 0.55
-      && testMetrics.accuracy > baselineAccuracy,
-  };
+  const comparison = compareWithBaseline(testPredictions, baselinePredictions, test.y, 100, 20);
   const noEdge = !comparison.beatsBaseline;
   const trainedAt = new Date().toISOString();
   const version = `${trainedAt.replace(/[-:.TZ]/g, '')}-${crypto.randomUUID()}`;
