@@ -10,7 +10,7 @@ interface ThemeCtx {
   toggle: () => void;
 }
 
-const Ctx = createContext<ThemeCtx>({ theme: 'light', syncError: null, toggle: () => {} });
+const Ctx = createContext<ThemeCtx>({ theme: 'dark', syncError: null, toggle: () => {} });
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
@@ -19,9 +19,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       const saved = localStorage.getItem('qi-theme');
       if (saved === 'dark' || saved === 'light') return saved;
     } catch {
-      return 'light';
+      return 'dark';
     }
-    return 'light';
+    return 'dark';
   });
 
   const [syncError, setSyncError] = useState<string | null>(null);
