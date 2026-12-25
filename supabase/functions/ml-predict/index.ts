@@ -10,6 +10,7 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.5
 import { readJsonRequest, readJsonSafe } from "../../../shared/http.ts";
 import { resolveCorsOrigin } from "../../../shared/cors.ts";
 import { computeMlFeatures, type MlCandle } from "../../../shared/ml-features.ts";
+import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
 import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_V4, predictSoftmax, predictionMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
 import { calibratedExpectedMove, calibrateExpectedReturns, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
 
@@ -451,11 +452,11 @@ Deno.serve(async (req: Request) => {
       if (!parsedRequest.value || typeof parsedRequest.value !== 'object' || Array.isArray(parsedRequest.value)) {
         return jsonResponse({ error: 'A valid JSON object is required.' }, 400, headers);
       }
-      const { pair, timeframe, trainIfMissing } = parsedRequest.value;
+      const { pair, timeframe, trainIfMissing, expectedCandles } = parsedRequest.value;
       if (typeof pair !== 'string' || !/^[A-Z0-9]{2,20}$/.test(pair)
         || typeof timeframe !== 'string' || !['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'].includes(timeframe)
         || (trainIfMissing !== undefined && typeof trainIfMissing !== 'boolean')
-        || (expectedDataEnd !== undefined && (!Number.isSafeInteger(expectedDataEnd) || Number(expectedDataEnd) <= 0))) {
+        || (expectedCandles !== undefined && (!Array.isArray(expectedCandles) || expectedCandles.length < 60 || expectedCandles.length > 1000))) {
         return jsonResponse({ error: 'A valid pair, timeframe and optional training flag are required' }, 400, headers);
       }
       const allowTraining = trainIfMissing !== false;
@@ -475,10 +476,12 @@ Deno.serve(async (req: Request) => {
         modelStates.set(modelKey(pair, timeframe), modelState);
       }
       if (!modelState) return jsonResponse({ error: 'A trained model is unavailable.' }, 503, headers);
-      const { candles, provider, quoteCurrency, datasetId } = await fetchCandles(pair, timeframe, 1000, token);
+      const { candles: providerCandles, provider, quoteCurrency, datasetId: providerDatasetId } = await fetchCandles(pair, timeframe, 1000, token);
+      const candles = expectedCandles === undefined ? providerCandles : expectedCandles as Candle[];
       const inferenceDataEnd = candles.at(-1)?.time;
-      if (expectedDataEnd !== undefined && inferenceDataEnd !== expectedDataEnd) {
-        return jsonResponse({ error: 'Prediction data does not match the requested chart candle boundary.' }, 409, headers);
+      const datasetId = await fingerprintCandleDataset(pair, timeframe, candles);
+      if (expectedCandles !== undefined && providerCandles.at(-1)?.time !== inferenceDataEnd) {
+        return jsonResponse({ error: 'Prediction candle boundary is not current in the provider feed.' }, 409, headers);
       }
       const { features, valid } = computeFeatures(candles, true);
       if (!valid || features.length === 0) return jsonResponse({ error: 'Insufficient data' }, 422, headers);
@@ -522,6 +525,7 @@ Deno.serve(async (req: Request) => {
         dataProvider: provider,
         quoteCurrency,
         dataset_id: datasetId,
+        provider_dataset_id: providerDatasetId,
         feature_snapshot: Object.fromEntries(FEATURE_NAMES.map((name, index) => [name, last[index]!])),
         data_end: candles.at(-1)?.time,
         data_fetched_at: Date.now(),
