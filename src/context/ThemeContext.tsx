@@ -21,7 +21,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     } catch {
       return 'light';
     }
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    return 'light';
   });
 
   const [syncError, setSyncError] = useState<string | null>(null);
