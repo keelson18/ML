@@ -175,7 +175,7 @@ export default function Dashboard() {
   useEffect(() => { candlesRef.current = candles; }, [candles]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || sidebarTab === 'admin') return;
     let active = true;
     void Promise.allSettled([fetchMarketAvailability(), fetchBinanceUsMarkets()]).then(([availabilityResult, discoveryResult]) => {
       if (!active) return;
@@ -189,10 +189,11 @@ export default function Dashboard() {
         : current);
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [user, marketType]);
+  }, [user, marketType, sidebarTab]);
 
   // Load historical candles + subscribe to live kline stream
   useEffect(() => {
+    if (sidebarTab === 'admin') return;
     let disposed = false;
     const cacheKey = `${symbol}:${timeframe}`;
     const cached = candleCacheRef.current.get(cacheKey);
@@ -283,10 +284,15 @@ export default function Dashboard() {
       unsub();
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [dataProvider, symbol, timeframe, reloadKey]);
+  }, [dataProvider, symbol, timeframe, reloadKey, sidebarTab]);
 
   useEffect(() => {
     let cancelled = false;
+    if (sidebarTab === 'admin') {
+      setServerDecisionContext(null);
+      setServerDecisionError(null);
+      return () => { cancelled = true; };
+    }
     setServerDecisionContext(null);
     setServerDecisionError(null);
     if (loading || decisionCandles.length < 60) return () => { cancelled = true; };
@@ -299,7 +305,7 @@ export default function Dashboard() {
       .then((decision) => { if (!cancelled && revision === seriesRevisionRef.current) { setServerDecisionContext(decision ? { symbol, timeframe, candleTime: decision.candleTime ?? decisionCandles.at(-1)!.time, decision } : null); setServerDecisionError(decision ? null : 'Decision service returned no result.'); } })
       .catch((error) => { if (!cancelled) { setServerDecisionContext(null); setServerDecisionError(error instanceof Error ? error.message : 'Decision analysis failed.'); } });
     return () => { cancelled = true; };
-  }, [decisionCandles, symbol, timeframe, loading, seriesRevision, dataProvider]);
+  }, [decisionCandles, symbol, timeframe, loading, seriesRevision, dataProvider, sidebarTab]);
 
   const signals = useMemo(() => {
     if (decisionCandles.length < 60) return [] as Signal[];
