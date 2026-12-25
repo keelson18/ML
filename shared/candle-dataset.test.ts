@@ -31,6 +31,15 @@ describe('candle dataset fingerprint', () => {
     expect(await fingerprintCandleDataset('BTCUSD', '4h', candles)).not.toBe(original);
   });
 
+  it('includes explicit candle close times in the dataset identity', async () => {
+    const withCloseTime = candles.map((candle) => ({ ...candle, closeTime: candle.time + 3599 }));
+    const changedCloseTime = withCloseTime.map((candle, index) => index === 10 ? { ...candle, closeTime: candle.closeTime + 1 } : candle);
+    expect(await fingerprintCandleDataset('BTCUSD', '1h', changedCloseTime))
+      .not.toBe(await fingerprintCandleDataset('BTCUSD', '1h', withCloseTime));
+    const invalid = withCloseTime.map((candle, index) => index === 10 ? { ...candle, closeTime: candle.time } : candle);
+    await expect(fingerprintCandleDataset('BTCUSD', '1h', invalid)).rejects.toThrow();
+  });
+
   it('rejects malformed and incomplete series', async () => {
     await expect(fingerprintCandleDataset('BTCUSD', '1h', candles.slice(0, 59))).rejects.toThrow();
     const malformed = candles.map((candle, index) => index === 10 ? { ...candle, high: 90 } : candle);
