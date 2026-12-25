@@ -47,7 +47,8 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
       prediction
       && prediction.pair === context.symbol
       && prediction.timeframe === context.timeframe
-      && prediction.dataset_id === context.datasetId,
+      && prediction.dataset_id === context.datasetId
+      && prediction.data_end === context.candles.at(-1)?.time,
     );
     const predictionAgeMs = prediction?.prediction_timestamp
       ? Date.now() - Date.parse(prediction.prediction_timestamp)
