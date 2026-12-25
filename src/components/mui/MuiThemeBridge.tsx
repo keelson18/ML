@@ -17,7 +17,7 @@ export function MuiThemeBridge({ children }: { children: ReactNode }) {
       text: { primary: 'rgb(var(--text))', secondary: 'rgb(var(--muted))' },
       divider: 'rgb(var(--border))',
     },
-    typography: { fontFamily: 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif', fontSize: 12 },
+    typography: { fontFamily: '"Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', fontSize: 14, button: { textTransform: 'none', fontWeight: 600 } },
     shape: { borderRadius: 8 },
     components: {
       MuiDataGrid: {
@@ -26,10 +26,10 @@ export function MuiThemeBridge({ children }: { children: ReactNode }) {
             borderColor: 'rgb(var(--border))',
             color: 'rgb(var(--text))',
             backgroundColor: 'rgb(var(--surface))',
-            fontSize: 11,
+            fontSize: 13,
             fontFamily: 'inherit',
             '& .MuiDataGrid-columnHeaders': { backgroundColor: 'rgb(var(--surface))', borderColor: 'rgb(var(--border))' },
-            '& .MuiDataGrid-columnHeaderTitle': { fontWeight: 600, fontSize: 11 },
+            '& .MuiDataGrid-columnHeaderTitle': { fontWeight: 600, fontSize: 13 },
             '& .MuiDataGrid-cell': { borderColor: 'rgb(var(--border) / 0.7)', fontSize: 11 },
             '& .MuiDataGrid-footerContainer': { borderColor: 'rgb(var(--border))' },
             '& .MuiDataGrid-row:hover': { backgroundColor: 'rgb(var(--accent))' },
