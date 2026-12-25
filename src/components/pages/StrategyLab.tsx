@@ -9,6 +9,7 @@ interface Props {
   signals: Signal[];
   candles: Candle[];
   timeframe: Timeframe;
+  dataVerified?: boolean;
 }
 
 const ICONS = {
@@ -22,7 +23,7 @@ const ICONS = {
   adaptive: Zap,
 } as const;
 
-export default function StrategyLab({ signals, candles, timeframe }: Props) {
+export default function StrategyLab({ signals, candles, timeframe, dataVerified = true }: Props) {
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'ready' | 'signals'>('all');
   const [search, setSearch] = useState('');
@@ -40,8 +41,8 @@ export default function StrategyLab({ signals, candles, timeframe }: Props) {
   const visibleStrategies = availability.filter(({ strategy, eligible }) => {
     const matchesCategory = categoryFilter === 'all' || strategy.category === categoryFilter;
     const matchesAvailability = availabilityFilter === 'all'
-      || (availabilityFilter === 'ready' && eligible)
-      || (availabilityFilter === 'signals' && (signalsById.get(strategy.id) ?? []).some((signal) => signal.side !== 'neutral'));
+      || (availabilityFilter === 'ready' && eligible && dataVerified)
+      || (availabilityFilter === 'signals' && dataVerified && (signalsById.get(strategy.id) ?? []).some((signal) => signal.side !== 'neutral'));
     const matchesSearch = !normalizedSearch || `${strategy.name} ${strategy.description} ${strategy.type} ${strategy.category} ${strategy.id}`.toLowerCase().includes(normalizedSearch);
     return matchesCategory && matchesAvailability && matchesSearch;
   });
@@ -53,7 +54,8 @@ export default function StrategyLab({ signals, candles, timeframe }: Props) {
           <div className="page-eyebrow"><Zap className="w-3.5 h-3.5" /> Research workspace</div>
           <h1>Strategy Library</h1>
           <p>Browse executable rule definitions and current triggers from the active {timeframe} candle set. Signals show rule conditions, not calibrated probabilities or performance. Pattern detections remain evidence, not executable strategies.</p>
-          <p className="mt-2 text-xs text-warning">Diagnostics use boundary-closed candles. This browser view does not verify provider provenance or feed freshness and cannot authorize an entry.</p>
+          <p className="mt-2 text-xs text-muted">Diagnostics use boundary-closed candles. Rule triggers are research evidence, not calibrated probabilities or executable trade instructions.</p>
+          {!dataVerified && <p role="alert" className="mt-3 rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">Analysis paused. Current rule triggers and pattern evidence are hidden until market data can be verified.</p>}
         </div>
         <div className="text-xs text-muted">{candles.length} candles loaded</div>
       </div>
@@ -92,13 +94,13 @@ export default function StrategyLab({ signals, candles, timeframe }: Props) {
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-3">
                             <div className="text-sm font-medium">{strategy.name}</div>
-                            <span className={`text-xs font-medium ${eligible ? 'text-success' : 'text-muted'}`}>{eligible ? 'READY' : 'UNAVAILABLE'}</span>
+                            <span className={`text-xs font-medium ${!dataVerified ? 'text-warning' : eligible ? 'text-success' : 'text-muted'}`}>{!dataVerified ? 'PAUSED' : eligible ? 'READY' : 'UNAVAILABLE'}</span>
                           </div>
                           <div className="text-xs text-muted mt-1">{strategy.type} · v{strategy.version} · min {strategy.minCandles} candles{strategy.requiresVolume ? ' · volume required' : ''}</div>
                         </div>
                       </div>
                       <p className="text-xs text-muted mt-3 mb-3">{strategy.description}</p>
-                      {activeSignals.length > 0 ? (
+                      {!dataVerified ? <div className="text-xs text-muted">Rule evaluation is withheld until the market feed is verified.</div> : activeSignals.length > 0 ? (
                         <div className="space-y-1">
                           {activeSignals.slice(0, 3).map((signal, index) => <div key={`${signal.strategyId}-${index}`} className="flex items-center gap-2 text-xs"><span className={`w-2 h-2 rounded-full ${signal.side === 'buy' ? 'bg-success' : 'bg-danger'}`} /><span className="flex-1 truncate text-muted">{signal.reason}</span><span className="uppercase text-xs">{signal.side}</span></div>)}
                         </div>
@@ -115,8 +117,8 @@ export default function StrategyLab({ signals, candles, timeframe }: Props) {
 
       <div className="bg-surface border border-border rounded-xl p-4">
         <h2 className="text-xs font-medium text-muted mb-3">Evidence sources</h2>
-        <div className="flex flex-wrap gap-2 text-xs text-muted">{signals.filter((signal) => !signal.strategyId).map((signal, index) => <span key={`${signal.strategy}-${index}`} className="px-2 py-1 rounded bg-bg border border-border">{signal.strategy}</span>)}</div>
-        {!signals.some((signal) => !signal.strategyId) && <div className="text-xs text-muted">No pattern evidence detected on the active candle set.</div>}
+        <div className="flex flex-wrap gap-2 text-xs text-muted">{(dataVerified ? signals.filter((signal) => !signal.strategyId) : []).map((signal, index) => <span key={`${signal.strategy}-${index}`} className="px-2 py-1 rounded bg-bg border border-border">{signal.strategy}</span>)}</div>
+        {!dataVerified ? <div className="text-xs text-muted">Pattern evidence is hidden while market data is unverified.</div> : !signals.some((signal) => !signal.strategyId) && <div className="text-xs text-muted">No pattern evidence detected on the active candle set.</div>}
       </div>
     </div>
   );
