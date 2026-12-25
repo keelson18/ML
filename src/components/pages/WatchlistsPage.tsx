@@ -56,7 +56,7 @@ export default function WatchlistsPage({ userId }: Props) {
     }
   }, [userId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return () => { loadRequestId.current += 1; }; }, [load]);
 
   const loadQuotes = useCallback(async () => {
     const requestId = ++quoteRequestId.current;
@@ -98,7 +98,7 @@ export default function WatchlistsPage({ userId }: Props) {
     .sort((left, right) => (sortAscending ? 1 : -1) * left.symbol.localeCompare(right.symbol));
   const displayedSymbols = [...symbols].sort((left, right) => (sortAscending ? 1 : -1) * left.localeCompare(right));
 
-  useEffect(() => { void loadQuotes(); }, [loadQuotes]);
+  useEffect(() => { void loadQuotes(); return () => { quoteRequestId.current += 1; }; }, [loadQuotes]);
 
   const saveSymbols = async (next: string[]) => {
     if (!userId) return;
