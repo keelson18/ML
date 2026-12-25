@@ -216,6 +216,7 @@ interface StoredModelArtifact {
   calibration_sample_count: unknown;
   calibration_nll_before: unknown;
   calibration_nll_after: unknown;
+  cost_assumptions: unknown;
 }
 
 function numberArray(value: unknown): number[] | undefined {
@@ -306,7 +307,15 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     || typeof row.approval_state !== 'string' || !['candidate', 'approved', 'rejected', 'no_edge'].includes(row.approval_state)
     || typeof row.calibrated !== 'boolean'
     || typeof row.probability_temperature !== 'number' || !Number.isFinite(row.probability_temperature) || row.probability_temperature <= 0
-    || (row.calibrated && (typeof row.calibration_method !== 'string' || typeof row.calibration_sample_count !== 'number' || row.calibration_sample_count < 100))
+    || (row.calibrated && (typeof row.calibration_method !== 'string' || row.calibration_method.length === 0 || typeof row.calibration_sample_count !== 'number' || row.calibration_sample_count < 100))
+    || (row.approval_state === 'approved' && (() => {
+      const costs = row.cost_assumptions && typeof row.cost_assumptions === 'object' ? row.cost_assumptions as Record<string, unknown> : null;
+      const netReturn = (row.test_metrics as Record<string, unknown> | null)?.expectedNetReturnPct;
+      return !row.calibrated || row.no_edge || !baselineComparison.beatsBaseline
+        || !costs || costs.status !== 'verified'
+        || ['spread', 'fee', 'slippage'].some((key) => typeof costs[key] !== 'number' || !Number.isFinite(costs[key]) || Number(costs[key]) < 0)
+        || typeof netReturn !== 'number' || !Number.isFinite(netReturn) || netReturn <= 0;
+    })())
     || !trainingDatasetId
     || !Number.isFinite(dataStart) || !Number.isFinite(dataEnd) || dataEnd < dataStart
     || typeof row.trained_at !== 'string') throw new Error('Persisted ML model artifact failed schema validation.');
