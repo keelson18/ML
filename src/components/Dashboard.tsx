@@ -20,7 +20,7 @@ import { Button } from './ui';
 
 
 
-const AdminPanel = lazy(() => import('./AdminPanel'));
+const AdminWorkspace = lazy(() => import('./AdminWorkspace'));
 const MultiTimeframeTerminal = lazy(() => import('./MultiTimeframeTerminal'));
 const MarketsPage = lazy(() => import('./pages/MarketsPage'));
 const SignalIntelligence = lazy(() => import('./pages/SignalIntelligence'));
@@ -46,7 +46,7 @@ type MarketDataStatus = 'LIVE' | 'DELAYED' | 'END_OF_DAY' | 'HISTORICAL' | 'MARK
 export default function Dashboard() {
   const { user, profile, signOut } = useAuth();
   const { theme, toggle } = useTheme();
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => sidebarTabFromPath(window.location.pathname));
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => profile?.role === 'admin' && window.location.pathname === '/' ? 'admin' : sidebarTabFromPath(window.location.pathname));
   const [marketType, setMarketType] = useState<MarketType>('crypto');
   const [symbol, setSymbol] = useState<string>(getDefaultMarketSymbol());
   const [availabilityRevision, setAvailabilityRevision] = useState(0);
@@ -114,12 +114,12 @@ export default function Dashboard() {
     const handlePopState = () => setSidebarTab(sidebarTabFromPath(window.location.pathname));
     window.addEventListener('popstate', handlePopState);
     const requestedTab = sidebarTabFromPath(window.location.pathname);
-    if (((requestedTab === 'admin' || requestedTab === 'ai-learning') && profile && !isAdmin) || (requestedTab === 'dashboard' && window.location.pathname !== '/')) {
+    if (((requestedTab === 'admin' || requestedTab === 'ai-learning') && !isAdmin) || (requestedTab === 'dashboard' && window.location.pathname !== '/')) {
       window.history.replaceState({}, '', pathForSidebarTab('dashboard'));
       setSidebarTab('dashboard');
     }
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [isAdmin, profile]);
+  }, [isAdmin, profile, sidebarTab]);
 
   // Let market lists open the selected symbol in the dashboard chart.
   useEffect(() => {
@@ -295,10 +295,6 @@ export default function Dashboard() {
   const lastUpdateLabel = lastUpdateAt ? new Date(lastUpdateAt).toLocaleString() : 'not available';
 
   const renderContent = () => {
-    if (sidebarTab === 'admin' && isAdmin) {
-      return <div className="p-4 lg:p-6"><AdminPanel /></div>;
-    }
-
     if (sidebarTab === 'settings') return <SettingsPage />;
 
     if (sidebarTab === 'markets') return <MarketsPage />;
@@ -370,6 +366,19 @@ export default function Dashboard() {
       </div>
     );
   };
+
+  if (sidebarTab === 'admin' && isAdmin) {
+    return (
+      <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-bg text-sm text-muted" role="status">Loading administration workspace…</div>}>
+        <AdminWorkspace
+          theme={theme}
+          onToggleTheme={toggle}
+          onExitAdmin={() => navigateToTab('dashboard')}
+          onSignOut={() => { void signOut(); }}
+        />
+      </Suspense>
+    );
+  }
 
   return (
     <div className="app-workspace h-full flex bg-bg text-text">
