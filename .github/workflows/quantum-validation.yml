@@ -49,6 +49,12 @@ jobs:
       - name: Validate migration versions
         run: npm run check:migration-versions
 
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Check UI layout constraints
+        run: npm run check:ui-layout
+
       - name: Check priority test stubs
         run: npm run check:priority-test-stubs
 
