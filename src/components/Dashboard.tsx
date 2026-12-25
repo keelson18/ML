@@ -404,6 +404,7 @@ export default function Dashboard() {
     return (
       <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-bg text-sm text-muted" role="status">Loading administration workspace…</div>}>
         <AdminWorkspace
+          key={sidebarTab}
           theme={theme}
           onToggleTheme={toggle}
           onExitAdmin={() => navigateToTab('dashboard')}
