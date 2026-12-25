@@ -5,10 +5,10 @@ import type { TrendSnapshot } from '../lib/trend';
 import { DECISION_ASSUMPTIONS } from '../../backend/src/engines/decision-assumptions';
 import AutonomousCommandCenter from './AutonomousCommandCenter';
 
-function markup(options: { decision?: BackendDecision | null; error?: string | null; loading?: boolean; hasCandles?: boolean } = {}) {
+function markup(options: { decision?: BackendDecision | null; error?: string | null; loading?: boolean; hasCandles?: boolean; candlesStale?: boolean } = {}) {
   return renderToStaticMarkup(<AutonomousCommandCenter
     symbol="BTCUSD" timeframe="1h" candles={options.hasCandles ? [{ time: 1_700_000_000, open: 100, high: 101, low: 99, close: 100, volume: 1 }] : []}
-    candlesStale={false} serverDecision={options.decision ?? null}
+    candlesStale={options.candlesStale ?? false} serverDecision={options.decision ?? null}
     serverDecisionError={options.error ?? null} markets={[]} onSymbolChange={() => undefined}
     theme="dark" livePrice={null} loading={options.loading ?? false}
   />);
