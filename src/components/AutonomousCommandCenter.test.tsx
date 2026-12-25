@@ -23,6 +23,16 @@ describe('AutonomousCommandCenter authoritative decision display', () => {
     expect(markup()).toContain('DATA UNAVAILABLE');
   });
 
+  it('keeps feed freshness language out of the trading surface while withholding decisions on unverified data', () => {
+    const html = markup({ candlesStale: true, hasCandles: true });
+    expect(html).toContain('ANALYSIS PAUSED');
+    expect(html).toContain('NO_TRADE');
+    expect(html).not.toContain('STALE');
+    expect(html).not.toContain('DELAYED');
+    expect(html).not.toContain('BULLISH BIAS');
+    expect(html).not.toContain('BEARISH BIAS');
+  });
+
   it('shows the backend decision and its reason as the main recommendation', () => {
     const trendSnapshot: TrendSnapshot = {
       schemaVersion: '1.0.0', configVersion: 'trend-ensemble-1.0.1', symbol: 'BTCUSD', timeframe: '1h', inputContextId: 'test',
