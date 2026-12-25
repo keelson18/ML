@@ -20,6 +20,8 @@ describe('authenticated workspace routing', () => {
   it('does not initialize admin-only routes for ordinary users', () => {
     expect(getInitialSidebarTab('/admin', 'user')).toBe('dashboard');
     expect(getInitialSidebarTab('/ai-learning', 'user')).toBe('dashboard');
+    expect(getInitialSidebarTab('/backtesting', 'user')).toBe('dashboard');
+    expect(getInitialSidebarTab('/backtesting', 'admin')).toBe('backtesting');
   });
 
   it('resolves the dedicated charts route for desktop and mobile navigation', () => {
