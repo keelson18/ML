@@ -45,6 +45,7 @@ function isValidPrediction(value: unknown, pair: string, timeframe: Timeframe): 
     && typeof item.training_dataset_id === 'string' && item.training_dataset_id.length > 0
     && isFeatureSnapshot(item.feature_snapshot)
     && typeof item.dataset_id === 'string' && item.dataset_id.length > 0
+    && typeof item.data_end === 'number' && Number.isSafeInteger(item.data_end) && item.data_end > 0
     && typeof item.data_fetched_at === 'number' && Number.isFinite(item.data_fetched_at)
     && typeof item.prediction_timestamp === 'string' && Number.isFinite(Date.parse(item.prediction_timestamp))
     && ['low', 'medium', 'high'].includes(String(item.confidence))
@@ -56,6 +57,7 @@ async function requestPrediction(
   timeframe: Timeframe,
   accessToken: string | undefined,
   trainIfMissing: boolean,
+  expectedDataEnd?: number,
 ): Promise<MLPrediction> {
   if (!config.supabaseUrl || !config.supabaseAnonKey) {
     throw new MLPredictionServiceError('ML prediction service is not configured.', 503);
@@ -74,7 +76,7 @@ async function requestPrediction(
     response = await fetch(`${config.supabaseUrl.replace(/\/$/, '')}/functions/v1/ml-predict/predict`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ pair, timeframe, trainIfMissing }),
+      body: JSON.stringify({ pair, timeframe, trainIfMissing, ...(expectedDataEnd === undefined ? {} : { expectedDataEnd }) }),
       signal: AbortSignal.timeout(60_000),
     });
   } catch {
@@ -87,11 +89,22 @@ async function requestPrediction(
   if (!isValidPrediction(payload, pair, timeframe)) {
     throw new MLPredictionServiceError('ML prediction service returned invalid or mismatched model lineage.', 502);
   }
+  if (expectedDataEnd !== undefined && payload.data_end !== expectedDataEnd) {
+    throw new MLPredictionServiceError('ML prediction candle boundary does not match the analyzed chart candle.', 409);
+  }
   return payload;
 }
 
-export async function fetchMLPrediction(pair: string, timeframe: Timeframe, accessToken: string): Promise<MLPrediction> {
-  return requestPrediction(pair, timeframe, accessToken, true);
+export async function fetchMLPrediction(
+  pair: string,
+  timeframe: Timeframe,
+  accessToken: string,
+  expectedDataEnd?: number,
+): Promise<MLPrediction> {
+  if (expectedDataEnd !== undefined && (!Number.isSafeInteger(expectedDataEnd) || expectedDataEnd <= 0)) {
+    throw new MLPredictionServiceError('A valid expected chart candle boundary is required.', 400);
+  }
+  return requestPrediction(pair, timeframe, accessToken, true, expectedDataEnd);
 }
 
 // Autonomous scanner inference is read-only: it can use an already trained, fresh model,
