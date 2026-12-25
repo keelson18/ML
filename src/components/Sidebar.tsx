@@ -9,7 +9,7 @@ interface Props {
   isAdmin: boolean;
 }
 
-const NAV_ITEMS: { key: SidebarTab; label: string; icon: typeof Activity; adminOnly?: boolean }[] = [
+const NAV_ITEMS: { key: SidebarTab; label: string; icon: typeof Activity }[] = [
   { key: 'dashboard', label: 'Dashboard', icon: Activity },
   { key: 'markets', label: 'Markets', icon: BarChart3 },
   { key: 'charts', label: 'Charts', icon: TrendingUp },
@@ -24,7 +24,7 @@ const NAV_ITEMS: { key: SidebarTab; label: string; icon: typeof Activity; adminO
 
 const NAV_GROUPS = [
   { label: 'Operate', keys: ['dashboard', 'markets', 'charts', 'terminal', 'watchlists'] as SidebarTab[] },
-  { label: 'Research', keys: ['ai-analysis', 'strategies', 'backtesting', 'news', 'ai-learning'] as SidebarTab[] },
+  { label: 'Research', keys: ['ai-analysis', 'strategies', 'backtesting', 'news'] as SidebarTab[] },
   { label: 'Account', keys: ['settings'] as SidebarTab[] },
 ];
 
@@ -39,7 +39,7 @@ export default function Sidebar({ activeTab, onTabChange, isAdmin }: Props) {
       <nav className="sidebar-nav" aria-label="Trading workspace navigation">
         {NAV_GROUPS.map((group) => <div className="sidebar-group" key={group.label}>
           <div className="sidebar-group-label">{group.label}</div>
-          {NAV_ITEMS.filter((item) => group.keys.includes(item.key) && (!item.adminOnly || isAdmin)).map((item) => {
+          {NAV_ITEMS.filter((item) => group.keys.includes(item.key)).map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.key;
             return <Button key={item.key} variant="ghost" size="sm" onClick={() => onTabChange(item.key)} className={isActive ? 'sidebar-link is-active justify-start text-left' : 'sidebar-link justify-start text-left'} aria-current={isActive ? 'page' : undefined}>
