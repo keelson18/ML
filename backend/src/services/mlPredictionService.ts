@@ -105,8 +105,8 @@ export async function fetchMLPrediction(
   accessToken: string,
   expectedCandles?: readonly Candle[],
 ): Promise<MLPrediction> {
-  if (expectedCandles && (expectedCandles.length < 60 || expectedCandles.length > 1000)) {
-    throw new MLPredictionServiceError('A valid chart candle series is required.', 400);
+  if (expectedCandles && (expectedCandles.length < 210 || expectedCandles.length > 1000)) {
+    throw new MLPredictionServiceError('At least 210 closed candles are required for the ML feature window.', 422);
   }
   return requestPrediction(pair, timeframe, accessToken, true, expectedCandles);
 }
