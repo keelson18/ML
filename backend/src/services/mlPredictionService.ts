@@ -1,4 +1,5 @@
-import type { MLPrediction, Timeframe } from '../../../src/lib/types';
+import type { Candle, MLPrediction, Timeframe } from '../../../src/lib/types';
+import { fingerprintCandleDataset } from '../../../shared/candle-dataset';
 import { readJsonSafe } from '../../../shared/http';
 import { config } from '../config.js';
 
@@ -57,7 +58,7 @@ async function requestPrediction(
   timeframe: Timeframe,
   accessToken: string | undefined,
   trainIfMissing: boolean,
-  expectedDataEnd?: number,
+  expectedCandles?: readonly Candle[],
 ): Promise<MLPrediction> {
   if (!config.supabaseUrl || !config.supabaseAnonKey) {
     throw new MLPredictionServiceError('ML prediction service is not configured.', 503);
@@ -76,7 +77,7 @@ async function requestPrediction(
     response = await fetch(`${config.supabaseUrl.replace(/\/$/, '')}/functions/v1/ml-predict/predict`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ pair, timeframe, trainIfMissing, ...(expectedDataEnd === undefined ? {} : { expectedDataEnd }) }),
+      body: JSON.stringify({ pair, timeframe, trainIfMissing, ...(expectedCandles ? { expectedCandles } : {}) }),
       signal: AbortSignal.timeout(60_000),
     });
   } catch {
@@ -89,8 +90,11 @@ async function requestPrediction(
   if (!isValidPrediction(payload, pair, timeframe)) {
     throw new MLPredictionServiceError('ML prediction service returned invalid or mismatched model lineage.', 502);
   }
-  if (expectedDataEnd !== undefined && payload.data_end !== expectedDataEnd) {
-    throw new MLPredictionServiceError('ML prediction candle boundary does not match the analyzed chart candle.', 409);
+  if (expectedCandles) {
+    const expectedFingerprint = await fingerprintCandleDataset(pair, timeframe, expectedCandles);
+    if (payload.dataset_id !== expectedFingerprint) {
+      throw new MLPredictionServiceError('ML prediction candle series does not match the analyzed chart dataset.', 409);
+    }
   }
   return payload;
 }
@@ -99,12 +103,12 @@ export async function fetchMLPrediction(
   pair: string,
   timeframe: Timeframe,
   accessToken: string,
-  expectedDataEnd?: number,
+  expectedCandles?: readonly Candle[],
 ): Promise<MLPrediction> {
-  if (expectedDataEnd !== undefined && (!Number.isSafeInteger(expectedDataEnd) || expectedDataEnd <= 0)) {
-    throw new MLPredictionServiceError('A valid expected chart candle boundary is required.', 400);
+  if (expectedCandles && (expectedCandles.length < 60 || expectedCandles.length > 1000)) {
+    throw new MLPredictionServiceError('A valid chart candle series is required.', 400);
   }
-  return requestPrediction(pair, timeframe, accessToken, true, expectedDataEnd);
+  return requestPrediction(pair, timeframe, accessToken, true, expectedCandles);
 }
 
 // Autonomous scanner inference is read-only: it can use an already trained, fresh model,
