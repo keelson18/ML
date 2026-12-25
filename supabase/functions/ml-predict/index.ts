@@ -455,7 +455,7 @@ Deno.serve(async (req: Request) => {
         version: modelState?.version ?? artifact?.version ?? 'untrained',
         trainedAt: modelState?.trainedAt ?? artifact?.trained_at ?? null,
         metrics: modelMetrics,
-        edgeStatus: noEdge === undefined ? 'untrained' : (noEdge ? 'no-edge' : artifact?.approval_state === 'approved' && artifact?.calibrated === true ? 'approved' : 'candidate'),
+        edgeStatus: noEdge === undefined ? 'untrained' : (noEdge ? 'no-edge' : modelState?.approvalState === 'approved' && modelState.calibrated ? 'approved' : artifact?.approval_state === 'approved' && artifact?.calibrated === true ? 'approved' : 'candidate'),
         dataRange: modelState?.dataRange ?? (artifact ? { start: artifact.data_start, end: artifact.data_end } : null),
         pair: modelState?.pair ?? artifact?.symbol ?? pair ?? null,
         timeframe: modelState?.timeframe ?? artifact?.timeframe ?? timeframe ?? null,
@@ -655,7 +655,11 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
   const split = purgedChronologicalSplit(sampleIndices, candles.length, PRED_HORIZON);
   const labeled = (indices: number[]) => indices.filter((row) => labels[row] !== null);
   const featuresFor = (indices: number[]) => indices.map((row) => features[row]!);
-  const labelsFor = (indices: number[]) => indices.map((row) => labels[row]!);
+  const labelsFor = (indices: number[]): number[] => indices.map((row) => {
+    const label = labels[row];
+    if (label === null || label === undefined) throw new Error('A labeled chronological sample was expected.');
+    return label;
+  });
   const trainingRows = labeled(split.train);
   const validationRows = split.validation;
   const testRows = labeled(split.test);
