@@ -11,7 +11,6 @@ import { getDataProvider } from '../lib/providers';
 import { runAllStrategies } from '../lib/strategies/index';
 import { isPerfOverlayEnabled, measureAsync } from '../lib/perf';
 import PerfOverlay from './PerfOverlay';
-import AdminRoute from './AdminRoute';
 import Sidebar from './Sidebar';
 import MobileNavigation from './MobileNavigation';
 import { getInitialSidebarTab, pathForSidebarTab, shouldOpenAdminWorkspaceOnInitialLoad, sidebarTabFromPath, type SidebarTab } from '../lib/routes';
@@ -29,7 +28,6 @@ const StrategyLab = lazy(() => import('./pages/StrategyLab'));
 const BacktestingCenter = lazy(() => import('./pages/BacktestingCenter'));
 const WatchlistsPage = lazy(() => import('./pages/WatchlistsPage'));
 const NewsPage = lazy(() => import('./pages/NewsPage'));
-const AILearning = lazy(() => import('./pages/AILearning'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const AutonomousCommandCenter = lazy(() => import('./AutonomousCommandCenter'));
 
@@ -102,6 +100,7 @@ export default function Dashboard() {
   }, [openHeaderPanel]);
 
   const isAdmin = profile?.role === 'admin';
+  const inAdminWorkspace = sidebarTab === 'admin' || sidebarTab === 'ai-learning';
   const perfOverlayEnabled = isPerfOverlayEnabled(window.location.search, isAdmin, import.meta.env.DEV);
   const navigateToTab = (tab: SidebarTab, replace = false) => {
     const nextTab = (tab === 'admin' || tab === 'ai-learning') && !isAdmin ? 'dashboard' : tab;
@@ -179,7 +178,7 @@ export default function Dashboard() {
   useEffect(() => { candlesRef.current = candles; }, [candles]);
 
   useEffect(() => {
-    if (!user || sidebarTab === 'admin') return;
+    if (!user || inAdminWorkspace) return;
     let active = true;
     void Promise.allSettled([fetchMarketAvailability(), fetchBinanceUsMarkets()]).then(([availabilityResult, discoveryResult]) => {
       if (!active) return;
@@ -197,7 +196,7 @@ export default function Dashboard() {
 
   // Load historical candles + subscribe to live kline stream
   useEffect(() => {
-    if (authLoading || !user || sidebarTab === 'admin') return;
+    if (authLoading || !user || inAdminWorkspace) return;
     let disposed = false;
     const cacheKey = `${symbol}:${timeframe}`;
     const cached = candleCacheRef.current.get(cacheKey);
@@ -292,7 +291,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     let cancelled = false;
-    if (sidebarTab === 'admin') {
+    if (inAdminWorkspace) {
       setServerDecisionContext(null);
       setServerDecisionError(null);
       return () => { cancelled = true; };
@@ -338,7 +337,6 @@ export default function Dashboard() {
     if (sidebarTab === 'backtesting') return <BacktestingCenter candles={decisionCandles} timeframe={timeframe} symbol={symbol} theme={theme} marketLoading={loading} marketError={dataError} onRetryMarketData={() => setReloadKey((key) => key + 1)} />;
     if (sidebarTab === 'watchlists') return <WatchlistsPage key={user?.id ?? 'local'} userId={user?.id} />;
     if (sidebarTab === 'news') return <NewsPage />;
-    if (sidebarTab === 'ai-learning') return <AdminRoute fallback={<div className="flex items-center justify-center py-8 text-sm text-muted">Page not found</div>}><AILearning /></AdminRoute>;
 
     if (sidebarTab === 'terminal') {
       return (
@@ -402,7 +400,7 @@ export default function Dashboard() {
     );
   };
 
-  if (sidebarTab === 'admin' && isAdmin) {
+  if (inAdminWorkspace && isAdmin) {
     return (
       <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-bg text-sm text-muted" role="status">Loading administration workspace…</div>}>
         <AdminWorkspace
@@ -410,6 +408,7 @@ export default function Dashboard() {
           onToggleTheme={toggle}
           onExitAdmin={() => navigateToTab('dashboard')}
           onSignOut={() => { void signOut(); }}
+          initialTab={sidebarTab === 'ai-learning' ? 'ai-learning' : 'health'}
         />
       </Suspense>
     );
