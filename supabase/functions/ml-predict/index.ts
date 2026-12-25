@@ -261,6 +261,19 @@ function storedCalibration(value: unknown): ReturnCalibrationBucket[] | undefine
   return valid ? value as ReturnCalibrationBucket[] : undefined;
 }
 
+function hasVerifiedApprovalEvidence(row: StoredModelArtifact, baselineComparison: PairedBaselineComparison | undefined): boolean {
+  const costs = row.cost_assumptions && typeof row.cost_assumptions === 'object'
+    ? row.cost_assumptions as Record<string, unknown> : null;
+  const netReturn = (row.test_metrics as Record<string, unknown> | null)?.expectedNetReturnPct;
+  const validCosts = Boolean(costs && costs.status === 'verified'
+    && ['spread', 'fee', 'slippage'].every((key) => {
+      const value = costs[key];
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+    }));
+  return row.calibrated === true && row.no_edge === false && baselineComparison?.beatsBaseline === true
+    && validCosts && typeof netReturn === 'number' && Number.isFinite(netReturn) && netReturn > 0;
+}
+
 async function loadPersistedModel(supabase: SupabaseClient, pair: string, timeframe: string): Promise<ModelState | undefined> {
   const baseQuery = () => supabase.from('ml_model_artifacts').select('*')
     .eq('symbol', pair).eq('timeframe', timeframe).eq('algorithm', 'softmax-regression-v2')
@@ -308,14 +321,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     || typeof row.calibrated !== 'boolean'
     || typeof row.probability_temperature !== 'number' || !Number.isFinite(row.probability_temperature) || row.probability_temperature <= 0
     || (row.calibrated && (typeof row.calibration_method !== 'string' || row.calibration_method.length === 0 || typeof row.calibration_sample_count !== 'number' || row.calibration_sample_count < 100))
-    || (row.approval_state === 'approved' && (() => {
-      const costs = row.cost_assumptions && typeof row.cost_assumptions === 'object' ? row.cost_assumptions as Record<string, unknown> : null;
-      const netReturn = (row.test_metrics as Record<string, unknown> | null)?.expectedNetReturnPct;
-      return !row.calibrated || row.no_edge || !baselineComparison.beatsBaseline
-        || !costs || costs.status !== 'verified'
-        || ['spread', 'fee', 'slippage'].some((key) => typeof costs[key] !== 'number' || !Number.isFinite(costs[key]) || Number(costs[key]) < 0)
-        || typeof netReturn !== 'number' || !Number.isFinite(netReturn) || netReturn <= 0;
-    })())
+    || (row.approval_state === 'approved' && !hasVerifiedApprovalEvidence(row, baselineComparison))
     || !trainingDatasetId
     || !Number.isFinite(dataStart) || !Number.isFinite(dataEnd) || dataEnd < dataStart
     || typeof row.trained_at !== 'string') throw new Error('Persisted ML model artifact failed schema validation.');
