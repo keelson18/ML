@@ -35,3 +35,13 @@ export function getInitialSidebarTab(pathname: string, role?: string | null): Si
   if (role === 'admin' && (pathname === '/' || pathname === '/login')) return 'admin';
   return requested;
 }
+
+
+/**
+ * Only apply this once after authentication has restored the user's profile.
+ * An administrator's first visit to the app opens the control centre; choosing
+ * "Trading workspace" later is an intentional navigation and must be preserved.
+ */
+export function shouldOpenAdminWorkspaceOnInitialLoad(pathname: string, role?: string | null): boolean {
+  return role === 'admin' && (pathname === '/' || pathname === '/login');
+}
