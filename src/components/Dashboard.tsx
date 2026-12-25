@@ -14,7 +14,7 @@ import PerfOverlay from './PerfOverlay';
 import AdminRoute from './AdminRoute';
 import Sidebar from './Sidebar';
 import MobileNavigation from './MobileNavigation';
-import { getInitialSidebarTab, pathForSidebarTab, sidebarTabFromPath, type SidebarTab } from '../lib/routes';
+import { getInitialSidebarTab, pathForSidebarTab, shouldOpenAdminWorkspaceOnInitialLoad, sidebarTabFromPath, type SidebarTab } from '../lib/routes';
 import { formatMarketPrice, getDefaultMarketSymbol, getMarket, getMarketsByType, setDiscoveredMarkets, setMarketAvailability } from '../lib/markets';
 import { Button } from './ui';
 
@@ -45,9 +45,10 @@ import { MarketSymbolSelect, MarketTypeSelect, TimeframeButtons, TimeframeSelect
 type MarketDataStatus = 'LIVE' | 'DELAYED' | 'END_OF_DAY' | 'HISTORICAL' | 'MARKET CLOSED' | 'OFFLINE';
 
 export default function Dashboard() {
-  const { user, profile, signOut } = useAuth();
+  const { user, profile, signOut, loading: authLoading } = useAuth();
   const { theme, toggle } = useTheme();
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => getInitialSidebarTab(window.location.pathname, profile?.role));
+  const initialWorkspaceResolvedRef = useRef(false);
   const [marketType, setMarketType] = useState<MarketType>('crypto');
   const [symbol, setSymbol] = useState<string>(getDefaultMarketSymbol());
   const [availabilityRevision, setAvailabilityRevision] = useState(0);
@@ -111,18 +112,38 @@ export default function Dashboard() {
     setSidebarTab(nextTab);
   };
 
+  // Resolve the initial workspace only after auth has restored the real profile.
+  // This avoids rendering an admin's trading dashboard just because profile was
+  // still null during the first render, while still allowing an intentional switch
+  // from Admin Control Centre into the Trading Workspace for the rest of the session.
   useEffect(() => {
-    const handlePopState = () => setSidebarTab(sidebarTabFromPath(window.location.pathname));
-    window.addEventListener('popstate', handlePopState);
-    const requestedTab = sidebarTabFromPath(window.location.pathname);
-    if (isAdmin && sidebarTab === 'admin' && requestedTab === 'dashboard') {
+    if (authLoading || !user || !profile || initialWorkspaceResolvedRef.current) return;
+    initialWorkspaceResolvedRef.current = true;
+    if (shouldOpenAdminWorkspaceOnInitialLoad(window.location.pathname, profile.role)) {
       window.history.replaceState({}, '', pathForSidebarTab('admin'));
-    } else if (((requestedTab === 'admin' || requestedTab === 'ai-learning') && !isAdmin) || (requestedTab === 'dashboard' && window.location.pathname !== '/')) {
+      setSidebarTab('admin');
+      return;
+    }
+    const requestedTab = sidebarTabFromPath(window.location.pathname);
+    if ((requestedTab === 'admin' || requestedTab === 'ai-learning') && profile.role !== 'admin') {
       window.history.replaceState({}, '', pathForSidebarTab('dashboard'));
       setSidebarTab('dashboard');
     }
+  }, [authLoading, user, profile]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const requestedTab = sidebarTabFromPath(window.location.pathname);
+      if ((requestedTab === 'admin' || requestedTab === 'ai-learning') && !isAdmin) {
+        window.history.replaceState({}, '', pathForSidebarTab('dashboard'));
+        setSidebarTab('dashboard');
+        return;
+      }
+      setSidebarTab(requestedTab);
+    };
+    window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [isAdmin, profile, sidebarTab]);
+  }, [isAdmin]);
 
   // Let market lists open the selected symbol in the dashboard chart.
   useEffect(() => {
