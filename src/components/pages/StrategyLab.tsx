@@ -27,8 +27,9 @@ export default function StrategyLab({ signals, candles, timeframe, dataVerified 
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'ready' | 'signals'>('all');
   const [search, setSearch] = useState('');
-  const availability = useMemo(() => getStrategyAvailability(candles, timeframe), [candles, timeframe]);
-  const library = useMemo(() => runAllLibraryStrategiesWithDiagnostics(candles, timeframe), [candles, timeframe]);
+  const strategyCandles = dataVerified ? candles : [];
+  const availability = useMemo(() => getStrategyAvailability(strategyCandles, timeframe), [strategyCandles, timeframe]);
+  const library = useMemo(() => runAllLibraryStrategiesWithDiagnostics(strategyCandles, timeframe), [strategyCandles, timeframe]);
   const librarySignals = library.signals;
   const signalsById = new Map<string, Signal[]>();
   for (const signal of librarySignals) {
@@ -53,7 +54,7 @@ export default function StrategyLab({ signals, candles, timeframe, dataVerified 
         <div className="page-heading-copy">
           <div className="page-eyebrow"><Zap className="w-3.5 h-3.5" /> Research workspace</div>
           <h1>Strategy Library</h1>
-          <p>Browse executable rule definitions and current triggers from the active {timeframe} candle set. Signals show rule conditions, not calibrated probabilities or performance. Pattern detections remain evidence, not executable strategies.</p>
+          <p>Browse executable rule definitions and research triggers from the active {timeframe} candle set. Signals show rule conditions, not calibrated probabilities or performance. Pattern detections remain evidence, not executable strategies.</p>
           <p className="mt-2 text-xs text-muted">Diagnostics use boundary-closed candles. Rule triggers are research evidence, not calibrated probabilities or executable trade instructions.</p>
           {!dataVerified && <p role="alert" className="mt-3 rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">Analysis paused. Current rule triggers and pattern evidence are hidden until market data can be verified.</p>}
         </div>
