@@ -21,6 +21,7 @@ import { Button } from './ui';
 
 
 const AdminWorkspace = lazy(() => import('./AdminWorkspace'));
+const ChartsPage = lazy(() => import('./pages/ChartsPage'));
 const MultiTimeframeTerminal = lazy(() => import('./MultiTimeframeTerminal'));
 const MarketsPage = lazy(() => import('./pages/MarketsPage'));
 const SignalIntelligence = lazy(() => import('./pages/SignalIntelligence'));
@@ -300,6 +301,7 @@ export default function Dashboard() {
     if (sidebarTab === 'settings') return <SettingsPage />;
 
     if (sidebarTab === 'markets') return <MarketsPage />;
+    if (sidebarTab === 'charts') return <ChartsPage symbol={symbol} marketType={marketType} timeframe={timeframe} markets={availableMarkets} theme={theme} onMarketTypeChange={handleMarketTypeChange} onSymbolChange={setSymbol} onTimeframeChange={setTimeframe} />;
     if (sidebarTab === 'ai-analysis') return <SignalIntelligence symbol={symbol} timeframe={timeframe} decision={serverDecision} onOpenChart={(nextSymbol, nextTimeframe) => { setSymbol(nextSymbol); setTimeframe(nextTimeframe); navigateToTab('terminal'); }} />;
     if (sidebarTab === 'strategies') return <StrategyLab signals={signals} candles={decisionCandles} timeframe={timeframe} />;
     if (sidebarTab === 'backtesting') return <BacktestingCenter candles={decisionCandles} timeframe={timeframe} symbol={symbol} theme={theme} marketLoading={loading} marketError={dataError} onRetryMarketData={() => setReloadKey((key) => key + 1)} />;
