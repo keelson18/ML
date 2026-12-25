@@ -58,7 +58,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [dataError, setDataError] = useState<string | null>(null);
   const [dataStale, setDataStale] = useState(false);
-  // Display the backend's single freshness state and source update time.
+  // Keep provider freshness metadata internal for decision safety; the UI shows a quiet update time instead.
   const [marketDataStatus, setMarketDataStatus] = useState<MarketDataStatus>('OFFLINE');
   const [lastUpdateAt, setLastUpdateAt] = useState<number | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
