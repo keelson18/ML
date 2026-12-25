@@ -16,7 +16,6 @@ const MORE: { tab: SidebarTab; label: string; icon: typeof Activity; adminOnly?:
   { tab: 'backtesting', label: 'Backtesting', icon: History },
   { tab: 'watchlists', label: 'Watchlists', icon: Star },
   { tab: 'news', label: 'News & Research', icon: Newspaper },
-  { tab: 'ai-learning', label: 'AI Learning', icon: Brain, adminOnly: true },
   { tab: 'settings', label: 'Settings', icon: Settings },
 ];
 
