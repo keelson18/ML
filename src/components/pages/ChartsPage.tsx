@@ -1,6 +1,9 @@
+import { useMemo, useState } from 'react';
 import { Activity, RefreshCw, Wifi, WifiOff } from 'lucide-react';
 import type { Candle, Market, MarketType, Timeframe } from '../../lib/types';
 import PriceChart from '../PriceChart';
+import { movingAverageOverlay, type ChartOverlay } from '../price-chart-overlays';
+import { resolveThemeColors } from '../price-chart-colors';
 import { MarketSymbolSelect, MarketTypeSelect, TimeframeSelect } from '../controls/MarketControls';
 
 type MarketDataStatus = 'LIVE' | 'DELAYED' | 'END_OF_DAY' | 'HISTORICAL' | 'MARKET CLOSED' | 'OFFLINE';
@@ -28,6 +31,22 @@ export default function ChartsPage({
   stale, marketDataStatus, lastUpdateAt, onMarketTypeChange, onSymbolChange,
   onTimeframeChange, onRetry,
 }: Props) {
+  const [showSma20, setShowSma20] = useState(true);
+  const [showSma50, setShowSma50] = useState(false);
+  const overlays = useMemo(() => {
+    const colors = resolveThemeColors(theme);
+    const result: ChartOverlay[] = [];
+    if (showSma20) {
+      const average = movingAverageOverlay(candles, 20, colors.primary);
+      if (average) result.push(average);
+    }
+    if (showSma50) {
+      const average = movingAverageOverlay(candles, 50, colors.success);
+      if (average) result.push(average);
+    }
+    return result;
+  }, [candles, theme, showSma20, showSma50]);
+
   const latest = candles.at(-1);
   const freshness = stale || error ? 'STALE / OFFLINE' : marketDataStatus;
   const updatedAt = lastUpdateAt ? new Date(lastUpdateAt).toLocaleString() : 'Not available';
@@ -60,6 +79,18 @@ export default function ChartsPage({
         <button type="button" onClick={onRetry} className="rounded border border-warning/40 px-2 py-1 text-xs font-medium hover:bg-warning/10">Retry</button>
       </div>}
 
+      <div className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-surface px-3 py-2.5">
+        <span className="text-xs font-semibold text-muted">INDICATORS</span>
+        <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-text">
+          <input type="checkbox" checked={showSma20} onChange={(event) => setShowSma20(event.currentTarget.checked)} />
+          SMA 20
+        </label>
+        <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-text">
+          <input type="checkbox" checked={showSma50} onChange={(event) => setShowSma50(event.currentTarget.checked)} />
+          SMA 50
+        </label>
+      </div>
+
       <div className="overflow-hidden rounded-xl border border-border bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-3 py-3 sm:px-4">
           <div>
@@ -78,7 +109,7 @@ export default function ChartsPage({
         </div>
         <div className="h-[min(68vh,680px)] min-h-[380px] p-2 sm:p-3">
           {candles.length > 0
-            ? <PriceChart candles={candles} theme={theme} />
+            ? <PriceChart candles={candles} theme={theme} overlays={overlays} />
             : <div className="flex h-full items-center justify-center text-sm text-muted" role="status">
                 {loading ? 'Loading canonical market candles…' : error ? 'Chart data could not be loaded.' : 'No candles are available for this instrument and timeframe.'}
               </div>}
