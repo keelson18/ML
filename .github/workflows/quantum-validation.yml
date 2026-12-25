@@ -1,0 +1,69 @@
+name: Quantum Intelligence validation
+
+on:
+  push:
+    branches:
+      - feature/quantum-intelligence-reliability-upgrade
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quantum-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: TypeScript, tests, build and migration checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Run unit and integration tests
+        run: npm test -- --reporter=dot
+
+      - name: Check frontend TypeScript
+        run: npm run typecheck
+
+      - name: Check backend TypeScript
+        run: npm run backend:typecheck
+
+      - name: Build production frontend
+        run: npm run build
+
+      - name: Validate migration versions
+        run: npm run check:migration-versions
+
+      - name: Check priority test stubs
+        run: npm run check:priority-test-stubs
+
+  deno:
+    name: Supabase ML Edge Function typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Typecheck ML prediction Edge Function
+        run: deno check supabase/functions/ml-predict/index.ts
