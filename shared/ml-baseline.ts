@@ -141,3 +141,54 @@ export function calibratedExpectedMove(probability: number, buckets: ReturnCalib
     && (probability < candidate.upperProbability || (index === buckets.length - 1 && probability === 1)));
   return bucket?.expectedReturnPct ?? null;
 }
+
+/** Three-class paired comparison for SELL / NO_TRADE / BUY model outputs. */
+export function compareMulticlassWithBaseline(
+  modelPredictions: number[],
+  baselinePredictions: number[],
+  labels: number[],
+  minimumSamples = 100,
+  minimumDiscordantPairs = 20,
+): PairedBaselineComparison {
+  if (modelPredictions.length !== labels.length || baselinePredictions.length !== labels.length) {
+    throw new Error('Model, baseline, and label samples must have the same length.');
+  }
+  if (!labels.length) throw new Error('Cannot compare models on an empty test set.');
+  if (!Number.isInteger(minimumSamples) || minimumSamples < 1
+    || !Number.isInteger(minimumDiscordantPairs) || minimumDiscordantPairs < 1) {
+    throw new Error('Minimum comparison sample counts must be positive integers.');
+  }
+  for (let index = 0; index < labels.length; index += 1) {
+    if (![modelPredictions[index], baselinePredictions[index], labels[index]].every((value) => Number.isInteger(value) && value! >= 0 && value! <= 2)) {
+      throw new Error('Three-class comparison values must be SELL=0, NO_TRADE=1 or BUY=2.');
+    }
+  }
+  let modelWins = 0;
+  let baselineWins = 0;
+  let modelCorrect = 0;
+  let baselineCorrect = 0;
+  for (let index = 0; index < labels.length; index += 1) {
+    const modelMatch = modelPredictions[index] === labels[index];
+    const baselineMatch = baselinePredictions[index] === labels[index];
+    if (modelMatch) modelCorrect += 1;
+    if (baselineMatch) baselineCorrect += 1;
+    if (modelMatch && !baselineMatch) modelWins += 1;
+    else if (baselineMatch && !modelMatch) baselineWins += 1;
+  }
+  const discordantPairs = modelWins + baselineWins;
+  const winRate = discordantPairs === 0 ? 0 : modelWins / discordantPairs;
+  const z = 1.6448536269514722;
+  const n = Math.max(1, discordantPairs);
+  const zSquared = z * z;
+  const denominator = 1 + zSquared / n;
+  const center = winRate + zSquared / (2 * n);
+  const radius = z * Math.sqrt(winRate * (1 - winRate) / n + zSquared / (4 * n * n));
+  const modelWinsLowerBound = Math.max(0, (center - radius) / denominator);
+  const modelAccuracy = modelCorrect / labels.length;
+  const baselineAccuracy = baselineCorrect / labels.length;
+  return {
+    modelWins, baselineWins, discordantPairs, modelAccuracy, baselineAccuracy, modelWinsLowerBound,
+    beatsBaseline: labels.length >= minimumSamples && discordantPairs >= minimumDiscordantPairs
+      && modelWins > baselineWins && modelAccuracy > baselineAccuracy && modelWinsLowerBound > 0.5,
+  };
+}
