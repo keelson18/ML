@@ -17,9 +17,9 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, ca
     : !candlesStale && (serverDecision?.marketBias === 'sell' || serverDecision?.decision === 'SELL') ? 'bearish' : 'consolidation';
   const directionLabel = direction === 'bullish' ? 'BULLISH BIAS' : direction === 'bearish' ? 'BEARISH BIAS' : 'NO DIRECTIONAL BIAS';
   const confidence = serverDecision && !candlesStale ? confidencePercent(serverDecision.confidence, serverDecision.confidencePct) : null;
-  const decision = candlesStale ? 'DATA UNAVAILABLE' : serverDecision?.decision ?? (serverDecisionError || !loading && candles.length === 0 ? 'DATA UNAVAILABLE' : 'ANALYSING');
+  const decision = candlesStale ? 'NO_TRADE' : serverDecision?.decision ?? (serverDecisionError || !loading && candles.length === 0 ? 'DATA UNAVAILABLE' : 'ANALYSING');
   const decisionTone = decision === 'BUY' ? 'buy' : decision === 'SELL' ? 'sell' : 'consolidation';
-  const decisionReason = candlesStale ? 'This analysis is temporarily unavailable until the market feed can be verified. The previous decision is withheld.'
+  const decisionReason = candlesStale ? 'Analysis is paused. No new trade recommendation will be issued until market data can be verified.'
     : serverDecision?.stages?.finalDecision.reason
       ?? serverDecision?.reasoning
       ?? (serverDecisionError ? `Analysis unavailable: ${serverDecisionError.replace(/[.!?]+$/, '')}.` : 'Waiting for the canonical decision analysis.');
@@ -28,7 +28,7 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, ca
     : null;
 
   return <section className="command-center" aria-label="Market intelligence command center">
-    <div className="command-center-header"><div><h2>{symbol} <span>{timeframe} signal analysis</span></h2></div><div className="command-health"><span className={`health-dot ${serverDecision && !candlesStale ? 'live' : ''}`} />{serverDecisionError || candlesStale ? 'ANALYSIS UNAVAILABLE' : serverDecision ? 'ANALYSIS READY' : loading ? 'LOADING' : 'AWAITING ANALYSIS'}</div></div>
+    <div className="command-center-header"><div><h2>{symbol} <span>{timeframe} signal analysis</span></h2></div><div className="command-health"><span className={`health-dot ${serverDecision && !candlesStale ? 'live' : ''}`} />{candlesStale ? 'ANALYSIS PAUSED' : serverDecisionError ? 'ANALYSIS UNAVAILABLE' : serverDecision ? 'ANALYSIS READY' : loading ? 'LOADING' : 'AWAITING ANALYSIS'}</div></div>
     <div className="command-center-grid">
       <aside className="command-panel context-panel">
         <PanelTitle label={`MARKETS / ${timeframe.toUpperCase()} BIAS`} icon={<Activity className="h-3.5 w-3.5" />} />
