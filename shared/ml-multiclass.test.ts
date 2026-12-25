@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { labelThreeClass } from './ml-features';
-import { predictSoftmax, predictionMetrics, softmax, trainSoftmax } from './ml-multiclass';
+import { applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, softmax, trainSoftmax } from './ml-multiclass';
 
 describe('versioned three-class prediction foundation', () => {
   it('retains SELL, neutral and BUY outcomes at the threshold boundaries', () => {
@@ -21,6 +21,32 @@ describe('versioned three-class prediction foundation', () => {
     expect(predictSoftmax(first, [0]).reduce((sum, value) => sum + value, 0)).toBeCloseTo(1);
     expect(first.classCounts).toEqual([2, 2, 2]);
     expect(() => trainSoftmax(x, [0, 0, 0, 0, 2, 2])).toThrow('All three classes');
+  });
+
+
+  it('fits temperature scaling only with sufficient balanced validation examples', () => {
+    const probabilities: Array<[number, number, number]> = [];
+    const labels: number[] = [];
+    for (let i = 0; i < 120; i += 1) {
+      const label = i % 3;
+      labels.push(label);
+      probabilities.push(label === 0 ? [0.8, 0.1, 0.1] : label === 1 ? [0.1, 0.8, 0.1] : [0.1, 0.1, 0.8]);
+    }
+    const fitted = fitTemperatureScaling(probabilities, labels);
+    expect(fitted.samples).toBe(120);
+    expect(fitted.nllAfter).not.toBeNull();
+    expect(fitted.nllBefore).not.toBeNull();
+    expect(fitted.temperature).toBeGreaterThan(0);
+    const calibrated = applyTemperatureScaling([0.8, 0.1, 0.1], fitted.temperature);
+    expect(calibrated.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1);
+    expect(calibrated[0]).toBeGreaterThan(calibrated[1]);
+  });
+
+  it('withholds calibration when a validation class has too few examples', () => {
+    const result = fitTemperatureScaling([[0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8]], [0, 0, 1]);
+    expect(result.calibrated).toBe(false);
+    expect(result.method).toBeNull();
+    expect(result.temperature).toBe(1);
   });
 
   it('reports per-class metrics and confusion matrix', () => {
