@@ -28,7 +28,7 @@ interface Props {
 
 export default function ChartsPage({
   symbol, marketType, timeframe, markets, theme, candles, loading, error,
-  stale, marketDataStatus, lastUpdateAt, onMarketTypeChange, onSymbolChange,
+  lastUpdateAt, onMarketTypeChange, onSymbolChange,
   onTimeframeChange, onRetry,
 }: Props) {
   const [showSma20, setShowSma20] = useState(true);
