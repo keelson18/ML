@@ -30,7 +30,7 @@ export function MuiThemeBridge({ children }: { children: ReactNode }) {
             fontFamily: 'inherit',
             '& .MuiDataGrid-columnHeaders': { backgroundColor: 'rgb(var(--surface))', borderColor: 'rgb(var(--border))' },
             '& .MuiDataGrid-columnHeaderTitle': { fontWeight: 600, fontSize: 13 },
-            '& .MuiDataGrid-cell': { borderColor: 'rgb(var(--border) / 0.7)', fontSize: 11 },
+            '& .MuiDataGrid-cell': { borderColor: 'rgb(var(--border) / 0.7)', fontSize: 13 },
             '& .MuiDataGrid-footerContainer': { borderColor: 'rgb(var(--border))' },
             '& .MuiDataGrid-row:hover': { backgroundColor: 'rgb(var(--accent))' },
             '& .MuiDataGrid-row.selected-trade-row': { backgroundColor: 'rgb(var(--primary) / 0.09)' },
