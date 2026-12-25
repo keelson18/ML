@@ -163,7 +163,7 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
     try {
       let mlPrediction: MLPrediction | undefined;
       try {
-        mlPrediction = await fetchMLPrediction(symbol, timeframe, request.accessToken);
+        mlPrediction = await fetchMLPrediction(symbol, timeframe, request.accessToken, latestClosed.time);
       } catch (error) {
         request.log.warn({ symbol, timeframe, reason: error instanceof Error ? error.message : 'unknown' },
           'validated ML prediction unavailable; deterministic analysis will continue');
