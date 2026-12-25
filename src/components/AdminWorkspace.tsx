@@ -1,22 +1,27 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import {
   Activity, ArrowLeft, BookOpen, Brain, CalendarDays, Database,
   FileText, Moon, Settings, ShieldCheck, Sun, Users,
 } from 'lucide-react';
 import AdminPanel, { type AdminTab } from './AdminPanel';
 
+const AILearning = lazy(() => import('./pages/AILearning'));
+type AdminWorkspaceTab = AdminTab | 'ai-learning';
+
 interface Props {
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onExitAdmin: () => void;
   onSignOut: () => void;
+  initialTab?: AdminWorkspaceTab;
 }
 
-const ADMIN_NAV: { key: AdminTab; label: string; description: string; icon: typeof Activity }[] = [
+const ADMIN_NAV: { key: AdminWorkspaceTab; label: string; description: string; icon: typeof Activity }[] = [
   { key: 'health', label: 'System Overview', description: 'Operational health and service status across Quantum Intelligence.', icon: Activity },
   { key: 'metrics', label: 'System Metrics', description: 'Platform performance and operational measurements.', icon: Activity },
   { key: 'users', label: 'User Management', description: 'Review user accounts and administrative access.', icon: Users },
   { key: 'models', label: 'ML Models', description: 'Inspect model versions, artifacts and learning status.', icon: Brain },
+  { key: 'ai-learning', label: 'AI Learning & Research', description: 'Review research evidence, experiments and learning records.', icon: Brain },
   { key: 'cms', label: 'Content Management', description: 'Manage platform content and published material.', icon: BookOpen },
   { key: 'logs', label: 'System Logs', description: 'Review operational and administrative audit events.', icon: FileText },
   { key: 'markets', label: 'Market Availability', description: 'Inspect provider checks and explicit market restrictions.', icon: Database },
@@ -24,8 +29,8 @@ const ADMIN_NAV: { key: AdminTab; label: string; description: string; icon: type
   { key: 'settings', label: 'Administration Settings', description: 'Review system autonomy and administrative controls.', icon: Settings },
 ];
 
-export default function AdminWorkspace({ theme, onToggleTheme, onExitAdmin, onSignOut }: Props) {
-  const [activeTab, setActiveTab] = useState<AdminTab>('health');
+export default function AdminWorkspace({ theme, onToggleTheme, onExitAdmin, onSignOut, initialTab = 'health' }: Props) {
+  const [activeTab, setActiveTab] = useState<AdminWorkspaceTab>(initialTab);
   const activeSection = useMemo(() => ADMIN_NAV.find((item) => item.key === activeTab) ?? ADMIN_NAV[0], [activeTab]);
 
   const navigation = (compact = false) => (
@@ -92,7 +97,13 @@ export default function AdminWorkspace({ theme, onToggleTheme, onExitAdmin, onSi
             {navigation(true)}
           </div>
           <div className="p-4 md:p-8">
-            <AdminPanel activeTab={activeTab} onActiveTabChange={setActiveTab} navigationMode="external" />
+            {activeTab === 'ai-learning' ? (
+              <Suspense fallback={<div className="flex min-h-40 items-center justify-center text-sm text-muted" role="status">Loading AI research workspace…</div>}>
+                <AILearning />
+              </Suspense>
+            ) : (
+              <AdminPanel activeTab={activeTab} onActiveTabChange={(tab) => setActiveTab(tab)} navigationMode="external" />
+            )}
           </div>
         </main>
       </div>
