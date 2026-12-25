@@ -261,13 +261,19 @@ function storedCalibration(value: unknown): ReturnCalibrationBucket[] | undefine
 }
 
 async function loadPersistedModel(supabase: SupabaseClient, pair: string, timeframe: string): Promise<ModelState | undefined> {
-  const { data, error } = await supabase.from('ml_model_artifacts').select('*')
+  const baseQuery = () => supabase.from('ml_model_artifacts').select('*')
     .eq('symbol', pair).eq('timeframe', timeframe).eq('algorithm', 'softmax-regression-v2')
     .eq('prediction_schema_version', PREDICTION_SCHEMA_VERSION)
     .eq('model_family', 'softmax-regression-v2')
-    .eq('feature_schema_version', FEATURE_SCHEMA_VERSION).eq('prediction_horizon', PRED_HORIZON)
+    .eq('feature_schema_version', FEATURE_SCHEMA_VERSION).eq('prediction_horizon', PRED_HORIZON);
+  // Prefer a previously approved artifact even when a newer candidate exists.
+  const approved = await baseQuery().eq('approval_state', 'approved').eq('calibrated', true).eq('no_edge', false)
     .order('trained_at', { ascending: false }).limit(1).maybeSingle();
-  if (error) throw new Error(`Could not load persisted ML model: ${error.message}`);
+  if (approved.error) throw new Error(`Could not load approved ML model: ${approved.error.message}`);
+  const latest = approved.data ? approved : await baseQuery().in('approval_state', ['candidate', 'no_edge'])
+    .order('trained_at', { ascending: false }).limit(1).maybeSingle();
+  if (latest.error) throw new Error(`Could not load persisted ML model: ${latest.error.message}`);
+  const data = latest.data;
   if (!data) return undefined;
   const row = data as unknown as StoredModelArtifact;
   const weightsValue = row.weights;
