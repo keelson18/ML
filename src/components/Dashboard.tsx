@@ -14,7 +14,7 @@ import PerfOverlay from './PerfOverlay';
 import AdminRoute from './AdminRoute';
 import Sidebar from './Sidebar';
 import MobileNavigation from './MobileNavigation';
-import { pathForSidebarTab, sidebarTabFromPath, type SidebarTab } from '../lib/routes';
+import { getInitialSidebarTab, pathForSidebarTab, sidebarTabFromPath, type SidebarTab } from '../lib/routes';
 import { formatMarketPrice, getDefaultMarketSymbol, getMarket, getMarketsByType, setDiscoveredMarkets, setMarketAvailability } from '../lib/markets';
 import { Button } from './ui';
 
@@ -46,7 +46,7 @@ type MarketDataStatus = 'LIVE' | 'DELAYED' | 'END_OF_DAY' | 'HISTORICAL' | 'MARK
 export default function Dashboard() {
   const { user, profile, signOut } = useAuth();
   const { theme, toggle } = useTheme();
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => profile?.role === 'admin' && window.location.pathname === '/' ? 'admin' : sidebarTabFromPath(window.location.pathname));
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => getInitialSidebarTab(window.location.pathname, profile?.role));
   const [marketType, setMarketType] = useState<MarketType>('crypto');
   const [symbol, setSymbol] = useState<string>(getDefaultMarketSymbol());
   const [availabilityRevision, setAvailabilityRevision] = useState(0);
@@ -114,7 +114,9 @@ export default function Dashboard() {
     const handlePopState = () => setSidebarTab(sidebarTabFromPath(window.location.pathname));
     window.addEventListener('popstate', handlePopState);
     const requestedTab = sidebarTabFromPath(window.location.pathname);
-    if (((requestedTab === 'admin' || requestedTab === 'ai-learning') && !isAdmin) || (requestedTab === 'dashboard' && window.location.pathname !== '/')) {
+    if (isAdmin && sidebarTab === 'admin' && requestedTab === 'dashboard') {
+      window.history.replaceState({}, '', pathForSidebarTab('admin'));
+    } else if (((requestedTab === 'admin' || requestedTab === 'ai-learning') && !isAdmin) || (requestedTab === 'dashboard' && window.location.pathname !== '/')) {
       window.history.replaceState({}, '', pathForSidebarTab('dashboard'));
       setSidebarTab('dashboard');
     }
