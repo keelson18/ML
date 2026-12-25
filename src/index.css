@@ -84,8 +84,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Keep the authenticated workspace on its original system font stack while
-   the public landing page retains its own typography. */
+/* Use Geist across the authenticated workspace and keep typography consistent. */
 .app-workspace {
   font-family: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-size: 14px;
