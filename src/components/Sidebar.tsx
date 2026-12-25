@@ -19,7 +19,6 @@ const NAV_ITEMS: { key: SidebarTab; label: string; icon: typeof Activity; adminO
   { key: 'backtesting', label: 'Backtesting', icon: History },
   { key: 'watchlists', label: 'Watchlists', icon: Star },
   { key: 'news', label: 'News', icon: Newspaper },
-  { key: 'ai-learning', label: 'AI Learning', icon: Brain, adminOnly: true },
   { key: 'settings', label: 'Settings', icon: Settings },
 ];
 
