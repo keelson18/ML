@@ -61,6 +61,31 @@ describe('authenticated personal workspace routes', () => {
     await app.close();
   });
 
+  it('updates only supplied preference fields without reading and rewriting the whole row', async () => {
+    const single = vi.fn().mockResolvedValue({
+      data: { theme: 'dark', notifications: { marketAlerts: false, news: true } },
+      error: null,
+    });
+    const select = vi.fn(() => ({ single }));
+    const upsert = vi.fn(() => ({ select }));
+    getSupabaseClientWithToken.mockReturnValue({ from: vi.fn(() => ({ upsert })) });
+    const app = await createApp();
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/me/preferences',
+      headers: { authorization: 'Bearer test-token' },
+      payload: { notifications: { marketAlerts: false, news: true } },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      user_id: '11111111-1111-4111-8111-111111111111',
+      notifications: { marketAlerts: false, news: true },
+    }), { onConflict: 'user_id' });
+    expect(upsert.mock.calls[0][0]).not.toHaveProperty('theme');
+    expect(response.json().notifications).toEqual({ marketAlerts: false, news: true });
+    await app.close();
+  });
+
   it('validates notification preferences', async () => {
     const app = await createApp();
     const response = await app.inject({
