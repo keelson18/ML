@@ -82,6 +82,29 @@ describe('authenticated personal workspace routes', () => {
     await app.close();
   });
 
+  it('filters personal preference and watchlist reads by the authenticated owner', async () => {
+    const maybeSingle = vi.fn().mockResolvedValue({ data: null, error: null });
+    const eq = vi.fn(() => ({ maybeSingle }));
+    const select = vi.fn(() => ({ eq }));
+    getSupabaseClientWithToken.mockReturnValue({ from: vi.fn(() => ({ select })) });
+    const app = await createApp();
+    const preferences = await app.inject({
+      method: 'GET',
+      url: '/api/v1/me/preferences',
+      headers: { authorization: 'Bearer test-token' },
+    });
+    const watchlist = await app.inject({
+      method: 'GET',
+      url: '/api/v1/me/watchlist',
+      headers: { authorization: 'Bearer test-token' },
+    });
+    expect(preferences.statusCode).toBe(200);
+    expect(watchlist.statusCode).toBe(200);
+    expect(eq).toHaveBeenNthCalledWith(1, 'user_id', '11111111-1111-4111-8111-111111111111');
+    expect(eq).toHaveBeenNthCalledWith(2, 'user_id', '11111111-1111-4111-8111-111111111111');
+    await app.close();
+  });
+
   it('saves a deduplicated validated watchlist', async () => {
     const upsert = vi.fn().mockResolvedValue({ error: null });
     getSupabaseClientWithToken.mockReturnValue({ from: vi.fn((table: string) => table === 'user_watchlists'
