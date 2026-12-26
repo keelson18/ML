@@ -48,11 +48,7 @@ export interface BotStatus {
     cycleInProgress: boolean;
     lastCycleAt: string | null;
     nextScheduledAt: string | null;
-    lastError: string | null;
-    leaseContentionCount: number;
-    leaseClaimFailureCount: number;
-    leaseRenewalFailureCount: number;
-    activeLeaseCount: number;
+    schedulerIssue: boolean;
   };
   enrollment: {
     enabled: boolean;
@@ -149,7 +145,7 @@ function deriveBaseAction(input: BotStatusSources): { action: BotActionState; bl
     return { action: 'DISABLED', blockingReason: 'AUTONOMOUS_TRADING is off; the bot manages existing positions but opens no new paper entries.' };
   }
   if (input.scheduler.lastError) {
-    return { action: 'ERROR', blockingReason: input.scheduler.lastError };
+    return { action: 'ERROR', blockingReason: 'The scheduler reported an internal error. Check the administrator system health page for details.' };
   }
   if (!input.enrollment) {
     return { action: 'DISABLED', blockingReason: 'This account has no paper autopilot enrollment.' };
@@ -336,11 +332,7 @@ export async function buildBotStatus(accountId: string, symbol: string, timefram
       cycleInProgress: scheduler.cycleInProgress,
       lastCycleAt: scheduler.lastCycleAt,
       nextScheduledAt: scheduler.nextScheduledAt,
-      lastError: scheduler.lastError,
-      leaseContentionCount: scheduler.leaseContentionCount,
-      leaseClaimFailureCount: scheduler.leaseClaimFailureCount,
-      leaseRenewalFailureCount: scheduler.leaseRenewalFailureCount,
-      activeLeaseCount: scheduler.activeLeaseCount,
+      schedulerIssue: Boolean(scheduler.lastError),
     },
     enrollment,
     data: {
