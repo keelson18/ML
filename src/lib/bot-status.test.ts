@@ -12,7 +12,7 @@ function status(overrides: Partial<BotStatus> = {}): BotStatus {
   return {
     action: 'MONITORING', selectedSymbol: 'BTCUSD', assetClass: 'crypto', settlementCurrency: 'USD', timeframe: '15m',
     botEnabled: true, shadowMode: false,
-    scheduler: { running: true, cycleInProgress: false, lastCycleAt: null, nextScheduledAt: null, lastError: null, leaseContentionCount: 0, leaseClaimFailureCount: 0, leaseRenewalFailureCount: 0, activeLeaseCount: 0 },
+    scheduler: { running: true, cycleInProgress: false, lastCycleAt: null, nextScheduledAt: null, schedulerIssue: false },
     enrollment: { enabled: true, symbols: ['BTCUSD'], pausedReason: null, lastRunAt: null },
     data: { providerSupported: true, provider: 'twelvedata', sourceInstrument: 'BTC/USD', status: 'verified', checkedAt: 1, reason: null, sessionOpen: true, sessionReason: '24/7' },
     analysis: { state: 'NO_SETUP', marketBias: 'UNKNOWN' },
