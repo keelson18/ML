@@ -149,7 +149,7 @@ export class PaperAutopilotScheduler {
     this.loggedGateEvents.set(key, true);
     if (this.loggedGateEvents.size > 2000) this.loggedGateEvents.clear();
     this.gateBlockedCounts[gate] = (this.gateBlockedCounts[gate] ?? 0) + 1;
-    this.lastGateBlocks[gate] = { accountId, reason, cycleAt: cycle };
+    this.lastGateBlocks[`${accountId}:${gate}`] = { accountId, reason, cycleAt: cycle };
     console.warn(JSON.stringify({ event: 'paper_autopilot_gate_blocked', accountId, cycleAt: cycle, gate, reason }));
   }
 

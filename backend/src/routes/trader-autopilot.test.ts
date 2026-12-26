@@ -67,8 +67,8 @@ describe('paper autopilot resume authorization', () => {
       lastCycleAt: '2026-12-26T00:00:00.000Z', lastError: 'internal provider credential error',
       activeLeaseCount: 4, leaseContentionCount: 9, gateBlockedCounts: { data: 12 },
       lastGateBlocks: {
-        'user-gate': { accountId: 'user-123', reason: 'This account is paused.', cycleAt: '2026-12-26T00:00:00.000Z' },
-        'other-user-gate': { accountId: 'user-456', reason: 'Another account is paused.', cycleAt: '2026-12-26T00:00:00.000Z' },
+        'user-123:provider-unavailable': { accountId: 'user-123', reason: 'This account provider is unavailable.', cycleAt: '2026-12-26T00:00:00.000Z' },
+        'user-456:provider-unavailable': { accountId: 'user-456', reason: 'Another account provider is unavailable.', cycleAt: '2026-12-26T00:00:00.000Z' },
       },
     });
   });
@@ -85,7 +85,7 @@ describe('paper autopilot resume authorization', () => {
     const diagnostics = response.json().diagnostics;
     expect(diagnostics).toEqual({
       lastGateBlocks: {
-        'user-gate': { reason: 'This account is paused.', cycleAt: '2026-12-26T00:00:00.000Z' },
+        'provider-unavailable': { reason: 'This account provider is unavailable.', cycleAt: '2026-12-26T00:00:00.000Z' },
       },
     });
     expect(JSON.stringify(diagnostics)).not.toContain('internal provider credential error');
