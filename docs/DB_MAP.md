@@ -5,9 +5,9 @@ Status means: **authoritative** is read or written by active application paths; 
 | Table | Status | Current role |
 | --- | --- | --- |
 | `paper_sim_accounts` | authoritative | Canonical versioned paper account state. Reads are owner-scoped; writes go through `record_paper_account_update`; direct table writes are revoked. |
-| `decision_ledger` | authoritative | Append-only event and scheduled/trade snapshots with a per-account hash chain. |
-| `paper_fills` | authoritative | Relational projection of entry and exit fills. |
-| `shadow_trades` | authoritative | Projection of shadow signals. |
+| `decision_ledger` | authoritative | Append-only event and scheduled/trade snapshots with a per-account hash chain; reads are owner-only, including for administrators. |
+| `paper_fills` | authoritative | Relational projection of entry and exit fills; reads are owner-only. |
+| `shadow_trades` | authoritative | Projection of shadow signals; reads are owner-only. |
 | `paper_autopilot` | authoritative | Per-user enrollment, symbols, safety pause and run timestamp; reads are owner-scoped, including for administrators. |
 | `autopilot_settings` | authoritative | Database-owned per-user and global symbol caps. |
 | `market_access_restrictions` | authoritative | Explicit administrator/MFA audited chart-access restrictions; direct table access is revoked and writes go through `admin_set_market_access_restriction`. |
