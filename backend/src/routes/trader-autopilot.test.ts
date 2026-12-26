@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => {
     maybeSingle, eq, select, from,
     userRpc: vi.fn(),
     serviceRpc: vi.fn(),
+    schedulerDiagnostics: vi.fn(),
   };
 });
 
@@ -35,7 +36,7 @@ vi.mock('../services/marketRestrictions', () => ({
 }));
 
 vi.mock('../autonomy/paper-autopilot', () => ({
-  paperAutopilotScheduler: { diagnostics: vi.fn(() => ({ lastGateBlocks: {}, lastCycleAt: null, lastError: null, activeLeaseCount: 0, leaseContentionCount: 0, gateBlockedCounts: {} })) },
+  paperAutopilotScheduler: { diagnostics: mocks.schedulerDiagnostics },
   configuredAutopilotSymbols: vi.fn((symbols: string[]) => symbols),
   isAutopilotSymbol: vi.fn(() => true),
 }));
@@ -61,6 +62,35 @@ describe('paper autopilot resume authorization', () => {
     vi.clearAllMocks();
     mocks.maybeSingle.mockResolvedValue({ data: { enabled: true, symbols: ['BTCUSD'] }, error: null });
     mocks.serviceRpc.mockResolvedValue({ data: null, error: null });
+    mocks.userRpc.mockResolvedValue({ data: { maxSymbolsPerUser: 3 }, error: null });
+    mocks.schedulerDiagnostics.mockReturnValue({
+      lastCycleAt: '2026-12-26T00:00:00.000Z', lastError: 'internal provider credential error',
+      activeLeaseCount: 4, leaseContentionCount: 9, gateBlockedCounts: { data: 12 },
+      lastGateBlocks: {
+        'user-gate': { accountId: 'user-123', reason: 'This account is paused.', cycleAt: '2026-12-26T00:00:00.000Z' },
+        'other-user-gate': { accountId: 'user-456', reason: 'Another account is paused.', cycleAt: '2026-12-26T00:00:00.000Z' },
+      },
+    });
+  });
+
+  it('returns only this account’s gate blocks, not global scheduler diagnostics', async () => {
+    const app = await createApp();
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/v1/trader/autopilot',
+      headers: { authorization: 'Bearer user-123' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const diagnostics = response.json().diagnostics;
+    expect(diagnostics).toEqual({
+      lastGateBlocks: {
+        'user-gate': { reason: 'This account is paused.', cycleAt: '2026-12-26T00:00:00.000Z' },
+      },
+    });
+    expect(JSON.stringify(diagnostics)).not.toContain('internal provider credential error');
+    expect(JSON.stringify(diagnostics)).not.toContain('user-456');
+    await app.close();
   });
 
   it('uses the server-only resume RPC after checking the caller owns an enabled enrollment', async () => {
