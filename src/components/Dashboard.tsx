@@ -99,6 +99,8 @@ export default function Dashboard() {
     };
   }, [openHeaderPanel]);
 
+  useEffect(() => { setOpenHeaderPanel(null); }, [user?.id]);
+
   const isAdmin = profile?.role === 'admin';
   const inAdminWorkspace = sidebarTab === 'admin' || sidebarTab === 'ai-learning';
   const perfOverlayEnabled = isPerfOverlayEnabled(window.location.search, isAdmin, import.meta.env.DEV);
@@ -309,7 +311,7 @@ export default function Dashboard() {
       .then((decision) => { if (!cancelled && revision === seriesRevisionRef.current) { setServerDecisionContext(decision ? { symbol, timeframe, candleTime: decision.candleTime ?? decisionCandles.at(-1)!.time, decision } : null); setServerDecisionError(decision ? null : 'Decision service returned no result.'); } })
       .catch((error) => { if (!cancelled) { setServerDecisionContext(null); setServerDecisionError(error instanceof Error ? error.message : 'Decision analysis failed.'); } });
     return () => { cancelled = true; };
-  }, [decisionCandles, symbol, timeframe, loading, seriesRevision, dataProvider, sidebarTab]);
+  }, [decisionCandles, symbol, timeframe, loading, seriesRevision, dataProvider, sidebarTab, user?.id]);
 
   const signals = useMemo(() => {
     if (decisionCandles.length < 60) return [] as Signal[];
@@ -327,7 +329,7 @@ export default function Dashboard() {
   const lastUpdateLabel = lastUpdateAt ? new Date(lastUpdateAt).toLocaleString() : 'not available';
 
   const renderContent = () => {
-    if (sidebarTab === 'settings') return <SettingsPage />;
+    if (sidebarTab === 'settings') return <SettingsPage key={user?.id ?? 'anonymous'} />;
 
     if (sidebarTab === 'markets') return <MarketsPage />;
     if (sidebarTab === 'charts') return <ChartsPage symbol={symbol} marketType={marketType} timeframe={timeframe} markets={availableMarkets} theme={theme} candles={candles} loading={loading} error={dataError} lastUpdateAt={lastUpdateAt} onMarketTypeChange={handleMarketTypeChange} onSymbolChange={setSymbol} onTimeframeChange={setTimeframe} onRetry={() => setReloadKey((key) => key + 1)} />;
@@ -441,8 +443,8 @@ export default function Dashboard() {
             <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme" className="app-header-icon-button !h-8 !w-8 !min-h-8 rounded-lg p-2 text-muted hover:bg-bg hover:text-text" title="Toggle theme">
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </Button>
-            <NotificationBell ref={notificationRef} open={openHeaderPanel === 'notifications'} onToggle={() => setOpenHeaderPanel((current) => current === 'notifications' ? null : 'notifications')} userId={user?.id} onOpenNews={() => { setOpenHeaderPanel(null); navigateToTab('news'); }} />
-            <AvatarMenu ref={accountMenuRef} open={openHeaderPanel === 'account'} onToggle={() => setOpenHeaderPanel((current) => current === 'account' ? null : 'account')} email={user?.email ?? ''} displayName={profile?.displayName} avatarPath={profile?.avatarUrl} role={profile?.role ?? 'user'} onSettings={() => { setOpenHeaderPanel(null); navigateToTab('settings'); }} onSignOut={() => { setOpenHeaderPanel(null); void signOut(); }} />
+            <NotificationBell key={user?.id ?? 'anonymous'} ref={notificationRef} open={openHeaderPanel === 'notifications'} onToggle={() => setOpenHeaderPanel((current) => current === 'notifications' ? null : 'notifications')} userId={user?.id} onOpenNews={() => { setOpenHeaderPanel(null); navigateToTab('news'); }} />
+            <AvatarMenu key={user?.id ?? 'anonymous'} ref={accountMenuRef} open={openHeaderPanel === 'account'} onToggle={() => setOpenHeaderPanel((current) => current === 'account' ? null : 'account')} email={user?.email ?? ''} displayName={profile?.displayName} avatarPath={profile?.avatarUrl} role={profile?.role ?? 'user'} onSettings={() => { setOpenHeaderPanel(null); navigateToTab('settings'); }} onSignOut={() => { setOpenHeaderPanel(null); void signOut(); }} />
           </div>
         </header>
 
@@ -474,8 +476,10 @@ const NotificationBell = forwardRef<HTMLDivElement, { open: boolean; onToggle: (
   const [error, setError] = useState(false);
   useEffect(() => {
     let active = true;
+    setNotifications([]);
+    setError(false);
+    if (!userId) return () => { active = false; };
     const refresh = () => {
-      if (!userId) return;
       void fetchNotifications(userId).then((items) => { if (active) { setNotifications(items); setError(false); } }).catch(() => { if (active) setError(true); });
     };
     refresh();
@@ -501,7 +505,12 @@ const NotificationBell = forwardRef<HTMLDivElement, { open: boolean; onToggle: (
 });
 const AvatarMenu = forwardRef<HTMLDivElement, { open: boolean; onToggle: () => void; email: string; displayName?: string; avatarPath?: string; role: string; onSettings: () => void; onSignOut: () => void }>(function AvatarMenu({ open, onToggle, email, displayName, avatarPath, role, onSettings, onSignOut }, ref) {
   const [avatar, setAvatar] = useState<string | null>(null);
-  useEffect(() => { let active = true; void resolveAvatarUrl(avatarPath).then((url) => { if (active) setAvatar(url); }); return () => { active = false; }; }, [avatarPath]);
+  useEffect(() => {
+    let active = true;
+    setAvatar(null);
+    if (avatarPath) void resolveAvatarUrl(avatarPath).then((url) => { if (active) setAvatar(url); });
+    return () => { active = false; };
+  }, [avatarPath]);
   const initials = (displayName || email).split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || 'U';
   return <div ref={ref} className="relative">
     <button type="button" onClick={onToggle} aria-haspopup="menu" aria-expanded={open} aria-label="Open account menu" className="account-trigger flex items-center gap-2 rounded-full p-1.5 text-muted hover:bg-bg hover:text-text">
