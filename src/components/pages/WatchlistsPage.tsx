@@ -84,6 +84,7 @@ export default function WatchlistsPage({ userId }: Props) {
       return;
     }
     setQuoteLoading(true);
+    setQuotes({});
     try {
       const entries = await Promise.all(symbols.map(async (symbol) => {
         try {
