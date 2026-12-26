@@ -34,8 +34,10 @@ export default function SettingsPage() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setNotifications(DEFAULT_NOTIFICATIONS);
     setPreferencesFailed(false);
     setError(null);
+    setSaved(false);
     workspaceApi.getPreferences()
       .then((preferences) => {
         if (cancelled) return;
@@ -54,7 +56,14 @@ export default function SettingsPage() {
 
   useEffect(() => { setDisplayName(profile?.displayName ?? ''); }, [profile?.displayName]);
   useEffect(() => { setEmail(user?.email ?? ''); }, [user?.email]);
-  useEffect(() => { let active = true; void resolveAvatarUrl(profile?.avatarUrl).then((url) => { if (active) setAvatarUrl(url); }); return () => { active = false; }; }, [profile?.avatarUrl]);
+  useEffect(() => {
+    let active = true;
+    setAvatarUrl(null);
+    if (profile?.avatarUrl) {
+      void resolveAvatarUrl(profile.avatarUrl).then((url) => { if (active) setAvatarUrl(url); });
+    }
+    return () => { active = false; };
+  }, [user?.id, profile?.avatarUrl]);
 
   const uploadAvatar = async (file?: File) => {
     if (!file || !user) return;
