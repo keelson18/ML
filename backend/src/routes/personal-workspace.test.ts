@@ -2,7 +2,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { personalWorkspaceRoutes } from './personal-workspace';
 
-const { getSupabaseClientWithToken } = vi.hoisted(() => ({
+const { getSupabaseClientWithToken, getSupabaseClient } = vi.hoisted(() => ({
   getSupabaseClientWithToken: vi.fn(),
   getSupabaseClient: vi.fn(),
 }));
