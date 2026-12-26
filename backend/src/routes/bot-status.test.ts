@@ -28,7 +28,7 @@ function statusFixture(overrides: Partial<ClientBotStatus> = {}): ClientBotStatu
   return {
     action: 'WAITING_FOR_TRIGGER', selectedSymbol: 'BTCUSD', assetClass: 'crypto', settlementCurrency: 'USD',
     timeframe: '15m', botEnabled: true, shadowMode: false,
-    scheduler: { running: true, cycleInProgress: false, lastCycleAt: '2026-11-05T00:00:00.000Z', nextScheduledAt: null, lastError: null, leaseContentionCount: 0, leaseClaimFailureCount: 0, leaseRenewalFailureCount: 0, activeLeaseCount: 0 },
+    scheduler: { running: true, cycleInProgress: false, lastCycleAt: '2026-11-05T00:00:00.000Z', nextScheduledAt: null, schedulerIssue: false },
     enrollment: { enabled: true, symbols: ['BTCUSD'], pausedReason: null, lastRunAt: null },
     data: { providerSupported: true, provider: 'twelvedata', sourceInstrument: 'BTC/USD', status: 'verified', checkedAt: 1, reason: null, sessionOpen: true, sessionReason: '24/7' },
     analysis: { state: 'PLAN_AVAILABLE', marketBias: 'BUY' },
@@ -73,6 +73,24 @@ describe('bot status route', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ status: statusFixture() });
     expect(mocks.buildBotStatus).toHaveBeenCalledWith('user-1', 'BTCUSD', '15m');
+    await app.close();
+  });
+
+  it('exposes only a generic scheduler issue in personal status, never internal errors or global lease metrics', async () => {
+    const fixture = statusFixture({
+      action: 'ERROR',
+      blockingReason: 'The scheduler reported an internal error. Check the administrator system health page for details.',
+      scheduler: { running: true, cycleInProgress: false, lastCycleAt: null, nextScheduledAt: null, schedulerIssue: true },
+    });
+    mocks.buildBotStatus.mockResolvedValueOnce(fixture);
+    const app = await createApp();
+    const response = await app.inject({ url: '/api/v1/trader/bot-status?symbol=BTCUSD&timeframe=15m', headers: { authorization: 'Bearer user-1' } });
+    expect(response.statusCode).toBe(200);
+    const body = JSON.stringify(response.json());
+    expect(body).not.toContain('internal provider credential');
+    expect(body).not.toContain('leaseContentionCount');
+    expect(body).not.toContain('activeLeaseCount');
+    expect(response.json().status.scheduler.schedulerIssue).toBe(true);
     await app.close();
   });
 
