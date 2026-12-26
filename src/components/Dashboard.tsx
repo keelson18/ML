@@ -243,7 +243,8 @@ export default function Dashboard() {
       frame = null;
       const arr = candlesRef.current;
       setCandles(arr);
-      setDataError(null);
+      // A provider stream tick does not prove the canonical REST series recovered.
+      // Keep the fetch error until a successful canonical request clears it.
       const serverNow = candleCacheRef.current.get(cacheKey)?.fetchedAt ?? null;
       if (closedTime !== null && serverNow !== null) {
         const time = closedTime;
