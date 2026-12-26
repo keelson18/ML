@@ -6,7 +6,7 @@ import { workspaceApi, type UserPreferences } from '../../api/workspace';
 import { supabase } from '../../lib/supabase';
 import { resolveAvatarUrl } from '../../lib/avatar';
 import { changePasswordWithReauthentication, signOutOtherSessions, validateAvatarFile } from '../../lib/account-security';
-import { downloadPersonalDataExport } from '../../lib/backend-api';
+import { authenticatedBackendRequest, downloadPersonalDataExport } from '../../lib/backend-api';
 
 const DEFAULT_NOTIFICATIONS: UserPreferences['notifications'] = { marketAlerts: true, news: false };
 
@@ -61,12 +61,15 @@ export default function SettingsPage() {
     setAccountBusy(true); setAccountMessage('');
     try {
       await validateAvatarFile(file);
-      const extension = file.type === 'image/jpeg' ? 'jpg' : file.type.split('/')[1];
-      const path = `${user.id}/profile.${extension}`;
-      const { error: uploadError } = await supabase.storage.from('avatars').upload(path, file, { upsert: true, contentType: file.type });
-      if (uploadError) throw uploadError;
-      const { error: profileError } = await supabase.from('profiles').update({ avatar_url: path }).eq('id', user.id);
-      if (profileError) throw profileError;
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      await authenticatedBackendRequest<{ avatarUrl: string }>('/api/v1/me/avatar', {
+        method: 'POST',
+        body: JSON.stringify({ contentType: file.type, data: btoa(binary) }),
+      });
       await refreshProfile(); setAccountMessage('Profile picture updated.');
     } catch (uploadError) { setAccountMessage(uploadError instanceof Error ? uploadError.message : 'Could not upload the profile picture.'); }
     finally { setAccountBusy(false); }
