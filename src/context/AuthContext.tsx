@@ -47,6 +47,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let mounted = true;
     const initialRevision = sessionRevisionRef.current;
     void supabase.auth.getSession().then(async ({ data }) => {
+      // An auth event may have delivered a newer identity while getSession was pending.
+      if (sessionRevisionRef.current !== initialRevision) return;
       const applied = await applySession(data.session);
       if (mounted && applied) setLoading(false);
     }).catch(() => {
