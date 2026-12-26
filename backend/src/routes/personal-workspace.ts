@@ -72,9 +72,10 @@ export async function personalWorkspaceRoutes(app: FastifyInstance) {
     return { avatarUrl: objectPath };
   });
   app.get('/api/v1/me/preferences', { preHandler: app.requireAuth }, async (request, reply) => {
-    if (!request.accessToken) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!request.authenticatedUserId || !request.accessToken) return reply.code(401).send({ error: 'Authentication required.' });
     const client = getSupabaseClientWithToken(request.accessToken);
-    const { data, error } = await client.from('user_preferences').select('theme,notifications').maybeSingle();
+    const { data, error } = await client.from('user_preferences').select('theme,notifications')
+      .eq('user_id', request.authenticatedUserId).maybeSingle();
     if (error) return reply.code(503).send({ error: 'User preferences are unavailable.' });
     const notifications = data?.notifications as { marketAlerts?: unknown; news?: unknown } | null;
     return {
@@ -104,9 +105,10 @@ export async function personalWorkspaceRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/v1/me/watchlist', { preHandler: app.requireAuth }, async (request, reply) => {
-    if (!request.accessToken) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!request.authenticatedUserId || !request.accessToken) return reply.code(401).send({ error: 'Authentication required.' });
     const client = getSupabaseClientWithToken(request.accessToken);
-    const { data, error } = await client.from('user_watchlists').select('symbols').maybeSingle();
+    const { data, error } = await client.from('user_watchlists').select('symbols')
+      .eq('user_id', request.authenticatedUserId).maybeSingle();
     if (error) return reply.code(503).send({ error: 'Watchlist is unavailable.' });
     return { symbols: Array.isArray(data?.symbols) ? data.symbols : [] };
   });
