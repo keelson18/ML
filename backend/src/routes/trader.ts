@@ -75,7 +75,7 @@ export async function traderRoutes(app: FastifyInstance) {
     const scheduler = paperAutopilotScheduler.diagnostics();
     const lastGateBlocks = Object.fromEntries(Object.entries(scheduler.lastGateBlocks)
       .filter(([, item]) => item.accountId === request.authenticatedUserId)
-      .map(([gate, item]) => [gate, { reason: item.reason, cycleAt: item.cycleAt }]));
+      .map(([key, item]) => [key.slice(key.indexOf(':') + 1), { reason: item.reason, cycleAt: item.cycleAt }]));
     return { enabled: Boolean(data?.enabled), symbols: data?.symbols ?? defaultAutopilotSymbols.filter((symbol) => availableSymbols.includes(symbol)),
       pausedReason: data?.paused_reason ?? null, lastRunAt: data?.last_run_at ?? null,
       availableSymbols, marketReadiness,
