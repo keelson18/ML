@@ -4,8 +4,9 @@ import { personalWorkspaceRoutes } from './personal-workspace';
 
 const { getSupabaseClientWithToken } = vi.hoisted(() => ({
   getSupabaseClientWithToken: vi.fn(),
+  getSupabaseClient: vi.fn(),
 }));
-vi.mock('../db', () => ({ getSupabaseClientWithToken }));
+vi.mock('../db', () => ({ getSupabaseClientWithToken, getSupabaseClient }));
 
 async function createApp() {
   const app = Fastify();
@@ -22,9 +23,46 @@ async function createApp() {
   return app;
 }
 
-afterEach(() => getSupabaseClientWithToken.mockReset());
+afterEach(() => { getSupabaseClientWithToken.mockReset(); getSupabaseClient.mockReset(); });
 
 describe('authenticated personal workspace routes', () => {
+  it('rejects profile images whose bytes do not match the declared image type', async () => {
+    const app = await createApp();
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/me/avatar',
+      headers: { authorization: 'Bearer test-token' },
+      payload: { contentType: 'image/png', data: Buffer.from('not a png').toString('base64') },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(getSupabaseClient).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('stores a validated profile image under the authenticated user folder', async () => {
+    const userId = '11111111-1111-4111-8111-111111111111';
+    const upload = vi.fn().mockResolvedValue({ error: null });
+    const remove = vi.fn().mockResolvedValue({ error: null });
+    const maybeSingle = vi.fn().mockResolvedValue({ data: { id: userId }, error: null });
+    const select = vi.fn(() => ({ maybeSingle }));
+    const eq = vi.fn(() => ({ select }));
+    const update = vi.fn(() => ({ eq }));
+    getSupabaseClient.mockReturnValue({ storage: { from: vi.fn(() => ({ upload, remove })) } });
+    getSupabaseClientWithToken.mockReturnValue({ from: vi.fn(() => ({ update })) });
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const app = await createApp();
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/me/avatar',
+      headers: { authorization: 'Bearer test-token' },
+      payload: { contentType: 'image/png', data: png.toString('base64') },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(upload).toHaveBeenCalledWith(`${userId}/profile.png`, png, expect.objectContaining({ contentType: 'image/png', upsert: true }));
+    expect(update).toHaveBeenCalledWith({ avatar_url: `${userId}/profile.png` });
+    await app.close();
+  });
+
   it('rejects anonymous watchlist and preference requests', async () => {
     const app = await createApp();
     expect((await app.inject('/api/v1/me/watchlist')).statusCode).toBe(401);
