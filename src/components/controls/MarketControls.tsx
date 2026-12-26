@@ -44,12 +44,12 @@ export function MarketTypeSelect({ id, className, ariaLabel, value, onChange, sh
     };
   }, [open]);
   return (
-    <div ref={rootRef} className="relative min-w-0">
-      <button id={id} type="button" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open}
+    <div ref={rootRef} className="relative min-w-0 flex-1">
+      <button id={id} type="button" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} title={selected?.label ?? 'Markets'}
         onClick={() => setOpen((current) => !current)}
-        className={className ?? 'inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text hover:border-primary/50'}>
+        className={`inline-flex w-full min-w-0 items-center justify-between gap-2 ${className ?? 'rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text hover:border-primary/50'}`}>
         {showIcon && <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />}
-        <span>{selected?.label ?? 'Markets'}</span>
+        <span className="min-w-0 flex-1 truncate">{selected?.label ?? 'Markets'}</span>
         <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && <div role="listbox" aria-label={ariaLabel}
@@ -106,11 +106,11 @@ export function MarketSymbolSelect({ id, className, ariaLabel, value, onChange, 
     setQuery('');
   };
   return (
-    <div ref={rootRef} className="relative min-w-0">
-      <button id={id} type="button" aria-label={ariaLabel} aria-haspopup="dialog" aria-expanded={open}
+    <div ref={rootRef} className="relative min-w-0 flex-1">
+      <button id={id} type="button" aria-label={ariaLabel} aria-haspopup="dialog" aria-expanded={open} title={selected?.label ?? value ?? 'Select market'}
         onClick={() => setOpen((current) => !current)}
-        className={className ?? 'inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-text hover:border-primary/50'}>
-        <span className="truncate">{selected?.label ?? value ?? 'Select market'}</span>
+        className={`inline-flex w-full min-w-0 items-center justify-between gap-2 ${className ?? 'rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-text hover:border-primary/50'}`}>
+        <span className="min-w-0 flex-1 truncate">{selected?.label ?? value ?? 'Select market'}</span>
         <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && <div role="dialog" aria-label={ariaLabel}

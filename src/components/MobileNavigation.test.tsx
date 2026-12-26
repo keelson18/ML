@@ -7,10 +7,10 @@ const renderNavigation = (isAdmin: boolean) => renderToStaticMarkup(
 );
 
 describe('MobileNavigation', () => {
-  it('renders Dashboard, Signal Intelligence, and More entry', () => {
+  it('renders four primary tabs and the More entry', () => {
     const markup = renderNavigation(false);
-    expect(markup.match(/class="mobile-tab(?: is-active)?"/g)).toHaveLength(3);
-    for (const label of ['Dashboard', 'Signal Intelligence', 'More']) expect(markup).toContain(`>${label}<`);
+    expect(markup.match(/class="mobile-tab(?: is-active)?"/g)).toHaveLength(5);
+    for (const label of ['Dashboard', 'Watchlists', 'Charts', 'Markets', 'More']) expect(markup).toContain(`>${label}<`);
     expect(markup).not.toContain('sidebar-backdrop');
     expect(markup).not.toContain('AI Learning');
   });

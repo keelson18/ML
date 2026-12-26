@@ -139,7 +139,7 @@ export function LandingCTA({ onSignIn, onSignUp }: AuthActions) {
 export function LandingFooter({ onSignIn, onSignUp }: AuthActions) {
   return (
     <footer className="marketing-footer">
-      <div className="marketing-footer-main"><a className="marketing-brand" href="#top"><span className="marketing-brand-mark"><Activity aria-hidden="true" /></span><span>Quantum <small>INTELLIGENCE</small></span></a><p>Market research and decision intelligence, built around evidence you can inspect.</p></div>
+      <div className="marketing-footer-main"><a className="marketing-brand" href="#top"><span className="marketing-brand-mark"><img src="/logo.png" alt="" /></span><span>Quantum <small>INTELLIGENCE</small></span></a><p>Market research and decision intelligence, built around evidence you can inspect.</p></div>
       <div className="marketing-footer-links"><div><strong>Explore</strong><a href="#overview">Platform</a><a href="#markets">Supported markets</a><a href="#research">Research workflow</a><a href="#methodology">Methodology</a></div><div><strong>Workspace</strong><button type="button" onClick={onSignIn}>Sign in</button><button type="button" onClick={onSignUp}>Create an account</button><a href="#faq">FAQs</a></div></div>
       <div className="marketing-footer-bottom"><span>© {new Date().getFullYear()} Quantum Intelligence</span><span>Research and decision support only. No live trade execution.</span></div>
     </footer>

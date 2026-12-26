@@ -150,15 +150,18 @@ export default function Dashboard() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [isAdmin]);
 
-  // Let market lists open the selected symbol in the dashboard chart.
+  // Let market lists open the selected symbol in Charts.
   useEffect(() => {
     const openMarketChart = (event: Event) => {
       const requestedSymbol = (event as CustomEvent<{ symbol?: unknown }>).detail?.symbol;
-      if (typeof requestedSymbol !== 'string' || !getMarket(requestedSymbol)) return;
+      if (typeof requestedSymbol !== 'string') return;
+      const market = getMarket(requestedSymbol);
+      if (!market) return;
       setSymbol(requestedSymbol);
-      const path = pathForSidebarTab('dashboard');
+      setMarketType(market.marketType);
+      const path = pathForSidebarTab('charts');
       if (window.location.pathname !== path) window.history.pushState({}, '', path);
-      setSidebarTab('dashboard');
+      setSidebarTab('charts');
     };
     window.addEventListener('qi:navigate-market', openMarketChart);
     return () => window.removeEventListener('qi:navigate-market', openMarketChart);
@@ -327,6 +330,7 @@ export default function Dashboard() {
   }, [candles]);
 
   const lastUpdateLabel = lastUpdateAt ? new Date(lastUpdateAt).toLocaleString() : 'not available';
+  const showGlobalMarketControls = ['ai-analysis', 'strategies'].includes(sidebarTab);
 
   const renderContent = () => {
     if (sidebarTab === 'settings') return <SettingsPage key={user?.id ?? 'anonymous'} />;
@@ -396,7 +400,7 @@ export default function Dashboard() {
             <button type="button" onClick={() => setReloadKey((key) => key + 1)} className="rounded border border-warning/40 px-2 py-1 font-medium hover:bg-warning/10">Retry</button>
           </div>
         )}
-        <AutonomousCommandCenter symbol={symbol} timeframe={timeframe} candles={candles} candlesStale={Boolean((dataError || dataStale || marketDataStatus === 'OFFLINE') && candles.length)} priceIsLive={marketDataStatus === 'LIVE' && !dataError && !dataStale} serverDecision={serverDecision} serverDecisionError={serverDecisionError} markets={availableMarkets} onSymbolChange={setSymbol} theme={theme} livePrice={livePrice} loading={loading} />
+        <AutonomousCommandCenter symbol={symbol} timeframe={timeframe} candles={candles} candlesStale={Boolean((dataError || dataStale || marketDataStatus === 'OFFLINE') && candles.length)} priceIsLive={marketDataStatus === 'LIVE' && !dataError && !dataStale} serverDecision={serverDecision} serverDecisionError={serverDecisionError} markets={availableMarkets} theme={theme} livePrice={livePrice} loading={loading} />
       </div>
     );
   };
@@ -428,14 +432,14 @@ export default function Dashboard() {
         {/* Header */}
         <header className="app-header h-14 border-b border-border bg-surface/80 backdrop-blur-md flex items-center justify-between px-4 lg:px-6 shrink-0">
           <div className="app-header-brand">
-            <div className="app-header-mark"><Activity className="w-4 h-4 text-primary" /></div>
+            <div className="app-header-mark"><img src="/logo.png" alt="" /></div>
             <span className="app-header-wordmark">Quantum <small>INTELLIGENCE</small></span>
           </div>
-          {sidebarTab !== 'dashboard' && <div className="hidden md:flex min-w-0 flex-1 items-center justify-center gap-2 px-3">
+          {showGlobalMarketControls && <div className="hidden md:flex min-w-0 flex-1 items-center justify-center gap-2 px-3">
             <label className="sr-only" htmlFor="global-market-type">Market type</label>
-            <MarketTypeSelect id="global-market-type" ariaLabel="Market type" value={marketType} onChange={handleMarketTypeChange} className="max-w-28 truncate rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text" />
+            <MarketTypeSelect id="global-market-type" ariaLabel="Market type" value={marketType} onChange={handleMarketTypeChange} className="min-w-0 max-w-40 truncate rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text" />
             <label className="sr-only" htmlFor="global-market-symbol">Market symbol</label>
-            <MarketSymbolSelect id="global-market-symbol" ariaLabel="Market symbol" value={symbol} onChange={setSymbol} markets={availableMarkets} className="max-w-36 truncate rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text" />
+            <MarketSymbolSelect id="global-market-symbol" ariaLabel="Market symbol" value={symbol} onChange={setSymbol} markets={availableMarkets} className="min-w-0 max-w-44 truncate rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text" />
             <label className="sr-only" htmlFor="global-timeframe">Analysis timeframe</label>
             <TimeframeSelect id="global-timeframe" ariaLabel="Analysis timeframe" value={timeframe} onChange={setTimeframe} className="w-20" />
           </div>}
@@ -443,13 +447,13 @@ export default function Dashboard() {
             <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme" className="app-header-icon-button !h-8 !w-8 !min-h-8 rounded-lg p-2 text-muted hover:bg-bg hover:text-text" title="Toggle theme">
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </Button>
-            <NotificationBell key={user?.id ?? 'anonymous'} ref={notificationRef} open={openHeaderPanel === 'notifications'} onToggle={() => setOpenHeaderPanel((current) => current === 'notifications' ? null : 'notifications')} userId={user?.id} onOpenNews={() => { setOpenHeaderPanel(null); navigateToTab('news'); }} />
-            <AvatarMenu key={user?.id ?? 'anonymous'} ref={accountMenuRef} open={openHeaderPanel === 'account'} onToggle={() => setOpenHeaderPanel((current) => current === 'account' ? null : 'account')} email={user?.email ?? ''} displayName={profile?.displayName} avatarPath={profile?.avatarUrl} role={profile?.role ?? 'user'} onSettings={() => { setOpenHeaderPanel(null); navigateToTab('settings'); }} onSignOut={() => { setOpenHeaderPanel(null); void signOut(); }} />
+            <NotificationBell key={`notifications-${user?.id ?? 'anonymous'}`} ref={notificationRef} open={openHeaderPanel === 'notifications'} onToggle={() => setOpenHeaderPanel((current) => current === 'notifications' ? null : 'notifications')} userId={user?.id} onOpenNews={() => { setOpenHeaderPanel(null); navigateToTab('news'); }} />
+            <AvatarMenu key={`account-${user?.id ?? 'anonymous'}`} ref={accountMenuRef} open={openHeaderPanel === 'account'} onToggle={() => setOpenHeaderPanel((current) => current === 'account' ? null : 'account')} email={user?.email ?? ''} displayName={profile?.displayName} avatarPath={profile?.avatarUrl} role={profile?.role ?? 'user'} onSettings={() => { setOpenHeaderPanel(null); navigateToTab('settings'); }} onSignOut={() => { setOpenHeaderPanel(null); void signOut(); }} />
           </div>
         </header>
 
         <main className="app-main flex-1 overflow-y-auto">
-          {sidebarTab !== 'dashboard' && <div className="mobile-market-row flex md:hidden items-center gap-1.5 border-b border-border bg-surface px-2 py-2">
+          {showGlobalMarketControls && <div className="mobile-market-row flex md:hidden items-center gap-1.5 border-b border-border bg-surface px-2 py-2">
             <label className="sr-only" htmlFor="mobile-market-type">Market type</label>
             <MarketTypeSelect id="mobile-market-type" ariaLabel="Market type" value={marketType} onChange={handleMarketTypeChange} className="min-w-0 flex-1 rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text" />
             <label className="sr-only" htmlFor="mobile-market-symbol">Market symbol</label>

@@ -14,16 +14,18 @@ interface Props {
   patternTime?: number | null;
   decisionPlan?: DecisionPlanAnnotation | null;
   smcZones?: SMCChartZone[];
+  showOverlays?: boolean;
 }
 
 const EMPTY_SIGNALS: Signal[] = [];
 
-export default function TradingTerminal({ candles, theme, signals = EMPTY_SIGNALS, signalTime = null, detectedPatterns = [], patternTime = null, decisionPlan = null, smcZones = [] }: Props) {
+export default function TradingTerminal({ candles, theme, signals = EMPTY_SIGNALS, signalTime = null, detectedPatterns = [], patternTime = null, decisionPlan = null, smcZones = [], showOverlays = true }: Props) {
   const [visibleKinds, setVisibleKinds] = useState<Record<SMCChartZone['kind'], boolean>>({
     order_block: true, fair_value_gap: true, liquidity_pool: true, dealing_range: true,
   });
   // Keep signal markers at the explicitly supplied closed-bar time alongside the trend overlay.
   const overlays = useMemo(() => {
+    if (!showOverlays) return [];
     const average = movingAverageOverlay(candles, 20);
     const colors = resolveThemeColors(theme);
     const markers = signalMarkersOverlay(signals, signalTime, colors);
@@ -35,10 +37,10 @@ export default function TradingTerminal({ candles, theme, signals = EMPTY_SIGNAL
       ...(average ? [average] : []), ...(markers ? [markers] : []), ...(patternMarkers ? [patternMarkers] : []),
       ...(planLines ? [planLines] : []), ...(zones.length ? [{ type: 'zones' as const, data: zones }] : []),
     ];
-  }, [candles, signals, signalTime, detectedPatterns, patternTime, decisionPlan, smcZones, visibleKinds, theme]);
+  }, [candles, signals, signalTime, detectedPatterns, patternTime, decisionPlan, smcZones, visibleKinds, theme, showOverlays]);
 
   return <div className="flex h-full min-h-0 flex-col">
-    {smcZones.length > 0 && <div className="shrink-0 border-b border-border/60 px-2 py-1.5">
+    {showOverlays && smcZones.length > 0 && <div className="shrink-0 border-b border-border/60 px-2 py-1.5">
       <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
         <legend className="sr-only">Chart zone visibility</legend>
         {([

@@ -56,7 +56,7 @@ export default function AdminWorkspace({ theme, onToggleTheme, onExitAdmin, onSi
     <div className="min-h-screen w-full bg-bg text-text">
       <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary"><ShieldCheck className="h-5 w-5" /></div>
+          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-xl bg-white p-1"><img src="/logo.png" alt="" className="h-full w-full object-contain" /></div>
           <div className="min-w-0">
             <div className="truncate text-sm font-bold">Quantum Intelligence</div>
             <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-primary">Administration</div>
@@ -73,7 +73,7 @@ export default function AdminWorkspace({ theme, onToggleTheme, onExitAdmin, onSi
         </div>
       </header>
 
-      <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-[1800px]">
+      <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-[1440px]">
         <aside className="hidden w-64 shrink-0 border-r border-border bg-surface/40 p-4 md:flex md:flex-col">
           <div className="mb-5 rounded-xl border border-border bg-surface p-3">
             <div className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck className="h-4 w-4 text-primary" /> Admin workspace</div>

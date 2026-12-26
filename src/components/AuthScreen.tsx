@@ -106,7 +106,7 @@ export default function AuthScreen({ initialMode = 'signin', onHome, onModeChang
       </aside>
       <section className="auth-form-column">
       <div className="auth-form-card animate-fade-in">
-        <a className="auth-mobile-brand" href="/" onClick={(event) => { event.preventDefault(); onHome?.(); }}><span><Activity aria-hidden="true" /></span><strong>Quantum <small>INTELLIGENCE</small></strong></a>
+        <a className="auth-mobile-brand" href="/" onClick={(event) => { event.preventDefault(); onHome?.(); }}><span><img src="/logo.png" alt="" /></span><strong>Quantum <small>INTELLIGENCE</small></strong></a>
         <div className="auth-form-heading"><span>{mode === 'signin' ? 'WELCOME BACK' : 'GET STARTED'}</span><h2>{mode === 'signin' ? 'Sign in to your workspace' : 'Create your account'}</h2><p>{mode === 'signin' ? 'Pick up where your market research left off.' : 'Set up your secure workspace in a few steps.'}</p></div>
         <form onSubmit={submit} className="space-y-4">
           {mode === 'signup' && (

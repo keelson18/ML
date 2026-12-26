@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, ArrowRight, Menu, Moon, Sun, X } from 'lucide-react';
+import { ArrowRight, Menu, Moon, Sun, X } from 'lucide-react';
 import { Button } from '../ui';
 
 interface Props {
@@ -35,7 +35,7 @@ export function LandingNavbar({ theme, onToggleTheme, onSignIn, onSignUp }: Prop
     <header className="marketing-header">
       <div className="marketing-nav">
         <a className="marketing-brand" href="#top" aria-label="Quantum Intelligence home" onClick={closeMenu}>
-          <span className="marketing-brand-mark"><Activity aria-hidden="true" /></span>
+          <span className="marketing-brand-mark"><img src="/logo.png" alt="" /></span>
           <span>Quantum <small>INTELLIGENCE</small></span>
         </a>
         <nav className="marketing-desktop-links" aria-label="Main navigation">

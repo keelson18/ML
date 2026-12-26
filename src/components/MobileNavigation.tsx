@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Activity, BarChart3, Brain, Check, History, Newspaper, Settings, Shield, Star, TrendingUp, X, Zap } from 'lucide-react';
+import { Activity, BarChart3, Brain, Check, History, MoreHorizontal, Newspaper, Settings, Shield, Star, TrendingUp, X, Zap } from 'lucide-react';
 import SignOutButton from './SignOutButton';
 import type { SidebarTab } from '../lib/routes';
 
 const PRIMARY: { tab: SidebarTab; label: string; icon: typeof Activity }[] = [
   { tab: 'dashboard', label: 'Dashboard', icon: Activity },
-  { tab: 'ai-analysis', label: 'Signal Intelligence', icon: Brain },
+  { tab: 'watchlists', label: 'Watchlists', icon: Star },
+  { tab: 'charts', label: 'Charts', icon: TrendingUp },
+  { tab: 'markets', label: 'Markets', icon: BarChart3 },
 ];
 
 const MORE: { tab: SidebarTab; label: string; icon: typeof Activity }[] = [
-  { tab: 'charts', label: 'Charts', icon: TrendingUp },
+  { tab: 'ai-analysis', label: 'Signal Intelligence', icon: Brain },
   { tab: 'terminal', label: 'Trading Terminal', icon: TrendingUp },
-  { tab: 'markets', label: 'Markets', icon: BarChart3 },
   { tab: 'strategies', label: 'Strategies', icon: Zap },
   { tab: 'backtesting', label: 'Backtesting', icon: History },
-  { tab: 'watchlists', label: 'Watchlists', icon: Star },
   { tab: 'news', label: 'News & Research', icon: Newspaper },
   { tab: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -57,12 +57,12 @@ export default function MobileNavigation({ activeTab, isAdmin, onNavigate, onSig
         <Icon aria-hidden="true" /><span>{label}</span>{activeTab === tab && <span className="sr-only">Current page</span>}
       </button>)}
       <button ref={moreButtonRef} type="button" onClick={() => setMoreOpen(true)} aria-expanded={moreOpen} aria-haspopup="dialog" aria-current={moreActive ? 'page' : undefined} className={moreActive ? 'mobile-tab is-active' : 'mobile-tab'}>
-        <span className="mobile-more-icon"><span /><span /><span /></span><span>More</span>
+        <MoreHorizontal aria-hidden="true" /><span>More</span>
       </button>
     </nav>
     {moreOpen && <div className="mobile-more-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) closeMore(); }}>
       <div ref={sheetRef} role="dialog" aria-modal="true" aria-labelledby="mobile-more-title" className="mobile-more-sheet" onKeyDown={onSheetKeyDown}>
-        <header><div className="mobile-more-heading"><span className="mobile-more-mark"><Activity aria-hidden="true" /></span><div><p>TRADING WORKSPACE</p><h2 id="mobile-more-title">Explore</h2></div></div><button data-sheet-close type="button" onClick={closeMore} aria-label="Close More menu"><X aria-hidden="true" /></button></header>
+        <header><div className="mobile-more-heading"><span className="mobile-more-mark"><img src="/logo.png" alt="" /></span><div><p>TRADING WORKSPACE</p><h2 id="mobile-more-title">Explore</h2></div></div><button data-sheet-close type="button" onClick={closeMore} aria-label="Close More menu"><X aria-hidden="true" /></button></header>
         <nav aria-label="Trading pages">{visibleMoreItems.map(({ tab, label, icon: Icon }) => <button key={tab} type="button" onClick={() => navigate(tab)} aria-current={activeTab === tab ? 'page' : undefined} className={activeTab === tab ? 'mobile-more-link is-active' : 'mobile-more-link'}><Icon aria-hidden="true" /><span>{label}</span>{activeTab === tab && <Check className="mobile-more-check" aria-hidden="true" />}</button>)}</nav>
         {isAdmin && <div className="mt-3 border-t border-border pt-3">
           <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">Switch workspace</p>

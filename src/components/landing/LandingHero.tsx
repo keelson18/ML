@@ -12,7 +12,7 @@ function ProductPreview() {
     <div className="product-preview-wrap" aria-label="Illustrative overview of platform workspaces">
       <div className="product-preview">
         <div className="product-preview-topbar">
-          <div className="product-preview-brand"><span><Activity aria-hidden="true" /></span><b>Quantum <small>INTELLIGENCE</small></b></div>
+          <div className="product-preview-brand"><span><img src="/logo.png" alt="" /></span><b>Quantum <small>INTELLIGENCE</small></b></div>
           <div className="product-preview-context"><span className="product-preview-indicator" />Workspace overview</div>
           <span className="product-preview-view-label">PRODUCT MAP</span>
         </div>
@@ -47,6 +47,7 @@ function ProductPreview() {
 export function LandingHero({ onSignIn, onSignUp }: Props) {
   return (
     <section className="marketing-hero" id="top" aria-labelledby="hero-title">
+      <div className="marketing-dot-grid" aria-hidden="true" />
       <WaveMesh className="marketing-wave" crests />
       <div className="marketing-hero-inner">
         <div className="marketing-hero-copy">

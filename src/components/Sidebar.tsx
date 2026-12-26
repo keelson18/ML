@@ -36,8 +36,8 @@ export default function Sidebar({ activeTab, onTabChange, isAdmin }: Props) {
   <div className="sidebar-mark">
     <img 
       src="/logo.png" 
-      alt="Quantum Intelligence Logo" 
-      className="w-4 h-4 object-contain" 
+      alt=""
+      className="h-6 w-6 object-contain" 
     />
   </div>
   <span className="sidebar-wordmark">
