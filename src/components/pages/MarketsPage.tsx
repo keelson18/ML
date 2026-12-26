@@ -35,6 +35,7 @@ export default function MarketsPage() {
   const loadQuotes = useCallback(() => {
     const id = ++requestId.current;
     setLoading(true);
+    setQuotes({});
     setError(null);
     Promise.all(visibleMarkets.map(async (market) => {
       try {
