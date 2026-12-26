@@ -101,7 +101,7 @@ export async function traderRoutes(app: FastifyInstance) {
     await ensureMarketReadiness(candidates);
     const unavailable = selected.filter((symbol) => blocked.has(symbol) || !isAutopilotSymbol(symbol));
     if (unavailable.length) return reply.code(409).send({ error: `Resume is blocked until markets are probe-verified and eligible: ${unavailable.join(', ')}.` });
-    const { error: resumeError } = await client.rpc('resume_paper_autopilot', { p_account_id: request.authenticatedUserId });
+    const { error: resumeError } = await getSupabaseClient().rpc('resume_paper_autopilot', { p_account_id: request.authenticatedUserId });
     if (resumeError) return reply.code(503).send({ error: 'Autopilot pause could not be cleared; verify the paper trading migration.' });
     return { pausedReason: null };
   });
