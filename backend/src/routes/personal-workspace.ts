@@ -38,21 +38,16 @@ export async function personalWorkspaceRoutes(app: FastifyInstance) {
     const parsed = preferencesSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid user preferences.' });
     const client = getSupabaseClientWithToken(request.accessToken);
-    const current = await client.from('user_preferences').select('theme,notifications').maybeSingle();
-    if (current.error) return reply.code(503).send({ error: 'User preferences could not be loaded.' });
-    const oldNotifications = current.data?.notifications as { marketAlerts?: boolean; news?: boolean } | null;
-    const notifications = parsed.data.notifications ?? {
-      marketAlerts: oldNotifications?.marketAlerts ?? true,
-      news: oldNotifications?.news ?? false,
-    };
-    const { error } = await client.from('user_preferences').upsert({
+    // Upsert only the fields supplied by this request. Reading the whole row and
+    // writing it back could overwrite a concurrent theme/notification update.
+    const { data, error } = await client.from('user_preferences').upsert({
       user_id: request.authenticatedUserId,
-      theme: parsed.data.theme ?? (current.data?.theme === 'light' ? 'light' : 'dark'),
-      notifications,
+      ...parsed.data,
       updated_at: new Date().toISOString(),
-    }, { onConflict: 'user_id' });
-    if (error) return reply.code(503).send({ error: 'User preferences could not be saved.' });
-    return { theme: parsed.data.theme ?? (current.data?.theme === 'light' ? 'light' : 'dark'), notifications };
+    }, { onConflict: 'user_id' }).select('theme,notifications').single();
+    if (error || !data) return reply.code(503).send({ error: 'User preferences could not be saved.' });
+    const notifications = data.notifications as { marketAlerts: boolean; news: boolean };
+    return { theme: data.theme, notifications };
   });
 
   app.get('/api/v1/me/watchlist', { preHandler: app.requireAuth }, async (request, reply) => {
