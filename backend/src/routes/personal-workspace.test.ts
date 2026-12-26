@@ -136,6 +136,41 @@ describe('authenticated personal workspace routes', () => {
     await app.close();
   });
 
+  it('filters personal notification reads by the authenticated owner', async () => {
+    const limit = vi.fn().mockResolvedValue({ data: [], error: null });
+    const order = vi.fn(() => ({ limit }));
+    const eq = vi.fn(() => ({ order }));
+    const select = vi.fn(() => ({ eq }));
+    getSupabaseClientWithToken.mockReturnValue({ from: vi.fn(() => ({ select })) });
+    const app = await createApp();
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/v1/me/notifications',
+      headers: { authorization: 'Bearer test-token' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(eq).toHaveBeenCalledWith('user_id', '11111111-1111-4111-8111-111111111111');
+    await app.close();
+  });
+
+  it('filters notification read updates by both notification and owner IDs', async () => {
+    const is = vi.fn().mockResolvedValue({ error: null });
+    const ownerFilter = vi.fn(() => ({ is }));
+    const idFilter = vi.fn(() => ({ eq: ownerFilter }));
+    const update = vi.fn(() => ({ eq: idFilter }));
+    getSupabaseClientWithToken.mockReturnValue({ from: vi.fn(() => ({ update })) });
+    const app = await createApp();
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/me/notifications/22222222-2222-4222-8222-222222222222/read',
+      headers: { authorization: 'Bearer test-token' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(idFilter).toHaveBeenCalledWith('id', '22222222-2222-4222-8222-222222222222');
+    expect(ownerFilter).toHaveBeenCalledWith('user_id', '11111111-1111-4111-8111-111111111111');
+    await app.close();
+  });
+
   it('rejects malformed notification identifiers', async () => {
     const app = await createApp();
     const response = await app.inject({
