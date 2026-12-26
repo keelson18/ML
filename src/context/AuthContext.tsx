@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { supabase, type Session } from '../lib/supabase';
 import { authApi } from '../api';
 import type { UserProfile, UserRole } from '../lib/types';
@@ -21,35 +21,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<{ id: string; email: string; lastSignInAt?: string } | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const sessionRevisionRef = useRef(0);
+  const activeUserIdRef = useRef<string | null>(null);
 
-  const fetchProfile = useCallback(async (userId: string) => {
-    const nextProfile = await authApi.fetchProfile(userId);
-    setProfile(nextProfile);
-    return nextProfile;
-  }, []);
-
-  const applySession = useCallback(async (nextSession: Session | null) => {
-    const restoredProfile = nextSession ? await fetchProfile(nextSession.user.id) : null;
+  const applySession = useCallback(async (nextSession: Session | null): Promise<boolean> => {
+    const requestId = ++sessionRevisionRef.current;
+    const nextUserId = nextSession?.user.id ?? null;
+    activeUserIdRef.current = nextUserId;
     setSession(nextSession);
-    if (nextSession) {
-      setUser({ id: nextSession.user.id, email: nextSession.user.email ?? '', lastSignInAt: nextSession.user.last_sign_in_at });
-      setProfile(restoredProfile);
-    } else {
+    if (!nextSession) {
       setUser(null);
       setProfile(null);
+      return requestId === sessionRevisionRef.current;
     }
-  }, [fetchProfile]);
+
+    setUser({ id: nextSession.user.id, email: nextSession.user.email ?? '', lastSignInAt: nextSession.user.last_sign_in_at });
+    setProfile(null);
+    const restoredProfile = await authApi.fetchProfile(nextSession.user.id);
+    if (requestId !== sessionRevisionRef.current || activeUserIdRef.current !== nextUserId) return false;
+    setProfile(restoredProfile);
+    return true;
+  }, []);
 
   useEffect(() => {
+    let mounted = true;
     void supabase.auth.getSession().then(async ({ data }) => {
-      await applySession(data.session);
-      setLoading(false);
-    }).catch(() => setLoading(false));
+      const applied = await applySession(data.session);
+      if (mounted && applied) setLoading(false);
+    }).catch(() => { if (mounted) setLoading(false); });
     const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setLoading(true);
-      queueMicrotask(() => { void applySession(nextSession).finally(() => setLoading(false)); });
+      queueMicrotask(() => {
+        void applySession(nextSession).then((applied) => {
+          if (mounted && applied) setLoading(false);
+        });
+      });
     });
-    return () => sub.subscription.unsubscribe();
+    return () => {
+      mounted = false;
+      sessionRevisionRef.current += 1;
+      activeUserIdRef.current = null;
+      sub.subscription.unsubscribe();
+    };
   }, [applySession]);
 
   const signUp = async (
@@ -69,17 +82,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = async (email: string, password: string) => {
     try {
       const result = await authApi.signIn(email, password);
+      sessionRevisionRef.current += 1;
+      activeUserIdRef.current = result.user.id;
       setSession(result.session);
       setUser(result.user);
-      if (result.profile) {
-        setProfile({
-          id: result.profile.id,
-          role: result.profile.role as UserRole,
-          displayName: result.profile.displayName,
-          avatarUrl: result.profile.avatarUrl,
-          createdAt: result.profile.createdAt,
-        });
-      }
+      setProfile(result.profile ? {
+        id: result.profile.id,
+        role: result.profile.role as UserRole,
+        displayName: result.profile.displayName,
+        avatarUrl: result.profile.avatarUrl,
+        createdAt: result.profile.createdAt,
+      } : null);
       return { error: null };
     } catch (e) {
       return { error: e instanceof Error ? e.message : 'Sign in failed' };
@@ -87,14 +100,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
+    sessionRevisionRef.current += 1;
+    activeUserIdRef.current = null;
     setSession(null);
     setUser(null);
     setProfile(null);
+    await supabase.auth.signOut();
   };
 
   const refreshProfile = async () => {
-    if (user) await fetchProfile(user.id);
+    const userId = activeUserIdRef.current;
+    if (!userId) return;
+    const requestId = sessionRevisionRef.current;
+    const nextProfile = await authApi.fetchProfile(userId);
+    if (requestId === sessionRevisionRef.current && activeUserIdRef.current === userId) {
+      setProfile(nextProfile);
+    }
   };
 
   return (
