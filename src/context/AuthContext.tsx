@@ -45,10 +45,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
+    const initialRevision = sessionRevisionRef.current;
     void supabase.auth.getSession().then(async ({ data }) => {
       const applied = await applySession(data.session);
       if (mounted && applied) setLoading(false);
-    }).catch(() => { if (mounted) setLoading(false); });
+    }).catch(() => {
+      if (mounted && sessionRevisionRef.current === initialRevision) setLoading(false);
+    });
     const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setLoading(true);
       queueMicrotask(() => {
@@ -93,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         avatarUrl: result.profile.avatarUrl,
         createdAt: result.profile.createdAt,
       } : null);
+      setLoading(false);
       return { error: null };
     } catch (e) {
       return { error: e instanceof Error ? e.message : 'Sign in failed' };
