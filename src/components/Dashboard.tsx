@@ -396,7 +396,7 @@ export default function Dashboard() {
             <button type="button" onClick={() => setReloadKey((key) => key + 1)} className="rounded border border-warning/40 px-2 py-1 font-medium hover:bg-warning/10">Retry</button>
           </div>
         )}
-        <AutonomousCommandCenter symbol={symbol} timeframe={timeframe} candles={candles} candlesStale={Boolean((dataError || dataStale || marketDataStatus === 'OFFLINE') && candles.length)} serverDecision={serverDecision} serverDecisionError={serverDecisionError} markets={availableMarkets} onSymbolChange={setSymbol} theme={theme} livePrice={livePrice} loading={loading} />
+        <AutonomousCommandCenter symbol={symbol} timeframe={timeframe} candles={candles} candlesStale={Boolean((dataError || dataStale || marketDataStatus === 'OFFLINE') && candles.length)} priceIsLive={marketDataStatus === 'LIVE' && !dataError && !dataStale} serverDecision={serverDecision} serverDecisionError={serverDecisionError} markets={availableMarkets} onSymbolChange={setSymbol} theme={theme} livePrice={livePrice} loading={loading} />
       </div>
     );
   };
