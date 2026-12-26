@@ -37,7 +37,10 @@ export const authRepository = {
 
   async updateProfileRole(accessToken: string, userId: string, role: string): Promise<void> {
     const supabase = getSupabaseClientWithToken(accessToken);
-    const { error } = await supabase.from('profiles').update({ role }).eq('id', userId);
+    const { error } = await supabase.rpc('admin_change_user_role', {
+      p_target_user_id: userId,
+      p_new_role: role,
+    });
     if (error) throw new Error(error.message);
   },
 };
