@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calibratedExpectedMove, calibrateExpectedReturns, classificationMetrics, compareWithBaseline, momentumBaselineAccuracy, purgedChronologicalSplit } from './ml-baseline';
+import { calibratedExpectedMove, calibrateExpectedReturns, classificationMetrics, compareMulticlassWithBaseline, compareWithBaseline, momentumBaselineAccuracy, purgedChronologicalSplit } from './ml-baseline';
 
 describe('ML held-out benchmark metrics', () => {
   it('scores the previous-candle momentum baseline against the same labels', () => {
@@ -22,6 +22,24 @@ describe('ML held-out benchmark metrics', () => {
     const inconclusiveModel = labels.map((_, index) => index < 11 ? 1 : index < 20 ? 0 : 1);
     const inconclusiveBaseline = labels.map((_, index) => index < 11 ? 0 : index < 20 ? 1 : 1);
     expect(compareWithBaseline(inconclusiveModel, inconclusiveBaseline, labels).beatsBaseline).toBe(false);
+  });
+
+  it('benchmarks three-class BUY, SELL and NO_TRADE predictions with a Wilson lower bound', () => {
+    const labels = Array.from({ length: 150 }, (_, index) => index % 3);
+    const model = [...labels];
+    const baseline = labels.map((label, index) => index < 30 ? (label + 1) % 3 : label);
+    const comparison = compareMulticlassWithBaseline(model, baseline, labels);
+    expect(comparison).toMatchObject({
+      modelWins: 30,
+      baselineWins: 0,
+      discordantPairs: 30,
+      modelAccuracy: 1,
+      baselineAccuracy: 0.8,
+      beatsBaseline: true,
+    });
+    expect(comparison.modelWinsLowerBound).toBeGreaterThan(0.5);
+    expect(compareMulticlassWithBaseline(model.slice(0, 99), baseline.slice(0, 99), labels.slice(0, 99)).beatsBaseline).toBe(false);
+    expect(() => compareMulticlassWithBaseline([3], [1], [1])).toThrow(/Three-class/);
   });
 
   it('rejects invalid paired benchmark samples', () => {

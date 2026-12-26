@@ -3,21 +3,20 @@ import { Activity, BarChart3, Brain, Check, History, Newspaper, Settings, Shield
 import SignOutButton from './SignOutButton';
 import type { SidebarTab } from '../lib/routes';
 
-const PRIMARY: { tab: SidebarTab; label: string; icon: typeof Activity; adminOnly?: boolean }[] = [
+const PRIMARY: { tab: SidebarTab; label: string; icon: typeof Activity }[] = [
   { tab: 'dashboard', label: 'Dashboard', icon: Activity },
   { tab: 'ai-analysis', label: 'Signal Intelligence', icon: Brain },
 ];
 
-const MORE: { tab: SidebarTab; label: string; icon: typeof Activity; adminOnly?: boolean }[] = [
+const MORE: { tab: SidebarTab; label: string; icon: typeof Activity }[] = [
+  { tab: 'charts', label: 'Charts', icon: TrendingUp },
   { tab: 'terminal', label: 'Trading Terminal', icon: TrendingUp },
   { tab: 'markets', label: 'Markets', icon: BarChart3 },
   { tab: 'strategies', label: 'Strategies', icon: Zap },
   { tab: 'backtesting', label: 'Backtesting', icon: History },
   { tab: 'watchlists', label: 'Watchlists', icon: Star },
   { tab: 'news', label: 'News & Research', icon: Newspaper },
-  { tab: 'ai-learning', label: 'AI Learning', icon: Brain, adminOnly: true },
   { tab: 'settings', label: 'Settings', icon: Settings },
-  { tab: 'admin', label: 'Admin', icon: Shield, adminOnly: true },
 ];
 
 interface Props {
@@ -31,7 +30,8 @@ export default function MobileNavigation({ activeTab, isAdmin, onNavigate, onSig
   const [moreOpen, setMoreOpen] = useState(false);
   const sheetRef = useRef<HTMLDivElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
-  const moreActive = MORE.some((item) => item.tab === activeTab && (!item.adminOnly || isAdmin));
+  const visibleMoreItems = MORE.filter((item) => item.tab !== 'backtesting' || isAdmin);
+  const moreActive = visibleMoreItems.some((item) => item.tab === activeTab);
 
   useEffect(() => {
     if (moreOpen) sheetRef.current?.querySelector<HTMLButtonElement>('[data-sheet-close]')?.focus();
@@ -52,8 +52,8 @@ export default function MobileNavigation({ activeTab, isAdmin, onNavigate, onSig
 
   const navigate = (tab: SidebarTab) => { setMoreOpen(false); onNavigate(tab); };
   return <>
-    <nav className="mobile-tab-bar" aria-label="Primary navigation">
-      {PRIMARY.filter((item) => !item.adminOnly || isAdmin).map(({ tab, label, icon: Icon }) => <button key={tab} type="button" onClick={() => navigate(tab)} aria-current={activeTab === tab ? 'page' : undefined} className={activeTab === tab ? 'mobile-tab is-active' : 'mobile-tab'}>
+    <nav className="mobile-tab-bar" aria-label="Primary trading navigation">
+      {PRIMARY.map(({ tab, label, icon: Icon }) => <button key={tab} type="button" onClick={() => navigate(tab)} aria-current={activeTab === tab ? 'page' : undefined} className={activeTab === tab ? 'mobile-tab is-active' : 'mobile-tab'}>
         <Icon aria-hidden="true" /><span>{label}</span>{activeTab === tab && <span className="sr-only">Current page</span>}
       </button>)}
       <button ref={moreButtonRef} type="button" onClick={() => setMoreOpen(true)} aria-expanded={moreOpen} aria-haspopup="dialog" aria-current={moreActive ? 'page' : undefined} className={moreActive ? 'mobile-tab is-active' : 'mobile-tab'}>
@@ -62,8 +62,12 @@ export default function MobileNavigation({ activeTab, isAdmin, onNavigate, onSig
     </nav>
     {moreOpen && <div className="mobile-more-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) closeMore(); }}>
       <div ref={sheetRef} role="dialog" aria-modal="true" aria-labelledby="mobile-more-title" className="mobile-more-sheet" onKeyDown={onSheetKeyDown}>
-        <header><div className="mobile-more-heading"><span className="mobile-more-mark"><Activity aria-hidden="true" /></span><div><p>YOUR WORKSPACE</p><h2 id="mobile-more-title">Explore</h2></div></div><button data-sheet-close type="button" onClick={closeMore} aria-label="Close More menu"><X aria-hidden="true" /></button></header>
-        <nav aria-label="More pages">{MORE.filter((item) => !item.adminOnly || isAdmin).map(({ tab, label, icon: Icon }) => <button key={tab} type="button" onClick={() => navigate(tab)} aria-current={activeTab === tab ? 'page' : undefined} className={activeTab === tab ? 'mobile-more-link is-active' : 'mobile-more-link'}><Icon aria-hidden="true" /><span>{label}</span>{activeTab === tab && <Check className="mobile-more-check" aria-hidden="true" />}</button>)}</nav>
+        <header><div className="mobile-more-heading"><span className="mobile-more-mark"><Activity aria-hidden="true" /></span><div><p>TRADING WORKSPACE</p><h2 id="mobile-more-title">Explore</h2></div></div><button data-sheet-close type="button" onClick={closeMore} aria-label="Close More menu"><X aria-hidden="true" /></button></header>
+        <nav aria-label="Trading pages">{visibleMoreItems.map(({ tab, label, icon: Icon }) => <button key={tab} type="button" onClick={() => navigate(tab)} aria-current={activeTab === tab ? 'page' : undefined} className={activeTab === tab ? 'mobile-more-link is-active' : 'mobile-more-link'}><Icon aria-hidden="true" /><span>{label}</span>{activeTab === tab && <Check className="mobile-more-check" aria-hidden="true" />}</button>)}</nav>
+        {isAdmin && <div className="mt-3 border-t border-border pt-3">
+          <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">Switch workspace</p>
+          <button type="button" onClick={() => navigate('admin')} className="mobile-more-link w-full"><Shield aria-hidden="true" /><span>Admin Control Centre</span></button>
+        </div>}
         <SignOutButton onSignOut={onSignOut} variant="mobile" />
       </div>
     </div>}

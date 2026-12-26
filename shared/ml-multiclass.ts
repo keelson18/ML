@@ -84,3 +84,78 @@ export function predictionMetrics(predictions: number[], labels: number[]) {
     macroF1: perClass.reduce((sum, metric) => sum + metric.f1, 0) / 3,
     balancedAccuracy: perClass.reduce((sum, metric) => sum + metric.recall, 0) / 3, samples: labels.length };
 }
+
+export interface TemperatureCalibration {
+  temperature: number;
+  calibrated: boolean;
+  method: 'temperature-scaling-v1' | null;
+  samples: number;
+  nllBefore: number | null;
+  nllAfter: number | null;
+}
+
+/** Fit a single positive temperature on a chronological validation partition only. */
+export function fitTemperatureScaling(
+  probabilities: Array<[number, number, number]>,
+  labels: number[],
+  minimumSamples = 100,
+  minimumPerClass = 10,
+): TemperatureCalibration {
+  if (probabilities.length !== labels.length) throw new Error('Calibration probabilities and labels must have the same length.');
+  if (!Number.isInteger(minimumSamples) || minimumSamples < 1 || !Number.isInteger(minimumPerClass) || minimumPerClass < 1) {
+    throw new Error('Calibration sample thresholds must be positive integers.');
+  }
+  const counts = [0, 0, 0];
+  probabilities.forEach((row, index) => {
+    if (!Array.isArray(row) || row.length !== 3 || row.some((value) => !Number.isFinite(value) || value < 0 || value > 1)
+      || Math.abs(row.reduce((sum, value) => sum + value, 0) - 1) > 1e-6
+      || !Number.isInteger(labels[index]) || labels[index]! < 0 || labels[index]! > 2) {
+      throw new Error('Calibration requires valid three-class probabilities and labels.');
+    }
+    counts[labels[index]!] += 1;
+  });
+  const unavailable = (samples: number): TemperatureCalibration => ({
+    temperature: 1, calibrated: false, method: null, samples, nllBefore: null, nllAfter: null,
+  });
+  if (probabilities.length < minimumSamples || counts.some((count) => count < minimumPerClass)) return unavailable(probabilities.length);
+
+  const logits = probabilities.map((row) => row.map((value) => Math.log(Math.max(value, 1e-12))));
+  const loss = (temperature: number) => logits.reduce((sum, row, index) => {
+    const scaled = softmax(row.map((value) => value / temperature));
+    return sum - Math.log(Math.max(scaled[labels[index]!]!, 1e-12));
+  }, 0) / logits.length;
+  const nllBefore = loss(1);
+  let bestTemperature = 1;
+  let bestLoss = nllBefore;
+  // A deterministic bounded grid avoids unstable optimizer behavior on small datasets.
+  for (let step = 0; step <= 240; step += 1) {
+    const temperature = Math.exp(Math.log(0.25) + (Math.log(4) - Math.log(0.25)) * step / 240);
+    const candidateLoss = loss(temperature);
+    if (candidateLoss < bestLoss) {
+      bestLoss = candidateLoss;
+      bestTemperature = temperature;
+    }
+  }
+  const improved = nllBefore - bestLoss > 1e-4;
+  return {
+    temperature: improved ? bestTemperature : 1,
+    calibrated: improved,
+    method: improved ? 'temperature-scaling-v1' : null,
+    samples: probabilities.length,
+    nllBefore: Number(nllBefore.toFixed(8)),
+    nllAfter: Number((improved ? bestLoss : nllBefore).toFixed(8)),
+  };
+}
+
+/** Apply a fitted temperature to raw class probabilities. */
+export function applyTemperatureScaling(
+  probabilities: [number, number, number],
+  temperature: number,
+): [number, number, number] {
+  if (!Number.isFinite(temperature) || temperature <= 0) throw new Error('A positive finite calibration temperature is required.');
+  if (probabilities.some((value) => !Number.isFinite(value) || value < 0 || value > 1)
+    || Math.abs(probabilities.reduce((sum, value) => sum + value, 0) - 1) > 1e-6) {
+    throw new Error('Valid three-class probabilities are required.');
+  }
+  return softmax(probabilities.map((value) => Math.log(Math.max(value, 1e-12)) / temperature));
+}

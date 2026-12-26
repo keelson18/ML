@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Star, Plus, X, RefreshCw, Search, ArrowUpDown, ExternalLink, Check } from 'lucide-react';
 import { formatMarketPrice, getMarket, getTrackedMarkets } from '../../lib/markets';
-import { getDataProvider } from '../../lib/providers';
 import { workspaceApi } from '../../api/workspace';
+import { fetchCanonicalMarketData } from '../../lib/backend-api';
+import { selectClosedCandles } from '../../lib/candle-clock';
 import { ALL_MARKET_TYPES, getMarketTypeLabel } from '../../lib/markets';
 import PopupSelect from '../controls/PopupSelect';
 import type { MarketType } from '../../lib/types';
@@ -29,9 +30,26 @@ export default function WatchlistsPage({ userId }: Props) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'all' | MarketType>('all');
   const [sortAscending, setSortAscending] = useState(true);
+  const loadRequestId = useRef(0);
+  const quoteRequestId = useRef(0);
+  const saveRequestId = useRef(0);
+  const activeUserIdRef = useRef<string | null>(null);
 
   const load = useCallback(async () => {
+    const requestId = ++loadRequestId.current;
+    if (activeUserIdRef.current !== (userId ?? null)) {
+      activeUserIdRef.current = userId ?? null;
+      saveRequestId.current += 1;
+      quoteRequestId.current += 1;
+      setSymbols([]);
+      setQuotes({});
+      setPendingSymbols([]);
+      setAdding(false);
+      setSaving(false);
+      setError(null);
+    }
     if (!userId) {
+      setSymbols([]);
       setError('Sign in to load your watchlist.');
       setLoading(false);
       return;
@@ -39,35 +57,57 @@ export default function WatchlistsPage({ userId }: Props) {
     setLoading(true);
     setError(null);
     try {
-      setSymbols(await workspaceApi.getWatchlist(userId));
+      const nextSymbols = await workspaceApi.getWatchlist(userId);
+      if (loadRequestId.current === requestId) setSymbols(nextSymbols);
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Could not load your watchlist.');
+      if (loadRequestId.current === requestId) {
+        setError(error instanceof Error ? error.message : 'Could not load your watchlist.');
+      }
     } finally {
-      setLoading(false);
+      if (loadRequestId.current === requestId) setLoading(false);
     }
   }, [userId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => {
+      loadRequestId.current += 1;
+      saveRequestId.current += 1;
+    };
+  }, [load]);
 
   const loadQuotes = useCallback(async () => {
+    const requestId = ++quoteRequestId.current;
     if (!symbols.length) {
       setQuotes({});
+      setQuoteLoading(false);
       return;
     }
     setQuoteLoading(true);
-    const entries = await Promise.all(symbols.map(async (symbol) => {
-      try {
-        const candles = await getDataProvider(symbol).fetchKlines(symbol, '1d', 2);
-        const latest = candles.at(-1);
-        if (!latest) return null;
-        const previous = candles.at(-2);
-        return [symbol, { price: latest.close, change: previous ? ((latest.close - previous.close) / previous.close) * 100 : null, updatedAt: latest.time * 1000 }] as const;
-      } catch {
-        return null;
-      }
-    }));
-    setQuotes(Object.fromEntries(entries.filter((entry): entry is [string, Quote] => entry !== null)));
-    setQuoteLoading(false);
+    setQuotes({});
+    try {
+      const entries = await Promise.all(symbols.map(async (symbol) => {
+        try {
+          const response = await fetchCanonicalMarketData(symbol, '1d', 3);
+          if (response.stale) return null;
+          const candles = selectClosedCandles(response.candles, '1d', response.fetchedAt);
+          const latest = candles.at(-1);
+          if (!latest || !Number.isFinite(latest.close) || latest.close <= 0) return null;
+          const previous = candles.at(-2);
+          return [symbol, {
+            price: latest.close,
+            change: previous && previous.close > 0 ? ((latest.close - previous.close) / previous.close) * 100 : null,
+            updatedAt: latest.time * 1000,
+          }] as const;
+        } catch {
+          return null;
+        }
+      }));
+      if (quoteRequestId.current !== requestId) return;
+      setQuotes(Object.fromEntries(entries.filter((entry): entry is [string, Quote] => entry !== null)));
+    } finally {
+      if (quoteRequestId.current === requestId) setQuoteLoading(false);
+    }
   }, [symbols]);
 
   const availableMarkets = getTrackedMarkets();
@@ -77,27 +117,32 @@ export default function WatchlistsPage({ userId }: Props) {
     .sort((left, right) => (sortAscending ? 1 : -1) * left.symbol.localeCompare(right.symbol));
   const displayedSymbols = [...symbols].sort((left, right) => (sortAscending ? 1 : -1) * left.localeCompare(right));
 
-  useEffect(() => { void loadQuotes(); }, [loadQuotes]);
+  useEffect(() => { void loadQuotes(); return () => { quoteRequestId.current += 1; }; }, [loadQuotes]);
 
   const saveSymbols = async (next: string[]) => {
-    if (!userId) return;
+    if (!userId || activeUserIdRef.current !== userId) return;
+    const requestId = ++saveRequestId.current;
+    const ownerId = userId;
     setSaving(true);
     setError(null);
     try {
-      await workspaceApi.saveWatchlist(userId, next);
+      await workspaceApi.saveWatchlist(ownerId, next);
+      if (saveRequestId.current !== requestId || activeUserIdRef.current !== ownerId) return;
       setSymbols(next);
       setAdding(false);
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Could not save your watchlist.');
+      if (saveRequestId.current === requestId && activeUserIdRef.current === ownerId) {
+        setError(error instanceof Error ? error.message : 'Could not save your watchlist.');
+      }
     } finally {
-      setSaving(false);
+      if (saveRequestId.current === requestId && activeUserIdRef.current === ownerId) setSaving(false);
     }
   };
 
   return (
     <div className="page-frame space-y-6">
       <div className="page-heading">
-        <div className="page-heading-copy"><div className="page-eyebrow"><Star className="w-3.5 h-3.5" /> Personal workspace</div><h1>Watchlists</h1><p>Monitor provider-verified instruments across the supported market universe.</p></div>
+        <div className="page-heading-copy"><div className="page-eyebrow"><Star className="w-3.5 h-3.5" /> Personal workspace</div><h1>Watchlists</h1><p>Monitor the latest completed daily close across your selected markets.</p></div>
         <button type="button" onClick={() => { void load(); }} disabled={loading} className="p-2 rounded-lg hover:bg-surface text-muted disabled:opacity-50" title="Refresh watchlist" aria-label="Refresh watchlist"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
       </div>
 
@@ -137,7 +182,7 @@ export default function WatchlistsPage({ userId }: Props) {
             </div>
           </section>
         </div>}
-        {loading ? <div className="text-xs text-muted text-center py-8">Loading watchlist…</div> : symbols.length ? <div className="overflow-x-auto"><table className="w-full text-xs"><thead><tr className="border-b border-border text-muted"><th className="py-2 text-left">Instrument</th><th className="py-2 text-right">Last price</th><th className="py-2 text-right">1D change</th><th className="py-2 text-right">Status</th><th className="py-2 text-right"><button type="button" onClick={() => setSortAscending((value) => !value)} className="inline-flex items-center gap-1">Sort <ArrowUpDown className="h-3 w-3" /></button></th></tr></thead><tbody>{displayedSymbols.map((symbol) => { const market = getMarket(symbol); const quote = quotes[symbol]; const stale = quote ? Date.now() - quote.updatedAt > 24 * 60 * 60 * 1000 : false; return <tr key={symbol} className="border-b border-border/50"><td className="py-3"><div className="font-medium">{symbol}</div><div className="text-xs text-muted">{market?.label ?? 'Unknown instrument'} · {market?.provider ?? 'unavailable'}</div></td><td className="py-3 text-right tabular-nums">{quote ? formatMarketPrice(symbol, quote.price, 4) : quoteLoading ? 'Loading…' : '--'}</td><td className={`py-3 text-right tabular-nums ${quote?.change == null ? 'text-muted' : quote.change >= 0 ? 'text-success' : 'text-danger'}`}>{quote?.change == null ? '--' : `${quote.change >= 0 ? '+' : ''}${quote.change.toFixed(2)}%`}</td><td className="py-3 text-right">{quote && !stale ? <span className="text-success">Available</span> : <span className="text-warning">{quote ? 'Stale' : 'Unavailable'}</span>}</td><td className="py-3 text-right"><div className="flex justify-end gap-2"><button type="button" onClick={() => window.dispatchEvent(new CustomEvent('qi:navigate-market', { detail: { symbol } }))} className="p-1 text-muted hover:text-primary" title={`Open ${symbol} chart`} aria-label={`Open ${symbol} chart`}><ExternalLink className="h-3.5 w-3.5" /></button><button type="button" disabled={saving} onClick={() => void saveSymbols(symbols.filter((item) => item !== symbol))} className="p-1 text-muted hover:text-danger disabled:opacity-50" title={`Remove ${symbol}`} aria-label={`Remove ${symbol}`}><X className="w-3.5 h-3.5" /></button></div></td></tr>; })}</tbody></table></div> : !error && <div className="text-xs text-muted text-center py-8">Your watchlist is empty. Add symbols to start tracking them.</div>}
+        {loading ? <div className="text-xs text-muted text-center py-8">Loading watchlist…</div> : symbols.length ? <div className="overflow-x-auto"><table className="w-full text-xs"><thead><tr className="border-b border-border text-muted"><th className="py-2 text-left">Instrument</th><th className="py-2 text-right">Latest close</th><th className="py-2 text-right">1D change</th><th className="py-2 text-right">Market</th><th className="py-2 text-right"><button type="button" onClick={() => setSortAscending((value) => !value)} className="inline-flex items-center gap-1">Sort <ArrowUpDown className="h-3 w-3" /></button></th></tr></thead><tbody>{displayedSymbols.map((symbol) => { const market = getMarket(symbol); const quote = quotes[symbol];  return <tr key={symbol} className="border-b border-border/50"><td className="py-3"><div className="font-medium">{symbol}</div><div className="text-xs text-muted">{market?.label ?? 'Unknown instrument'} · {market?.provider ?? 'unavailable'}</div></td><td className="py-3 text-right tabular-nums">{quote ? formatMarketPrice(symbol, quote.price, 4) : quoteLoading ? 'Loading…' : '--'}</td><td className={`py-3 text-right tabular-nums ${quote?.change == null ? 'text-muted' : quote.change >= 0 ? 'text-success' : 'text-danger'}`}>{quote?.change == null ? '--' : `${quote.change >= 0 ? '+' : ''}${quote.change.toFixed(2)}%`}</td><td className="py-3 text-right text-muted">{market ? getMarketTypeLabel(market.marketType) : '—'}</td><td className="py-3 text-right"><div className="flex justify-end gap-2"><button type="button" onClick={() => window.dispatchEvent(new CustomEvent('qi:navigate-market', { detail: { symbol } }))} className="p-1 text-muted hover:text-primary" title={`Open ${symbol} chart`} aria-label={`Open ${symbol} chart`}><ExternalLink className="h-3.5 w-3.5" /></button><button type="button" disabled={saving} onClick={() => void saveSymbols(symbols.filter((item) => item !== symbol))} className="p-1 text-muted hover:text-danger disabled:opacity-50" title={`Remove ${symbol}`} aria-label={`Remove ${symbol}`}><X className="w-3.5 h-3.5" /></button></div></td></tr>; })}</tbody></table></div> : !error && <div className="text-xs text-muted text-center py-8">Your watchlist is empty. Add symbols to start tracking them.</div>}
         <div className="flex items-center justify-between mt-3"><span className="text-xs text-muted">Saved to your account</span><button type="button" onClick={() => void loadQuotes()} disabled={quoteLoading || symbols.length === 0} className="flex items-center gap-1 text-xs text-muted hover:text-text disabled:opacity-50"><RefreshCw className={`w-3 h-3 ${quoteLoading ? 'animate-spin' : ''}`} /> Refresh quotes</button></div>
       </section>
     </div>

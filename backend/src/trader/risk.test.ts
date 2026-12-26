@@ -1,6 +1,6 @@
 // Validates stop-based equal-risk sizing, caps, and drawdown using marked equity.
 import { describe, expect, it } from 'vitest';
-import { calculatePositionSize, estimateOpenLongStopRisk, isLossStreakCooldownActive, markToMarket } from './risk';
+import { calculatePositionSize, estimateOpenLongStopRisk, evaluatePaperEntryRiskGate, isLossStreakCooldownActive, markToMarket } from './risk';
 import { riskIntelligenceEngine } from '../engines/risk-engine';
 
 describe('Trader Desk risk calculations', () => {
@@ -116,6 +116,60 @@ describe('Trader Desk risk calculations', () => {
     expect(markToMarket(account, { BTCUSD: 0 }).missingMarkSymbols).toEqual(['BTCUSD']);
     expect(markToMarket(account, { BTCUSD: Number.POSITIVE_INFINITY }).missingMarkSymbols).toEqual(['BTCUSD']);
     expect(markToMarket(account, { BTCUSD: 80 }).missingMarkSymbols).toEqual([]);
+  });
+
+  it('blocks new paper risk when any existing position lacks a fresh mark', () => {
+    const account = {
+      accountId: 'a',
+      cash: 9_000,
+      positions: [{
+        id: 'existing-position', symbol: 'ETHUSD', assetId: 'ETHUSD', side: 'buy' as const,
+        quantity: 1, entryPrice: 100, entryFee: 0, status: 'open' as const,
+        openedAt: new Date(0).toISOString(),
+      }],
+      trades: [],
+    };
+    const plan = {
+      id: 'new-plan', symbol: 'BTCUSD', side: 'long' as const,
+      invalidation: 90, targets: [{ price: 120 }], minRR: 2,
+    };
+
+    const result = evaluatePaperEntryRiskGate({
+      account, plan, entryPrice: 100, timestampMs: Date.parse('2026-12-26T00:00:00Z'),
+      timeframe: '15m', markPrices: { BTCUSD: 100 },
+    });
+
+    expect(result.approved).toBe(false);
+    expect(result.quantity).toBe(0);
+    expect(result.reason).toContain('fresh mark');
+    expect(result.reason).toContain('ETHUSD');
+  });
+
+  it('blocks new paper risk when an existing position has a zero or non-finite mark', () => {
+    const account = {
+      accountId: 'a',
+      cash: 9_000,
+      positions: [{
+        id: 'existing-position', symbol: 'ETHUSD', assetId: 'ETHUSD', side: 'buy' as const,
+        quantity: 1, entryPrice: 100, entryFee: 0, status: 'open' as const,
+        openedAt: new Date(0).toISOString(),
+      }],
+      trades: [],
+    };
+    const plan = {
+      id: 'new-plan', symbol: 'BTCUSD', side: 'long' as const,
+      invalidation: 90, targets: [{ price: 120 }], minRR: 2,
+    };
+
+    for (const invalidMark of [0, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const result = evaluatePaperEntryRiskGate({
+        account, plan, entryPrice: 100, timestampMs: Date.parse('2026-12-26T00:00:00Z'),
+        timeframe: '15m', markPrices: { BTCUSD: 100, ETHUSD: invalidMark },
+      });
+      expect(result.approved).toBe(false);
+      expect(result.quantity).toBe(0);
+      expect(result.reason).toContain('fresh mark');
+    }
   });
 
   it('starts a cooldown after the configured consecutive closed-position losses', () => {

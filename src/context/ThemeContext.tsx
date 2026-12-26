@@ -19,9 +19,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       const saved = localStorage.getItem('qi-theme');
       if (saved === 'dark' || saved === 'light') return saved;
     } catch {
-      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      return 'dark';
     }
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    return 'dark';
   });
 
   const [syncError, setSyncError] = useState<string | null>(null);

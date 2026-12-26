@@ -5,10 +5,10 @@ import type { TrendSnapshot } from '../lib/trend';
 import { DECISION_ASSUMPTIONS } from '../../backend/src/engines/decision-assumptions';
 import AutonomousCommandCenter from './AutonomousCommandCenter';
 
-function markup(options: { decision?: BackendDecision | null; error?: string | null; loading?: boolean; hasCandles?: boolean } = {}) {
+function markup(options: { decision?: BackendDecision | null; error?: string | null; loading?: boolean; hasCandles?: boolean; candlesStale?: boolean; priceIsLive?: boolean } = {}) {
   return renderToStaticMarkup(<AutonomousCommandCenter
     symbol="BTCUSD" timeframe="1h" candles={options.hasCandles ? [{ time: 1_700_000_000, open: 100, high: 101, low: 99, close: 100, volume: 1 }] : []}
-    candlesStale={false} serverDecision={options.decision ?? null}
+    candlesStale={options.candlesStale ?? false} priceIsLive={options.priceIsLive ?? false} serverDecision={options.decision ?? null}
     serverDecisionError={options.error ?? null} markets={[]} onSymbolChange={() => undefined}
     theme="dark" livePrice={null} loading={options.loading ?? false}
   />);
@@ -21,6 +21,29 @@ describe('AutonomousCommandCenter authoritative decision display', () => {
 
   it('shows DATA UNAVAILABLE when there is no usable chart data', () => {
     expect(markup()).toContain('DATA UNAVAILABLE');
+  });
+
+  it('labels REST and unverified prices as latest available rather than current', () => {
+    const html = markup({ hasCandles: true, candlesStale: true, priceIsLive: false });
+    expect(html).toContain('Latest available');
+    expect(html).not.toContain('Current price');
+    expect(html).toContain('LATEST AVAILABLE');
+  });
+
+  it('labels the price current only when the server confirms a live tick', () => {
+    const html = markup({ hasCandles: true, priceIsLive: true });
+    expect(html).toContain('Current price');
+    expect(html).toContain('CURRENT');
+  });
+
+  it('keeps feed freshness language out of the trading surface while withholding decisions on unverified data', () => {
+    const html = markup({ candlesStale: true, hasCandles: true });
+    expect(html).toContain('ANALYSIS PAUSED');
+    expect(html).toContain('NO_TRADE');
+    expect(html).not.toContain('STALE');
+    expect(html).not.toContain('DELAYED');
+    expect(html).not.toContain('BULLISH BIAS');
+    expect(html).not.toContain('BEARISH BIAS');
   });
 
   it('shows the backend decision and its reason as the main recommendation', () => {

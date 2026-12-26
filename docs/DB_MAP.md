@@ -4,11 +4,11 @@ Status means: **authoritative** is read or written by active application paths; 
 
 | Table | Status | Current role |
 | --- | --- | --- |
-| `paper_sim_accounts` | authoritative | Canonical versioned paper account state. Writes go through `record_paper_account_update`; direct table writes are revoked. |
-| `decision_ledger` | authoritative | Append-only event and scheduled/trade snapshots with a per-account hash chain. |
-| `paper_fills` | authoritative | Relational projection of entry and exit fills. |
-| `shadow_trades` | authoritative | Projection of shadow signals. |
-| `paper_autopilot` | authoritative | Per-user enrollment, symbols, safety pause and run timestamp. |
+| `paper_sim_accounts` | authoritative | Canonical versioned paper account state. Reads are owner-scoped; writes go through `record_paper_account_update`; direct table writes are revoked. |
+| `decision_ledger` | authoritative | Append-only event and scheduled/trade snapshots with a per-account hash chain; reads are owner-only, including for administrators. |
+| `paper_fills` | authoritative | Relational projection of entry and exit fills; reads are owner-only. |
+| `shadow_trades` | authoritative | Projection of shadow signals; reads are owner-only. |
+| `paper_autopilot` | authoritative | Per-user enrollment, symbols, safety pause and run timestamp; reads are owner-scoped, including for administrators. |
 | `autopilot_settings` | authoritative | Database-owned per-user and global symbol caps. |
 | `market_access_restrictions` | authoritative | Explicit administrator/MFA audited chart-access restrictions; direct table access is revoked and writes go through `admin_set_market_access_restriction`. |
 | `market_universe`, `assets` | authoritative | Active-symbol registry consulted during SQL enrollment. |
@@ -25,7 +25,10 @@ Status means: **authoritative** is read or written by active application paths; 
 | `research_holdout_claims` | authoritative | Append-only claims; a transaction-locked trigger rejects any overlapping time interval for the same symbol/timeframe while allowing adjacent intervals. |
 | `strategy_promotions` | authoritative | Active/retired setup allowlist linked to the validated run, admin reviewer, and rollback target. |
 | `research_approvals` | authoritative | Append-only record of admin strategy promotion decisions. |
-| `trade_plans`, `plan_events`, `paper_orders`, `trade_journal`, `daily_reviews` | planned | Legacy/relational history surfaces; account JSON remains authoritative where noted by route fallback behavior. |
+| `trade_plans`, `plan_events`, `paper_orders`, `trade_journal`, `daily_reviews` | planned | Legacy/relational history surfaces; account JSON remains authoritative where noted by route fallback behavior. RLS reads are owner-only; administrator role does not grant cross-account access. |
 | `paper_accounts` | dead | Legacy parallel account table; no current paper execution writes. |
+| `profiles` | authoritative | Users may update only their own display name and avatar path; role changes use the audited admin RPC, not direct table updates. |
+| `user_preferences`, `user_watchlists`, `price_alerts` | authoritative | Personal settings, watchlists and alerts; all rows are owner-scoped by RLS. |
+| `in_app_notifications` | authoritative | Personal notifications; owner-only reads and read-state updates. Admin cross-user read policy is removed by a forward migration. |
 
 This map reflects code references in this repository. Before dropping any `planned` or `dead` table, inspect production SQL usage and migration history.

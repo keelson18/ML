@@ -84,10 +84,14 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Keep the authenticated workspace on its original system font stack while
-   the public landing page retains its own typography. */
-.app-workspace, .auth-screen {
-  font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+/* Use Geist across the authenticated workspace and keep typography consistent. */
+.app-workspace {
+  font-family: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 14px;
+  letter-spacing: -0.008em;
+}
+.auth-screen {
+  font-family: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 
 /* Restrained liquid-glass treatment for the authenticated workspace shell. */
@@ -814,4 +818,54 @@ small { font-size: var(--fs-xs); }
 }
 @media (prefers-reduced-motion: reduce) {
   .landing-page *, .auth-screen * { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
+
+
+/* Trading workspace polish: calm light surfaces, readable type and restrained glass. */
+.app-workspace .page-frame,
+.app-workspace .dashboard-page { font-size: 14px; line-height: 1.55; }
+.app-workspace .page-heading h1,
+.app-workspace .dashboard-page h1 { letter-spacing: -0.04em; font-weight: 680; }
+.app-workspace .page-frame > section,
+.app-workspace .dashboard-page > section { border-radius: 16px; }
+.app-workspace .app-sidebar { width: 256px; flex-basis: 256px; }
+.app-workspace .sidebar-link { min-height: 42px; border-radius: 10px; font-size: 13px; }
+.app-workspace .sidebar-group-label { letter-spacing: 0.12em; }
+.app-workspace input, .app-workspace textarea { font-size: 14px; }
+@media (max-width: 767px) {
+  .app-workspace .page-frame, .app-workspace .dashboard-page { padding-left: 14px; padding-right: 14px; }
+  .app-workspace .page-heading h1, .app-workspace .dashboard-page h1 { font-size: 1.55rem; }
+  .app-workspace table { font-size: 12px; }
+}
+
+
+/* Quiet price metadata: keep timestamps informative without warning-pill styling. */
+.app-workspace .dashboard-price-state {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: rgb(var(--muted));
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.app-workspace .app-sidebar {
+  box-shadow: 8px 0 28px rgb(20 35 50 / 0.025);
+}
+.app-workspace .sidebar-link.is-active {
+  background: linear-gradient(100deg, rgb(var(--primary) / 0.12), rgb(var(--primary) / 0.045));
+  box-shadow: inset 3px 0 0 rgb(var(--primary));
+}
+@media (max-width: 1023px) {
+  .app-workspace .mobile-tab-bar {
+    border-top-color: rgb(var(--border) / 0.7);
+    background: rgb(var(--surface) / 0.84);
+    backdrop-filter: blur(22px) saturate(155%);
+  }
+  .app-workspace .mobile-more-sheet {
+    background: radial-gradient(ellipse at 100% 0%, rgb(var(--primary) / 0.11), transparent 40%), rgb(var(--surface) / 0.96);
+    backdrop-filter: blur(22px) saturate(145%);
+  }
 }

@@ -1,4 +1,5 @@
-import type { MLPrediction, Timeframe } from '../../../src/lib/types';
+import type { Candle, MLPrediction, Timeframe } from '../../../src/lib/types';
+import { fingerprintCandleDataset } from '../../../shared/candle-dataset';
 import { readJsonSafe } from '../../../shared/http';
 import { config } from '../config.js';
 
@@ -45,6 +46,7 @@ function isValidPrediction(value: unknown, pair: string, timeframe: Timeframe): 
     && typeof item.training_dataset_id === 'string' && item.training_dataset_id.length > 0
     && isFeatureSnapshot(item.feature_snapshot)
     && typeof item.dataset_id === 'string' && item.dataset_id.length > 0
+    && typeof item.data_end === 'number' && Number.isSafeInteger(item.data_end) && item.data_end > 0
     && typeof item.data_fetched_at === 'number' && Number.isFinite(item.data_fetched_at)
     && typeof item.prediction_timestamp === 'string' && Number.isFinite(Date.parse(item.prediction_timestamp))
     && ['low', 'medium', 'high'].includes(String(item.confidence))
@@ -56,6 +58,7 @@ async function requestPrediction(
   timeframe: Timeframe,
   accessToken: string | undefined,
   trainIfMissing: boolean,
+  expectedCandles?: readonly Candle[],
 ): Promise<MLPrediction> {
   if (!config.supabaseUrl || !config.supabaseAnonKey) {
     throw new MLPredictionServiceError('ML prediction service is not configured.', 503);
@@ -74,7 +77,7 @@ async function requestPrediction(
     response = await fetch(`${config.supabaseUrl.replace(/\/$/, '')}/functions/v1/ml-predict/predict`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ pair, timeframe, trainIfMissing }),
+      body: JSON.stringify({ pair, timeframe, trainIfMissing, ...(expectedCandles ? { expectedCandles } : {}) }),
       signal: AbortSignal.timeout(60_000),
     });
   } catch {
@@ -87,11 +90,25 @@ async function requestPrediction(
   if (!isValidPrediction(payload, pair, timeframe)) {
     throw new MLPredictionServiceError('ML prediction service returned invalid or mismatched model lineage.', 502);
   }
+  if (expectedCandles) {
+    const expectedFingerprint = await fingerprintCandleDataset(pair, timeframe, expectedCandles);
+    if (payload.dataset_id !== expectedFingerprint) {
+      throw new MLPredictionServiceError('ML prediction candle series does not match the analyzed chart dataset.', 409);
+    }
+  }
   return payload;
 }
 
-export async function fetchMLPrediction(pair: string, timeframe: Timeframe, accessToken: string): Promise<MLPrediction> {
-  return requestPrediction(pair, timeframe, accessToken, true);
+export async function fetchMLPrediction(
+  pair: string,
+  timeframe: Timeframe,
+  accessToken: string,
+  expectedCandles?: readonly Candle[],
+): Promise<MLPrediction> {
+  if (expectedCandles && (expectedCandles.length < 210 || expectedCandles.length > 1000)) {
+    throw new MLPredictionServiceError('At least 210 closed candles are required for the ML feature window.', 422);
+  }
+  return requestPrediction(pair, timeframe, accessToken, true, expectedCandles);
 }
 
 // Autonomous scanner inference is read-only: it can use an already trained, fresh model,

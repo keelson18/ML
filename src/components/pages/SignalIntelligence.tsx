@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, RefreshCw, Search, TrendingDown, TrendingUp } from 'lucide-react';
 import type { Timeframe } from '../../lib/types';
 import type { BackendDecision } from '../../lib/backend-api';
@@ -28,36 +28,52 @@ export default function SignalIntelligence({ symbol, timeframe, decision, onOpen
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const refreshRequestId = useRef(0);
+  const detailRequestId = useRef(0);
 
   const refresh = useCallback(async () => {
+    const requestId = ++refreshRequestId.current;
     setLoading(true);
     setError(null);
     try {
       const result = await fetchTradingSignals({ status: filter, symbol, timeframe, limit: 50 });
+      if (requestId !== refreshRequestId.current) return;
       setSignals(result.signals);
       setCount(result.count);
       setSelected((current) => result.signals.some((item) => item.id === current) ? current : result.signals[0]?.id ?? null);
     } catch (cause) {
+      if (requestId !== refreshRequestId.current) return;
       setSignals([]);
       setCount(0);
       setSelected(null);
       setError(cause instanceof Error ? cause.message : 'Persisted signal history is unavailable.');
-    } finally { setLoading(false); }
+    } finally {
+      if (requestId === refreshRequestId.current) setLoading(false);
+    }
   }, [filter, symbol, timeframe]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
-    if (!selected) { setHistory([]); setOutcomes([]); return; }
+    void refresh();
+    return () => { refreshRequestId.current += 1; };
+  }, [refresh]);
+  useEffect(() => {
+    const requestId = ++detailRequestId.current;
+    if (!selected) { setHistory([]); setOutcomes([]); setDetailLoading(false); return; }
     let current = true;
+    setHistory([]);
+    setOutcomes([]);
+    setError(null);
     setDetailLoading(true);
     void fetchTradingSignal(selected).then((result) => {
-      if (!current) return;
+      if (!current || requestId !== detailRequestId.current) return;
       setHistory(result.history);
       setOutcomes(result.outcomes);
     }).catch((cause: unknown) => {
-      if (current) setError(cause instanceof Error ? cause.message : 'Signal detail is unavailable.');
-    }).finally(() => { if (current) setDetailLoading(false); });
-    return () => { current = false; };
+      if (current && requestId === detailRequestId.current) setError(cause instanceof Error ? cause.message : 'Signal detail is unavailable.');
+    }).finally(() => {
+      if (current && requestId === detailRequestId.current) setDetailLoading(false);
+    });
+    return () => { current = false; detailRequestId.current += 1; };
   }, [selected]);
 
   const activeCount = filter === 'active' ? count : '—';

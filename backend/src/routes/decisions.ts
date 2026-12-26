@@ -12,6 +12,7 @@ import { traderConfig } from '../trader/config';
 import { getSupabaseClientWithToken } from '../db';
 import { appendAiLearningJournalEvent } from '../services/aiLearningJournal';
 import { fetchMLPrediction } from '../services/mlPredictionService';
+import { fingerprintCandleDataset } from '../../../shared/candle-dataset';
 import type { MLPrediction } from '../../../src/lib/types';
 
 const VALID_TIMEFRAMES = new Set<string>(TIMEFRAMES.map((t) => t.value));
@@ -150,6 +151,7 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
     if (candles.length < MIN_ANALYSIS_CANDLES) return reply.code(400).send({ error: 'Not enough closed candles for analysis.' });
 
     const lastClosedTime = candles[candles.length - 1].time;
+    const candleDatasetId = await fingerprintCandleDataset(symbol, timeframe, candles);
     // Idempotency is keyed to the completed market bar. Chart revisions may advance
     // as the forming bar changes without creating a new decision cycle.
     const cacheKey = `${userId}:${symbol}:${timeframe}:${lastClosedTime}`;
@@ -163,7 +165,7 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
     try {
       let mlPrediction: MLPrediction | undefined;
       try {
-        mlPrediction = await fetchMLPrediction(symbol, timeframe, request.accessToken);
+        mlPrediction = await fetchMLPrediction(symbol, timeframe, request.accessToken, candles);
       } catch (error) {
         request.log.warn({ symbol, timeframe, reason: error instanceof Error ? error.message : 'unknown' },
           'validated ML prediction unavailable; deterministic analysis will continue');
@@ -178,7 +180,7 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
         dataSource: {
           provider: 'authenticated-chart-series',
           fetchedAt: Date.now(),
-          datasetId: `chart:${symbol}:${timeframe}:${seriesRevision}`,
+          datasetId: candleDatasetId,
           marketType: getMarket(symbol)!.marketType,
         },
         ml: mlPrediction ? {
@@ -208,7 +210,7 @@ export async function decisionRoutes(app: FastifyInstance, scheduler: { getSnaps
           relatedRecords: { includedKnowledgeIds: researchContext.items.map((item) => item.id) },
           evidence: {
             provider: 'authenticated-chart-series',
-            datasetId: `chart:${symbol}:${timeframe}:${seriesRevision}`,
+            datasetId: candleDatasetId,
             seriesRevision,
             closedCandles: candles.length,
             trendSnapshot: result.decision.result.decisionTrace.trendSnapshot,

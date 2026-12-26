@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../config';
+import { fingerprintCandleDataset } from '../../../shared/candle-dataset';
 import { fetchExistingMLPrediction, fetchMLPrediction } from './mlPredictionService';
 
 const original = {
@@ -8,7 +9,9 @@ const original = {
   mlServiceApiKey: config.mlServiceApiKey,
 };
 
-function prediction(pair: string, timeframe: string) {
+const candles = Array.from({ length: 240 }, (_, index) => ({ time: 1_800_000_000 + index * 3600, open: 100, high: 101, low: 99, close: 100, volume: 10 }));
+
+async function prediction(pair: string, timeframe: string) {
   return {
     pair, timeframe,
     schema_version: 'prediction-v2',
@@ -27,7 +30,7 @@ function prediction(pair: string, timeframe: string) {
     model_version: 'model-v1', training_dataset_id: 'train-dataset-v1',
     feature_snapshot: { return1: -0.01, rsi14: 0.3 },
     confidence: 'low', edge_status: 'candidate',
-    dataset_id: 'live-dataset-v1', data_fetched_at: Date.now(),
+    dataset_id: await fingerprintCandleDataset(pair, timeframe, candles), data_end: candles.at(-1)!.time, data_fetched_at: Date.now(),
     prediction_timestamp: new Date().toISOString(),
   };
 }
@@ -47,18 +50,36 @@ describe('ML prediction service', () => {
   });
 
   it('requests authenticated predictions with first-use training enabled and validates model lineage', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(prediction('BTCUSD', '1h')), { status: 200 }));
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+      const expectedCandles = JSON.parse(String(init.body)).expectedCandles;
+      return new Response(JSON.stringify({ ...(await prediction('BTCUSD', '1h')), dataset_id: await fingerprintCandleDataset('BTCUSD', '1h', expectedCandles) }), { status: 200 });
+    });
     vi.stubGlobal('fetch', fetchMock);
-    const result = await fetchMLPrediction('BTCUSD', '1h', 'user-access-token');
+    const result = await fetchMLPrediction('BTCUSD', '1h', 'user-access-token', candles);
     expect(result).toMatchObject({ pair: 'BTCUSD', prediction: 'SELL', directional_probability: 0.7 });
     const request = fetchMock.mock.calls[0]![1] as RequestInit;
     expect(request.headers).toMatchObject({ Authorization: 'Bearer user-access-token', apikey: 'test-anon-key' });
-    expect(JSON.parse(String(request.body))).toMatchObject({ pair: 'BTCUSD', timeframe: '1h', trainIfMissing: true });
+    expect(JSON.parse(String(request.body))).toMatchObject({ pair: 'BTCUSD', timeframe: '1h', trainIfMissing: true, expectedCandles: candles });
+  });
+
+  it('does not call inference when the chart series is shorter than the model lookback', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(fetchMLPrediction('BTCUSD', '1h', 'user-access-token', candles.slice(0, 209)))
+      .rejects.toMatchObject({ status: 422 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects a prediction whose exact candle-series fingerprint differs', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ ...(await prediction('BTCUSD', '1h')), dataset_id: 'sha256:wrong' }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(fetchMLPrediction('BTCUSD', '1h', 'user-access-token', candles))
+      .rejects.toMatchObject({ status: 409 });
   });
 
   it('rejects mismatched prediction symbols instead of passing them into the decision engine', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(prediction('ETHUSD', '1h')), { status: 200 })));
-    await expect(fetchMLPrediction('BTCUSD', '1h', 'user-access-token'))
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify(await prediction('ETHUSD', '1h')), { status: 200 })));
+    await expect(fetchMLPrediction('BTCUSD', '1h', 'user-access-token', candles))
       .rejects.toMatchObject({ status: 502 });
   });
 

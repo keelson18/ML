@@ -11,16 +11,16 @@ import { getDataProvider } from '../lib/providers';
 import { runAllStrategies } from '../lib/strategies/index';
 import { isPerfOverlayEnabled, measureAsync } from '../lib/perf';
 import PerfOverlay from './PerfOverlay';
-import AdminRoute from './AdminRoute';
 import Sidebar from './Sidebar';
 import MobileNavigation from './MobileNavigation';
-import { pathForSidebarTab, sidebarTabFromPath, type SidebarTab } from '../lib/routes';
+import { getInitialSidebarTab, pathForSidebarTab, shouldOpenAdminWorkspaceOnInitialLoad, sidebarTabFromPath, type SidebarTab } from '../lib/routes';
 import { formatMarketPrice, getDefaultMarketSymbol, getMarket, getMarketsByType, setDiscoveredMarkets, setMarketAvailability } from '../lib/markets';
 import { Button } from './ui';
 
 
 
-const AdminPanel = lazy(() => import('./AdminPanel'));
+const AdminWorkspace = lazy(() => import('./AdminWorkspace'));
+const ChartsPage = lazy(() => import('./pages/ChartsPage'));
 const MultiTimeframeTerminal = lazy(() => import('./MultiTimeframeTerminal'));
 const MarketsPage = lazy(() => import('./pages/MarketsPage'));
 const SignalIntelligence = lazy(() => import('./pages/SignalIntelligence'));
@@ -28,7 +28,6 @@ const StrategyLab = lazy(() => import('./pages/StrategyLab'));
 const BacktestingCenter = lazy(() => import('./pages/BacktestingCenter'));
 const WatchlistsPage = lazy(() => import('./pages/WatchlistsPage'));
 const NewsPage = lazy(() => import('./pages/NewsPage'));
-const AILearning = lazy(() => import('./pages/AILearning'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const AutonomousCommandCenter = lazy(() => import('./AutonomousCommandCenter'));
 
@@ -44,9 +43,10 @@ import { MarketSymbolSelect, MarketTypeSelect, TimeframeButtons, TimeframeSelect
 type MarketDataStatus = 'LIVE' | 'DELAYED' | 'END_OF_DAY' | 'HISTORICAL' | 'MARKET CLOSED' | 'OFFLINE';
 
 export default function Dashboard() {
-  const { user, profile, signOut } = useAuth();
+  const { user, profile, signOut, loading: authLoading } = useAuth();
   const { theme, toggle } = useTheme();
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => sidebarTabFromPath(window.location.pathname));
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => getInitialSidebarTab(window.location.pathname, profile?.role));
+  const initialWorkspaceResolvedUserIdRef = useRef<string | null>(null);
   const [marketType, setMarketType] = useState<MarketType>('crypto');
   const [symbol, setSymbol] = useState<string>(getDefaultMarketSymbol());
   const [availabilityRevision, setAvailabilityRevision] = useState(0);
@@ -58,7 +58,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [dataError, setDataError] = useState<string | null>(null);
   const [dataStale, setDataStale] = useState(false);
-  // Display the backend's single freshness state and source update time.
+  // Keep provider freshness metadata internal for decision safety; the UI shows a quiet update time instead.
   const [marketDataStatus, setMarketDataStatus] = useState<MarketDataStatus>('OFFLINE');
   const [lastUpdateAt, setLastUpdateAt] = useState<number | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -99,10 +99,13 @@ export default function Dashboard() {
     };
   }, [openHeaderPanel]);
 
+  useEffect(() => { setOpenHeaderPanel(null); }, [user?.id]);
+
   const isAdmin = profile?.role === 'admin';
+  const inAdminWorkspace = sidebarTab === 'admin' || sidebarTab === 'ai-learning';
   const perfOverlayEnabled = isPerfOverlayEnabled(window.location.search, isAdmin, import.meta.env.DEV);
   const navigateToTab = (tab: SidebarTab, replace = false) => {
-    const nextTab = (tab === 'admin' || tab === 'ai-learning') && !isAdmin ? 'dashboard' : tab;
+    const nextTab = (tab === 'admin' || tab === 'ai-learning' || tab === 'backtesting') && !isAdmin ? 'dashboard' : tab;
     const path = pathForSidebarTab(nextTab);
     if (window.location.pathname !== path) {
       window.history[replace ? 'replaceState' : 'pushState']({}, '', path);
@@ -110,16 +113,42 @@ export default function Dashboard() {
     setSidebarTab(nextTab);
   };
 
+  // Resolve the initial workspace only after auth has restored the real profile.
+  // This avoids rendering an admin's trading dashboard just because profile was
+  // still null during the first render, while still allowing an intentional switch
+  // from Admin Control Centre into the Trading Workspace for the rest of the session.
   useEffect(() => {
-    const handlePopState = () => setSidebarTab(sidebarTabFromPath(window.location.pathname));
-    window.addEventListener('popstate', handlePopState);
+    if (!user) {
+      initialWorkspaceResolvedUserIdRef.current = null;
+      return;
+    }
+    if (authLoading || !profile || initialWorkspaceResolvedUserIdRef.current === user.id) return;
+    initialWorkspaceResolvedUserIdRef.current = user.id;
+    if (shouldOpenAdminWorkspaceOnInitialLoad(window.location.pathname, profile.role)) {
+      window.history.replaceState({}, '', pathForSidebarTab('admin'));
+      setSidebarTab('admin');
+      return;
+    }
     const requestedTab = sidebarTabFromPath(window.location.pathname);
-    if (((requestedTab === 'admin' || requestedTab === 'ai-learning') && profile && !isAdmin) || (requestedTab === 'dashboard' && window.location.pathname !== '/')) {
+    if ((requestedTab === 'admin' || requestedTab === 'ai-learning' || requestedTab === 'backtesting') && profile.role !== 'admin') {
       window.history.replaceState({}, '', pathForSidebarTab('dashboard'));
       setSidebarTab('dashboard');
     }
+  }, [authLoading, user, profile]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const requestedTab = sidebarTabFromPath(window.location.pathname);
+      if ((requestedTab === 'admin' || requestedTab === 'ai-learning' || requestedTab === 'backtesting') && !isAdmin) {
+        window.history.replaceState({}, '', pathForSidebarTab('dashboard'));
+        setSidebarTab('dashboard');
+        return;
+      }
+      setSidebarTab(requestedTab);
+    };
+    window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [isAdmin, profile]);
+  }, [isAdmin]);
 
   // Let market lists open the selected symbol in the dashboard chart.
   useEffect(() => {
@@ -151,7 +180,7 @@ export default function Dashboard() {
   useEffect(() => { candlesRef.current = candles; }, [candles]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || inAdminWorkspace) return;
     let active = true;
     void Promise.allSettled([fetchMarketAvailability(), fetchBinanceUsMarkets()]).then(([availabilityResult, discoveryResult]) => {
       if (!active) return;
@@ -165,10 +194,11 @@ export default function Dashboard() {
         : current);
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [user, marketType]);
+  }, [user, marketType, sidebarTab]);
 
   // Load historical candles + subscribe to live kline stream
   useEffect(() => {
+    if (authLoading || !user || inAdminWorkspace) return;
     let disposed = false;
     const cacheKey = `${symbol}:${timeframe}`;
     const cached = candleCacheRef.current.get(cacheKey);
@@ -215,7 +245,8 @@ export default function Dashboard() {
       frame = null;
       const arr = candlesRef.current;
       setCandles(arr);
-      setDataError(null);
+      // A provider stream tick does not prove the canonical REST series recovered.
+      // Keep the fetch error until a successful canonical request clears it.
       const serverNow = candleCacheRef.current.get(cacheKey)?.fetchedAt ?? null;
       if (closedTime !== null && serverNow !== null) {
         const time = closedTime;
@@ -259,10 +290,15 @@ export default function Dashboard() {
       unsub();
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [dataProvider, symbol, timeframe, reloadKey]);
+  }, [dataProvider, symbol, timeframe, reloadKey, sidebarTab, authLoading, user?.id]);
 
   useEffect(() => {
     let cancelled = false;
+    if (inAdminWorkspace) {
+      setServerDecisionContext(null);
+      setServerDecisionError(null);
+      return () => { cancelled = true; };
+    }
     setServerDecisionContext(null);
     setServerDecisionError(null);
     if (loading || decisionCandles.length < 60) return () => { cancelled = true; };
@@ -275,7 +311,7 @@ export default function Dashboard() {
       .then((decision) => { if (!cancelled && revision === seriesRevisionRef.current) { setServerDecisionContext(decision ? { symbol, timeframe, candleTime: decision.candleTime ?? decisionCandles.at(-1)!.time, decision } : null); setServerDecisionError(decision ? null : 'Decision service returned no result.'); } })
       .catch((error) => { if (!cancelled) { setServerDecisionContext(null); setServerDecisionError(error instanceof Error ? error.message : 'Decision analysis failed.'); } });
     return () => { cancelled = true; };
-  }, [decisionCandles, symbol, timeframe, loading, seriesRevision, dataProvider]);
+  }, [decisionCandles, symbol, timeframe, loading, seriesRevision, dataProvider, sidebarTab, user?.id]);
 
   const signals = useMemo(() => {
     if (decisionCandles.length < 60) return [] as Signal[];
@@ -290,24 +326,18 @@ export default function Dashboard() {
     return ((last - first) / first) * 100;
   }, [candles]);
 
-  const priceState = marketDataStatus === 'MARKET CLOSED' ? 'MARKET CLOSED'
-    : dataError || dataStale ? 'OFFLINE' : marketDataStatus;
   const lastUpdateLabel = lastUpdateAt ? new Date(lastUpdateAt).toLocaleString() : 'not available';
 
   const renderContent = () => {
-    if (sidebarTab === 'admin' && isAdmin) {
-      return <div className="p-4 lg:p-6"><AdminPanel /></div>;
-    }
-
-    if (sidebarTab === 'settings') return <SettingsPage />;
+    if (sidebarTab === 'settings') return <SettingsPage key={user?.id ?? 'anonymous'} />;
 
     if (sidebarTab === 'markets') return <MarketsPage />;
+    if (sidebarTab === 'charts') return <ChartsPage symbol={symbol} marketType={marketType} timeframe={timeframe} markets={availableMarkets} theme={theme} candles={candles} loading={loading} error={dataError} lastUpdateAt={lastUpdateAt} onMarketTypeChange={handleMarketTypeChange} onSymbolChange={setSymbol} onTimeframeChange={setTimeframe} onRetry={() => setReloadKey((key) => key + 1)} />;
     if (sidebarTab === 'ai-analysis') return <SignalIntelligence symbol={symbol} timeframe={timeframe} decision={serverDecision} onOpenChart={(nextSymbol, nextTimeframe) => { setSymbol(nextSymbol); setTimeframe(nextTimeframe); navigateToTab('terminal'); }} />;
-    if (sidebarTab === 'strategies') return <StrategyLab signals={signals} candles={decisionCandles} timeframe={timeframe} />;
+    if (sidebarTab === 'strategies') return <StrategyLab signals={signals} candles={decisionCandles} timeframe={timeframe} dataVerified={!dataStale && !dataError && marketDataStatus !== 'OFFLINE'} />;
     if (sidebarTab === 'backtesting') return <BacktestingCenter candles={decisionCandles} timeframe={timeframe} symbol={symbol} theme={theme} marketLoading={loading} marketError={dataError} onRetryMarketData={() => setReloadKey((key) => key + 1)} />;
     if (sidebarTab === 'watchlists') return <WatchlistsPage key={user?.id ?? 'local'} userId={user?.id} />;
     if (sidebarTab === 'news') return <NewsPage />;
-    if (sidebarTab === 'ai-learning') return <AdminRoute fallback={<div className="flex items-center justify-center py-8 text-sm text-muted">Page not found</div>}><AILearning /></AdminRoute>;
 
     if (sidebarTab === 'terminal') {
       return (
@@ -319,7 +349,7 @@ export default function Dashboard() {
               {/* Resolve the panel by its current timeframe because panel selections can change. */}
               {MULTI_TIMEFRAME_ANALYSIS_PANELS.map(({ timeframe: frame, label }) => <button key={frame} type="button" onClick={() => document.querySelector<HTMLElement>(`[data-timeframe="${frame}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })} aria-label={`Show ${label} chart`} className="rounded px-2 py-1 text-xs font-medium text-muted hover:bg-bg hover:text-text">{label}</button>)}
             </div>
-            <span className="text-lg font-semibold tabular-nums ml-auto text-text flex items-center gap-2">{formatMarketPrice(symbol, livePrice)}<span className="dashboard-price-state" role="status" title={`Last update: ${lastUpdateLabel}`}>{priceState}</span></span>
+            <span className="text-lg font-semibold tabular-nums ml-auto text-text flex items-center gap-2">{formatMarketPrice(symbol, livePrice)}</span>
           </div>
           <div className="terminal-chart-frame bg-surface border border-border rounded-xl overflow-hidden relative">
           <MultiTimeframeTerminal symbol={symbol} theme={theme} />
@@ -334,12 +364,12 @@ export default function Dashboard() {
           <div className="dashboard-title">
             <span className="dashboard-eyebrow"><Activity className="w-3.5 h-3.5" /> Market overview</span>
             <h1>Dashboard</h1>
-            <p>Real-time market context, autonomous decisions, and signal confidence.</p>
+            <p>Market context, strategy analysis, and signal confidence.</p>
           </div>
           <div className="dashboard-market-price">
             <span className="dashboard-price-label">{symbol} <span>·</span> {timeframe}</span>
             <strong>{formatMarketPrice(symbol, livePrice)}</strong>
-            <span className="dashboard-price-state" role="status" title={`Last update: ${lastUpdateLabel}`}>{priceState} · {lastUpdateLabel}</span>
+            <span className="dashboard-price-state" title={`Last update: ${lastUpdateLabel}`}>Updated {lastUpdateLabel}</span>
             <div className="dashboard-price-change">
               {priceChange !== null && <span className={priceChange >= 0 ? 'is-positive' : 'is-negative'}>
                 {priceChange >= 0 ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
@@ -362,14 +392,29 @@ export default function Dashboard() {
 
         {dataError && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning" role="alert">
-            <span>Market data unavailable: {dataError}{candles.length > 0 && ' Showing last good candles (stale).'}</span>
+            <span>Market data unavailable: {dataError}{candles.length > 0 && ' Showing the last available candles.'}</span>
             <button type="button" onClick={() => setReloadKey((key) => key + 1)} className="rounded border border-warning/40 px-2 py-1 font-medium hover:bg-warning/10">Retry</button>
           </div>
         )}
-        <AutonomousCommandCenter symbol={symbol} timeframe={timeframe} candles={candles} candlesStale={Boolean((dataError || dataStale || marketDataStatus === 'OFFLINE') && candles.length)} serverDecision={serverDecision} serverDecisionError={serverDecisionError} markets={availableMarkets} onSymbolChange={setSymbol} theme={theme} livePrice={livePrice} loading={loading} />
+        <AutonomousCommandCenter symbol={symbol} timeframe={timeframe} candles={candles} candlesStale={Boolean((dataError || dataStale || marketDataStatus === 'OFFLINE') && candles.length)} priceIsLive={marketDataStatus === 'LIVE' && !dataError && !dataStale} serverDecision={serverDecision} serverDecisionError={serverDecisionError} markets={availableMarkets} onSymbolChange={setSymbol} theme={theme} livePrice={livePrice} loading={loading} />
       </div>
     );
   };
+
+  if (inAdminWorkspace && isAdmin) {
+    return (
+      <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-bg text-sm text-muted" role="status">Loading administration workspace…</div>}>
+        <AdminWorkspace
+          key={sidebarTab}
+          theme={theme}
+          onToggleTheme={toggle}
+          onExitAdmin={() => navigateToTab('dashboard')}
+          onSignOut={() => { void signOut(); }}
+          initialTab={sidebarTab === 'ai-learning' ? 'ai-learning' : 'health'}
+        />
+      </Suspense>
+    );
+  }
 
   return (
     <div className="app-workspace h-full flex bg-bg text-text">
@@ -398,8 +443,8 @@ export default function Dashboard() {
             <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme" className="app-header-icon-button !h-8 !w-8 !min-h-8 rounded-lg p-2 text-muted hover:bg-bg hover:text-text" title="Toggle theme">
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </Button>
-            <NotificationBell ref={notificationRef} open={openHeaderPanel === 'notifications'} onToggle={() => setOpenHeaderPanel((current) => current === 'notifications' ? null : 'notifications')} userId={user?.id} onOpenNews={() => { setOpenHeaderPanel(null); navigateToTab('news'); }} />
-            <AvatarMenu ref={accountMenuRef} open={openHeaderPanel === 'account'} onToggle={() => setOpenHeaderPanel((current) => current === 'account' ? null : 'account')} email={user?.email ?? ''} displayName={profile?.displayName} avatarPath={profile?.avatarUrl} role={profile?.role ?? 'user'} onSettings={() => { setOpenHeaderPanel(null); navigateToTab('settings'); }} onSignOut={() => { setOpenHeaderPanel(null); void signOut(); }} />
+            <NotificationBell key={user?.id ?? 'anonymous'} ref={notificationRef} open={openHeaderPanel === 'notifications'} onToggle={() => setOpenHeaderPanel((current) => current === 'notifications' ? null : 'notifications')} userId={user?.id} onOpenNews={() => { setOpenHeaderPanel(null); navigateToTab('news'); }} />
+            <AvatarMenu key={user?.id ?? 'anonymous'} ref={accountMenuRef} open={openHeaderPanel === 'account'} onToggle={() => setOpenHeaderPanel((current) => current === 'account' ? null : 'account')} email={user?.email ?? ''} displayName={profile?.displayName} avatarPath={profile?.avatarUrl} role={profile?.role ?? 'user'} onSettings={() => { setOpenHeaderPanel(null); navigateToTab('settings'); }} onSignOut={() => { setOpenHeaderPanel(null); void signOut(); }} />
           </div>
         </header>
 
@@ -431,8 +476,10 @@ const NotificationBell = forwardRef<HTMLDivElement, { open: boolean; onToggle: (
   const [error, setError] = useState(false);
   useEffect(() => {
     let active = true;
+    setNotifications([]);
+    setError(false);
+    if (!userId) return () => { active = false; };
     const refresh = () => {
-      if (!userId) return;
       void fetchNotifications(userId).then((items) => { if (active) { setNotifications(items); setError(false); } }).catch(() => { if (active) setError(true); });
     };
     refresh();
@@ -458,7 +505,12 @@ const NotificationBell = forwardRef<HTMLDivElement, { open: boolean; onToggle: (
 });
 const AvatarMenu = forwardRef<HTMLDivElement, { open: boolean; onToggle: () => void; email: string; displayName?: string; avatarPath?: string; role: string; onSettings: () => void; onSignOut: () => void }>(function AvatarMenu({ open, onToggle, email, displayName, avatarPath, role, onSettings, onSignOut }, ref) {
   const [avatar, setAvatar] = useState<string | null>(null);
-  useEffect(() => { let active = true; void resolveAvatarUrl(avatarPath).then((url) => { if (active) setAvatar(url); }); return () => { active = false; }; }, [avatarPath]);
+  useEffect(() => {
+    let active = true;
+    setAvatar(null);
+    if (avatarPath) void resolveAvatarUrl(avatarPath).then((url) => { if (active) setAvatar(url); });
+    return () => { active = false; };
+  }, [avatarPath]);
   const initials = (displayName || email).split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || 'U';
   return <div ref={ref} className="relative">
     <button type="button" onClick={onToggle} aria-haspopup="menu" aria-expanded={open} aria-label="Open account menu" className="account-trigger flex items-center gap-2 rounded-full p-1.5 text-muted hover:bg-bg hover:text-text">

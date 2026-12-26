@@ -2,6 +2,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AutonomousPipeline } from '../autonomy/pipeline';
 import { decisionRoutes } from './decisions';
+import { fingerprintCandleDataset } from '../../../shared/candle-dataset';
 
 const mocks = vi.hoisted(() => ({
   fetchMarketData: vi.fn(),
@@ -97,7 +98,7 @@ describe('server-side decision analysis', () => {
     mocks.fetchMLPrediction.mockResolvedValue({ pair: 'BTCUSD', timeframe: '1h', schema_version: 'prediction-v2', feature_schema_version: 'market-mtf-regime-v4', prediction: 'BUY', probabilities: { buy: 0.7, sell: 0.1, no_trade: 0.2 }, calibrated: true, calibration_method: 'validation-buckets-v1', higher_timeframe_alignment: 'aligned', abstention_reasons: [], probability: 0.7, expected_move_pct: null,
       model_version: 'route-test-model', training_dataset_id: 'test-training', feature_snapshot: { rsi14: 0.6, return1: 0.01 },
       confidence: 'medium', edge_status: 'approved',
-      dataset_id: 'test-provider:test-series', data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() });
+      dataset_id: 'pending-test-fingerprint', data_end: lastClosedTime, data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() });
     mocks.analyze.mockImplementation(async () => ({ decision: { result: { decision: 'NO_TRADE' } } }));
     mocks.appendAiLearningJournalEvent.mockResolvedValue('journal-event-id');
   });
@@ -121,16 +122,19 @@ describe('server-side decision analysis', () => {
 
   it('attaches a lineage-matched ML prediction to the exact authenticated chart decision', async () => {
     const app = await createApp();
+    const expectedCandles = series().candles.slice(0, -1);
+    const expectedDatasetId = await fingerprintCandleDataset('BTCUSD', '1h', expectedCandles);
+    mocks.fetchMLPrediction.mockResolvedValueOnce({ pair: 'BTCUSD', timeframe: '1h', schema_version: 'prediction-v2', feature_schema_version: 'market-mtf-regime-v4', prediction: 'BUY', probabilities: { buy: 0.7, sell: 0.1, no_trade: 0.2 }, calibrated: true, calibration_method: 'validation-buckets-v1', higher_timeframe_alignment: 'aligned', abstention_reasons: [], probability: 0.7, expected_move_pct: null, model_version: 'route-test-model', training_dataset_id: 'test-training', feature_snapshot: { rsi14: 0.6, return1: 0.01 }, confidence: 'medium', edge_status: 'approved', dataset_id: expectedDatasetId, data_end: lastClosedTime, data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString() });
     const response = await analyzeRequest(app, 'user-ml-features');
     expect(response.statusCode).toBe(200);
-    expect(mocks.fetchMLPrediction).toHaveBeenCalledWith('BTCUSD', '1h', 'user-ml-features');
+    expect(mocks.fetchMLPrediction).toHaveBeenCalledWith('BTCUSD', '1h', 'user-ml-features', expect.arrayContaining([expect.objectContaining({ time: lastClosedTime })]));
     expect(mocks.fetchMarketData).not.toHaveBeenCalled();
     const input = mocks.analyze.mock.calls[0]?.[0];
     expect(input.candles.at(-1).time).toBe(lastClosedTime);
-    expect(input.dataSource.datasetId).toBe('chart:BTCUSD:1h:1');
+    expect(input.dataSource.datasetId).toBe(expectedDatasetId);
     expect(response.json().seriesRevision).toBe(1);
     expect(input.ml.prediction).toMatchObject({ model_version: 'route-test-model', prediction: 'BUY' });
-    expect(input.ml.datasetId).toBe('test-provider:test-series');
+    expect(input.ml.datasetId).toBe(expectedDatasetId);
     expect(input.ml.featureSnapshot).toMatchObject({ rsi14: 0.6, return1: 0.01 });
     await app.close();
   });
