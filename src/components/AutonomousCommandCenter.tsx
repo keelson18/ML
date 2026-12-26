@@ -7,12 +7,12 @@ import { confidenceColor, confidencePercent, confidenceTier } from '../lib/confi
 
 interface Props {
   symbol: string; timeframe: Timeframe; candles: Candle[];
-  candlesStale: boolean; serverDecision: BackendDecision | null;
+  candlesStale: boolean; priceIsLive: boolean; serverDecision: BackendDecision | null;
   serverDecisionError: string | null; markets: Pick<Market, 'symbol' | 'label' | 'baseAsset'>[];
   onSymbolChange: (symbol: string) => void; theme: 'light' | 'dark'; livePrice: number | null; loading: boolean;
 }
 
-export default function AutonomousCommandCenter({ symbol, timeframe, candles, candlesStale, serverDecision, serverDecisionError, markets, onSymbolChange, theme, livePrice, loading }: Props) {
+export default function AutonomousCommandCenter({ symbol, timeframe, candles, candlesStale, priceIsLive, serverDecision, serverDecisionError, markets, onSymbolChange, theme, livePrice, loading }: Props) {
   const direction = !candlesStale && (serverDecision?.marketBias === 'buy' || serverDecision?.decision === 'BUY') ? 'bullish'
     : !candlesStale && (serverDecision?.marketBias === 'sell' || serverDecision?.decision === 'SELL') ? 'bearish' : 'consolidation';
   const directionLabel = direction === 'bullish' ? 'BULLISH BIAS' : direction === 'bearish' ? 'BEARISH BIAS' : 'NO DIRECTIONAL BIAS';
@@ -35,9 +35,9 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, ca
         <div className="command-watchlist">{markets.slice(0, 6).map((market) => <button key={market.symbol} type="button" className={market.symbol === symbol ? 'is-active' : ''} onClick={() => onSymbolChange(market.symbol)}><span>{market.baseAsset}</span><small>{market.symbol === symbol ? 'SELECTED' : market.label}</small></button>)}</div>
         <div className={`bias-badge ${direction}`}>{direction === 'bullish' ? <TrendingUp className="h-4 w-4" /> : direction === 'bearish' ? <TrendingDown className="h-4 w-4" /> : <Target className="h-4 w-4" />} {directionLabel}</div>
         <ContextRow label="Strategy" value={serverDecision?.strategy ?? 'Not selected'} />
-        <ContextRow label={candlesStale ? 'Latest available' : 'Current price'} value={formatMarketPrice(symbol, livePrice)} />
+        <ContextRow label={priceIsLive ? 'Current price' : 'Latest available'} value={formatMarketPrice(symbol, livePrice)} />
       </aside>
-      <div className="command-chart"><div className="chart-caption"><span>PRICE ACTION · DETECTED PATTERNS</span><span className="flex items-center gap-2">{candlesStale ? 'LATEST AVAILABLE' : 'CURRENT'} · {formatMarketPrice(symbol, livePrice)}</span></div><div className="command-chart-canvas">{candles.length > 0 ? <TradingTerminal candles={candles} theme={theme} detectedPatterns={serverDecision?.decisionTrace.detectedPatterns ?? []} patternTime={serverDecision?.candleTime ?? null} decisionPlan={decisionPlan} smcZones={serverDecision?.decisionTrace.smcZones ?? []} /> : <div className="command-empty">{loading ? 'Loading market data' : 'No market data available'}</div>}</div></div>
+      <div className="command-chart"><div className="chart-caption"><span>PRICE ACTION · DETECTED PATTERNS</span><span className="flex items-center gap-2">{priceIsLive ? 'CURRENT' : 'LATEST AVAILABLE'} · {formatMarketPrice(symbol, livePrice)}</span></div><div className="command-chart-canvas">{candles.length > 0 ? <TradingTerminal candles={candles} theme={theme} detectedPatterns={serverDecision?.decisionTrace.detectedPatterns ?? []} patternTime={serverDecision?.candleTime ?? null} decisionPlan={decisionPlan} smcZones={serverDecision?.decisionTrace.smcZones ?? []} /> : <div className="command-empty">{loading ? 'Loading market data' : 'No market data available'}</div>}</div></div>
       <aside className="command-panel evidence-panel">
         <PanelTitle label="DECISION EVIDENCE" icon={<ShieldCheck className="h-3.5 w-3.5" />} />
         <div className="evidence-meter"><div><span>CONFIDENCE SCORE</span><strong className={confidence === null ? 'text-muted' : confidenceColor(confidence)}>{confidence === null ? 'UNAVAILABLE' : `${confidence.toFixed(1)}% · ${confidenceTier(confidence).toUpperCase()}`}</strong></div><small>{serverDecision ? 'Backend decision-engine score; not a calibrated probability.' : 'Waiting for authoritative backend analysis.'}</small></div>
