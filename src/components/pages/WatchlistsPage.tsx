@@ -32,9 +32,22 @@ export default function WatchlistsPage({ userId }: Props) {
   const [sortAscending, setSortAscending] = useState(true);
   const loadRequestId = useRef(0);
   const quoteRequestId = useRef(0);
+  const saveRequestId = useRef(0);
+  const activeUserIdRef = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     const requestId = ++loadRequestId.current;
+    if (activeUserIdRef.current !== (userId ?? null)) {
+      activeUserIdRef.current = userId ?? null;
+      saveRequestId.current += 1;
+      quoteRequestId.current += 1;
+      setSymbols([]);
+      setQuotes({});
+      setPendingSymbols([]);
+      setAdding(false);
+      setSaving(false);
+      setError(null);
+    }
     if (!userId) {
       setSymbols([]);
       setError('Sign in to load your watchlist.');
@@ -55,7 +68,13 @@ export default function WatchlistsPage({ userId }: Props) {
     }
   }, [userId]);
 
-  useEffect(() => { void load(); return () => { loadRequestId.current += 1; }; }, [load]);
+  useEffect(() => {
+    void load();
+    return () => {
+      loadRequestId.current += 1;
+      saveRequestId.current += 1;
+    };
+  }, [load]);
 
   const loadQuotes = useCallback(async () => {
     const requestId = ++quoteRequestId.current;
@@ -100,17 +119,22 @@ export default function WatchlistsPage({ userId }: Props) {
   useEffect(() => { void loadQuotes(); return () => { quoteRequestId.current += 1; }; }, [loadQuotes]);
 
   const saveSymbols = async (next: string[]) => {
-    if (!userId) return;
+    if (!userId || activeUserIdRef.current !== userId) return;
+    const requestId = ++saveRequestId.current;
+    const ownerId = userId;
     setSaving(true);
     setError(null);
     try {
-      await workspaceApi.saveWatchlist(userId, next);
+      await workspaceApi.saveWatchlist(ownerId, next);
+      if (saveRequestId.current !== requestId || activeUserIdRef.current !== ownerId) return;
       setSymbols(next);
       setAdding(false);
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Could not save your watchlist.');
+      if (saveRequestId.current === requestId && activeUserIdRef.current === ownerId) {
+        setError(error instanceof Error ? error.message : 'Could not save your watchlist.');
+      }
     } finally {
-      setSaving(false);
+      if (saveRequestId.current === requestId && activeUserIdRef.current === ownerId) setSaving(false);
     }
   };
 
