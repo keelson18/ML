@@ -23,6 +23,13 @@ describe('AutonomousCommandCenter authoritative decision display', () => {
     expect(markup()).toContain('DATA UNAVAILABLE');
   });
 
+  it('labels prices as latest available when the canonical feed is unverified', () => {
+    const html = markup({ hasCandles: true, candlesStale: true });
+    expect(html).toContain('Latest available');
+    expect(html).not.toContain('Current price');
+    expect(html).toContain('LATEST AVAILABLE');
+  });
+
   it('keeps feed freshness language out of the trading surface while withholding decisions on unverified data', () => {
     const html = markup({ candlesStale: true, hasCandles: true });
     expect(html).toContain('ANALYSIS PAUSED');
