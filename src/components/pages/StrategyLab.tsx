@@ -74,7 +74,7 @@ export default function StrategyLab({ signals, candles, timeframe, dataVerified 
           </label>
           <span className="pb-2 text-xs text-muted" aria-live="polite">{visibleStrategies.length} of {availability.length} strategies</span>
         </section>
-        {library.failures.length > 0 && <div role="alert" className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">
+        {dataVerified && library.failures.length > 0 && <div role="alert" className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">
           {library.failures.length} strategy detector(s) failed; their outputs are unavailable and cannot be treated as evidence.
           <ul className="mt-2 list-inside list-disc">{library.failures.map((failure) => <li key={failure.strategyId}>{failure.strategy} ({failure.strategyId}): {failure.message}</li>)}</ul>
         </div>}
