@@ -61,7 +61,10 @@ export const workspaceApi = {
   },
 
   async createAlert(input: Pick<PriceAlert, 'symbol' | 'direction' | 'targetPrice'>): Promise<PriceAlert> {
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) throw new Error('Sign in to create a price alert.');
     const { data, error } = await supabase.from('price_alerts').insert({
+      user_id: user.id,
       symbol: input.symbol,
       direction: input.direction,
       target_price: input.targetPrice,
