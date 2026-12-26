@@ -27,6 +27,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const applySession = useCallback(async (nextSession: Session | null): Promise<boolean> => {
     const requestId = ++sessionRevisionRef.current;
     const nextUserId = nextSession?.user.id ?? null;
+    const previousUserId = activeUserIdRef.current;
     activeUserIdRef.current = nextUserId;
     setSession(nextSession);
     if (!nextSession) {
@@ -36,7 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     setUser({ id: nextSession.user.id, email: nextSession.user.email ?? '', lastSignInAt: nextSession.user.last_sign_in_at });
-    setProfile(null);
+    if (previousUserId !== nextUserId) setProfile(null);
     const restoredProfile = await authApi.fetchProfile(nextSession.user.id);
     if (requestId !== sessionRevisionRef.current || activeUserIdRef.current !== nextUserId) return false;
     setProfile(restoredProfile);
