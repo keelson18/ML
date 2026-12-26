@@ -65,7 +65,8 @@ export async function personalWorkspaceRoutes(app: FastifyInstance) {
       .select('id')
       .maybeSingle();
     if (profileError || !data) {
-      await storage.remove([objectPath]);
+      // Do not remove objectPath here: with the stable per-user filename it may
+      // already be the account's previously linked avatar.
       return reply.code(503).send({ error: 'Profile image could not be linked to your account.' });
     }
     return { avatarUrl: objectPath };
