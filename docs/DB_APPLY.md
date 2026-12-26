@@ -33,6 +33,8 @@ Back up `paper_sim_accounts` before applying the paper core migration. Compare t
 29. `20261130000000_autonomous_market_intelligence.sql`
 30. `20261219000000_ml_prediction_v2_artifacts.sql`
 31. `20261225000000_ml_probability_calibration.sql`
+32. `20261226000000_personal_notification_owner_scope.sql`
+33. `20261226010000_owner_scope_private_trading_records.sql`
 
 Backtesting requires `20261127000000_backtest_run_jobs.sql` to create the owner-scoped run and candle-cache tables and the queue/cancel/update RPCs. The backend's `verify_intelligence_schema` check is created by `20261130000000_autonomous_market_intelligence.sql` and requires `backtest_runs`; apply these migrations in version order, including any intervening versions that are still pending in the target database. Never reapply or skip versions based only on this list—compare with that database's migration history first.
 
@@ -51,6 +53,9 @@ The paper core, admin checkpoint, health, research governance, overlap protectio
 The `20261219000000_ml_prediction_v2_artifacts.sql` migration extends immutable ML artifact metadata with the v2 class mapping, feature contract, calibration and approval-state fields. The later `20261225000000_ml_probability_calibration.sql` migration adds probability-temperature and calibration-loss evidence. Apply both in order after confirming each is pending in the target project's migration history.
 
 The `20261225000000_ml_probability_calibration.sql` migration adds probability-temperature and calibration-loss evidence to immutable ML artifacts. Apply it after the ML v2 artifact migration and verify it is present in the target project's migration history before enabling the new Edge Function code. It does not approve models or enable trading; newly trained artifacts remain candidates/no-edge until a separate, cost-aware promotion process is implemented and verified.
+
+
+The `20261226000000_personal_notification_owner_scope.sql` and `20261226010000_owner_scope_private_trading_records.sql` migrations remove administrator-role RLS bypasses from personal notifications and private trading-history tables. The `supabase/tests/personal_data_owner_scope.test.sql` pgTAP check verifies that those owner-scoped tables do not retain an `is_current_user_admin()` read policy. Run it after both migrations; this is a database test and is not executed by the frontend/backend Vitest workflow.
 
 After applying, run `scripts/verify-schema.sql` in the SQL editor and confirm every required object is present, including the backtest tables and queue RPCs. Then request authenticated `/api/v1/me/health` (or admin `/api/v1/system/health`): `schema.ok` must be true and `schema.missing` empty. For a database-specific backtest failure, `schema.missing` should not include `backtest_runs`; check the authenticated backtest defaults endpoint and backend logs for any remaining provider or permission error. Plain `/health` only confirms the API process is running and does not report database schema. Confirm the Trader Desk displays a verified ledger hash chain and reconciled account. Keep new entries disabled until both checks pass.
 
