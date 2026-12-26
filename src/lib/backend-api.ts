@@ -503,7 +503,7 @@ export interface TraderAutopilotSettings {
   availableSymbols: string[];
   maxSymbolsPerUser: number;
   marketReadiness: Array<{ symbol: string; state: 'Ready' | 'Not ready'; reason: string | null; checkedAt: number | null }>;
-  diagnostics: { lastCycleAt: string | null; lastError: string | null; activeLeaseCount: number; leaseContentionCount: number; gateBlockedCounts: Record<string, number>; lastGateBlocks: Record<string, { reason: string; cycleAt: string }> };
+  diagnostics: { lastGateBlocks: Record<string, { reason: string; cycleAt: string }> };
 }
 
 export type TraderAutopilotUpdateResult = Pick<TraderAutopilotSettings, 'enabled' | 'symbols' | 'pausedReason' | 'lastRunAt' | 'marketReadiness'>;
