@@ -27,6 +27,7 @@ Status means: **authoritative** is read or written by active application paths; 
 | `research_approvals` | authoritative | Append-only record of admin strategy promotion decisions. |
 | `trade_plans`, `plan_events`, `paper_orders`, `trade_journal`, `daily_reviews` | planned | Legacy/relational history surfaces; account JSON remains authoritative where noted by route fallback behavior. RLS reads are owner-only; administrator role does not grant cross-account access. |
 | `paper_accounts` | dead | Legacy parallel account table; no current paper execution writes. |
+| `profiles` | authoritative | Users may update only their own display name and avatar path; role changes use the audited admin RPC, not direct table updates. |
 | `user_preferences`, `user_watchlists`, `price_alerts` | authoritative | Personal settings, watchlists and alerts; all rows are owner-scoped by RLS. |
 | `in_app_notifications` | authoritative | Personal notifications; owner-only reads and read-state updates. Admin cross-user read policy is removed by a forward migration. |
 
