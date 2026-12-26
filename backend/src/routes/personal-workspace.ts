@@ -132,11 +132,12 @@ export async function personalWorkspaceRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/v1/me/notifications', { preHandler: app.requireAuth }, async (request, reply) => {
-    if (!request.accessToken) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!request.authenticatedUserId || !request.accessToken) return reply.code(401).send({ error: 'Authentication required.' });
     const limit = z.coerce.number().int().min(1).max(100).safeParse((request.query as { limit?: unknown }).limit);
     const client = getSupabaseClientWithToken(request.accessToken);
     const { data, error } = await client.from('in_app_notifications')
       .select('id,notification_type,title,body,href,created_at,read_at')
+      .eq('user_id', request.authenticatedUserId)
       .order('created_at', { ascending: false })
       .limit(limit.success ? limit.data : 25);
     if (error) return reply.code(503).send({ error: 'Notifications are unavailable.' });
@@ -144,13 +145,14 @@ export async function personalWorkspaceRoutes(app: FastifyInstance) {
   });
 
   app.post<{ Params: { id: string } }>('/api/v1/me/notifications/:id/read', { preHandler: app.requireAuth, config: { rateLimit: { max: 60, timeWindow: config.rateLimitWindowMs } } }, async (request, reply) => {
-    if (!request.accessToken) return reply.code(401).send({ error: 'Authentication required.' });
+    if (!request.authenticatedUserId || !request.accessToken) return reply.code(401).send({ error: 'Authentication required.' });
     const id = z.string().uuid().safeParse(request.params.id);
     if (!id.success) return reply.code(400).send({ error: 'Invalid notification identifier.' });
     const client = getSupabaseClientWithToken(request.accessToken);
     const { error } = await client.from('in_app_notifications')
       .update({ read_at: new Date().toISOString() })
       .eq('id', id.data)
+      .eq('user_id', request.authenticatedUserId)
       .is('read_at', null);
     if (error) return reply.code(503).send({ error: 'Notification could not be marked read.' });
     return { read: true };
