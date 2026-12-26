@@ -538,11 +538,7 @@ export interface BotStatus {
     cycleInProgress: boolean;
     lastCycleAt: string | null;
     nextScheduledAt: string | null;
-    lastError: string | null;
-    leaseContentionCount: number;
-    leaseClaimFailureCount: number;
-    leaseRenewalFailureCount: number;
-    activeLeaseCount: number;
+    schedulerIssue: boolean;
   };
   enrollment: { enabled: boolean; symbols: string[]; pausedReason: string | null; lastRunAt: string | null } | null;
   data: {
