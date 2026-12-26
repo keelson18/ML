@@ -79,8 +79,7 @@ export async function traderRoutes(app: FastifyInstance) {
     return { enabled: Boolean(data?.enabled), symbols: data?.symbols ?? defaultAutopilotSymbols.filter((symbol) => availableSymbols.includes(symbol)),
       pausedReason: data?.paused_reason ?? null, lastRunAt: data?.last_run_at ?? null,
       availableSymbols, marketReadiness,
-      diagnostics: { lastCycleAt: scheduler.lastCycleAt, lastError: scheduler.lastError, activeLeaseCount: scheduler.activeLeaseCount,
-        leaseContentionCount: scheduler.leaseContentionCount, gateBlockedCounts: scheduler.gateBlockedCounts, lastGateBlocks },
+      diagnostics: { lastGateBlocks },
       maxSymbolsPerUser: Number((limits as { maxSymbolsPerUser?: number } | null)?.maxSymbolsPerUser ?? 0) };
   });
 
