@@ -11,6 +11,7 @@ describe('StrategyLab market-data verification gate', () => {
     expect(html).toContain('Analysis paused. Current rule triggers and pattern evidence are hidden');
     expect(html).toContain('Rule evaluation is withheld until the market feed is verified.');
     expect(html).toContain('Pattern evidence is hidden while market data is unverified.');
+    expect(html).not.toContain('strategy detector(s) failed');
     expect(html).not.toContain('>BUY<');
     expect(html).not.toContain('>SELL<');
   });
