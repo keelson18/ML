@@ -6,13 +6,19 @@ import Dashboard from './components/Dashboard';
 import LandingPage from './components/LandingPage';
 import ErrorBoundary from './components/ErrorBoundary';
 import { MuiThemeBridge } from './components/mui/MuiThemeBridge';
-import { Activity } from 'lucide-react';
+
 
 function AppSplashScreen() {
   return (
     <main className="app-splash" role="status" aria-live="polite" aria-busy="true">
       <div className="app-splash-content">
-        <div className="app-splash-mark" aria-hidden="true"><Activity /></div>
+        <div className="app-splash-mark" aria-hidden="true">
+        <img 
+      src="/logo.png" 
+      alt="Quantum Intelligence Logo" 
+      className="w-4 h-4 object-contain" 
+        />
+        </div>
         <p className="app-splash-eyebrow">MARKET INTELLIGENCE</p>
         <h1>Quantum <span>Intelligence</span></h1>
         <div className="app-splash-progress" aria-hidden="true"><span /></div>

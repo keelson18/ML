@@ -32,7 +32,19 @@ export default function Sidebar({ activeTab, onTabChange, isAdmin }: Props) {
   return (
     <aside id="app-navigation" className="app-sidebar">
       <div className="sidebar-brand">
-        <div className="flex items-center gap-2 min-w-0"><div className="sidebar-mark"><Activity className="w-3.5 h-3.5 text-primary" /></div><span className="sidebar-wordmark">Quantum <small>INTELLIGENCE</small></span></div>
+        <div className="flex items-center gap-2 min-w-0">
+  <div className="sidebar-mark">
+    <img 
+      src="/logo.png" 
+      alt="Quantum Intelligence Logo" 
+      className="w-4 h-4 object-contain" 
+    />
+  </div>
+  <span className="sidebar-wordmark">
+    Quantum <small>INTELLIGENCE</small>
+  </span>
+</div>
+
         <p className="mt-2 pl-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">Trading workspace</p>
       </div>
 
