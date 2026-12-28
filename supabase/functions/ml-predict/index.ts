@@ -11,7 +11,7 @@ import { readJsonRequest, readJsonSafe } from "../../../shared/http.ts";
 import { resolveCorsOrigin } from "../../../shared/cors.ts";
 import { computeMlFeatures, ML_FEATURE_NAMES, type MlCandle } from "../../../shared/ml-features.ts";
 import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
-import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
+import { candleIndex, selectClosedCandles } from "../../../src/lib/candle-clock.ts";
 import type { Timeframe } from "../../../src/lib/types.ts";
 import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
 import { calibratedExpectedMove, calibrateExpectedReturns, compareMulticlassWithBaseline, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
@@ -599,6 +599,50 @@ Deno.serve(async (req: Request) => {
       if (predictionCacheError) {
         console.error('[ml] prediction cache persistence failed:', predictionCacheError.message);
         return jsonResponse({ error: 'Prediction could not be persisted.' }, 503, headers);
+      }
+
+      // Keep an immutable observation for every distinct model/data/candle prediction.
+      // The latest-value ml_predictions table remains a cache; it is not the learning ledger.
+      const predictionCandle = candles.at(-1);
+      const predictionTime = typeof out.prediction_timestamp === 'string' ? out.prediction_timestamp : null;
+      const featureSnapshot = out.feature_snapshot as Record<string, number> | undefined;
+      const probabilitiesSnapshot = out.probabilities as { buy?: number; sell?: number; no_trade?: number } | undefined;
+      if (!predictionCandle || !predictionTime || !featureSnapshot || !probabilitiesSnapshot
+        || !Number.isFinite(predictionCandle.close) || predictionCandle.close <= 0) {
+        console.error('[ml] prediction observation is missing required outcome lineage.');
+        return jsonResponse({ error: 'Prediction outcome lineage is incomplete.' }, 503, headers);
+      }
+      const dataEndIndex = candleIndex(timeframe as Timeframe, predictionCandle.time);
+      const atr14Pct = Number(featureSnapshot.atr14Pct);
+      const neutralThresholdPct = Number.isFinite(atr14Pct) && atr14Pct > 0
+        ? atr14Pct * labelAtrMultiple() * 100
+        : 0;
+      const observationKey = [pair, timeframe, predictionCandle.time, modelState.version, datasetId].join(':');
+      const { error: observationError } = await supabase.from('ml_prediction_observations').upsert({
+        observation_key: observationKey,
+        symbol: pair,
+        timeframe,
+        prediction_timestamp: predictionTime,
+        data_end: predictionCandle.time,
+        data_end_index: dataEndIndex,
+        target_candle_index: dataEndIndex + PRED_HORIZON,
+        prediction_horizon_bars: PRED_HORIZON,
+        reference_price: predictionCandle.close,
+        neutral_threshold_pct: neutralThresholdPct,
+        predicted_class: out.prediction,
+        probabilities: probabilitiesSnapshot,
+        feature_snapshot: featureSnapshot,
+        schema_version: PREDICTION_SCHEMA_VERSION,
+        feature_schema_version: FEATURE_SCHEMA_OHLCV_V1,
+        model_version: modelState.version,
+        training_dataset_id: modelState.trainingDatasetId,
+        dataset_id: datasetId,
+        provider,
+        data_fetched_at: new Date(Number(out.data_fetched_at)).toISOString(),
+      }, { onConflict: 'observation_key', ignoreDuplicates: true });
+      if (observationError) {
+        console.error('[ml] immutable prediction observation persistence failed:', observationError.message);
+        return jsonResponse({ error: 'Prediction learning record could not be persisted.' }, 503, headers);
       }
       return jsonResponse(out, 200, headers);
     }
