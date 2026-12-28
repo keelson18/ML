@@ -302,8 +302,21 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     .eq('prediction_schema_version', PREDICTION_SCHEMA_VERSION)
     .eq('model_family', 'softmax-regression-v2')
     .eq('feature_schema_version', featureSchemaForTimeframe(timeframe)).eq('prediction_horizon', PRED_HORIZON);
-  // Prefer a previously approved artifact even when a newer candidate exists.
-  const approved = await baseQuery().eq('approval_state', 'approved').eq('calibrated', true).eq('no_edge', false)
+  // The latest append-only deployment event is the authoritative active version.
+  const { data: deployment, error: deploymentError } = await supabase.from('ml_model_deployment_events')
+    .select('model_version').eq('symbol', pair).eq('timeframe', timeframe)
+    .order('created_at', { ascending: false }).limit(1).maybeSingle();
+  if (deploymentError) throw new Error(`Could not load ML deployment history: ${deploymentError.message}`);
+  const deployedVersion = typeof deployment?.model_version === 'string' ? deployment.model_version : undefined;
+  let deployedArtifact: Record<string, unknown> | null = null;
+  if (deployedVersion) {
+    const { data, error } = await baseQuery().eq('version', deployedVersion).maybeSingle();
+    if (error || !data) throw new Error('The active ML deployment points to an unavailable model artifact.');
+    deployedArtifact = data as unknown as Record<string, unknown>;
+  }
+  // Legacy approved artifacts remain a fallback for installations without deployment events.
+  const approved = deployedArtifact ? { data: deployedArtifact, error: null } : await baseQuery()
+    .eq('approval_state', 'approved').eq('calibrated', true).eq('no_edge', false)
     .order('trained_at', { ascending: false }).limit(1).maybeSingle();
   if (approved.error) throw new Error(`Could not load approved ML model: ${approved.error.message}`);
   const latest = approved.data ? approved : await baseQuery().in('approval_state', ['candidate', 'no_edge'])
@@ -312,6 +325,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   const data = latest.data;
   if (!data) return undefined;
   const row = data as unknown as StoredModelArtifact;
+  const deployed = deployedVersion !== undefined && row.version === deployedVersion;
   const weightsValue = row.weights;
   const featureNames = featureNamesForTimeframe(timeframe);
   const storedFeatureNames = Array.isArray(row.feature_names) && row.feature_names.every((name) => typeof name === 'string')
@@ -355,7 +369,8 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     || typeof row.calibrated !== 'boolean'
     || typeof row.probability_temperature !== 'number' || !Number.isFinite(row.probability_temperature) || row.probability_temperature <= 0
     || (row.calibrated && (typeof row.calibration_method !== 'string' || row.calibration_method.length === 0 || typeof row.calibration_sample_count !== 'number' || row.calibration_sample_count < 100))
-    || (row.approval_state === 'approved' && !missingMajorityBenchmark && !hasVerifiedApprovalEvidence(row, baselineComparison, majorityBaselineComparison))
+    || ((row.approval_state === 'approved' || deployed) && !missingMajorityBenchmark
+      && !hasVerifiedApprovalEvidence(row, baselineComparison, majorityBaselineComparison))
     || !trainingDatasetId
     || !Number.isFinite(dataStart) || !Number.isFinite(dataEnd) || dataEnd < dataStart
     || typeof row.trained_at !== 'string') throw new Error('Persisted ML model artifact failed schema validation.');
@@ -372,7 +387,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     version: row.version, pair, timeframe, trainingDatasetId, featureSchemaVersion: featureSchemaForTimeframe(timeframe), featureNames,
     probabilityTemperature: row.probability_temperature, calibrated: row.calibrated,
     calibrationMethod: typeof row.calibration_method === 'string' ? row.calibration_method : null,
-    approvalState: missingMajorityBenchmark ? 'candidate' : row.approval_state, loadedAt: Date.now(),
+    approvalState: missingMajorityBenchmark ? 'candidate' : deployed ? 'approved' : row.approval_state, loadedAt: Date.now(),
   };
 }
 
