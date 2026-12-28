@@ -51,4 +51,19 @@ describe('trader configuration', () => {
     expect(() => parseTraderConfig({ SPREAD_RATES_JSON: '[]' })).toThrow('SPREAD_RATES_JSON has an invalid trader configuration value.');
     expect(() => parseTraderConfig({ SPREAD_RATES_JSON: '{"BTCUSD":"0.0005"}' })).toThrow('SPREAD_RATES_JSON has an invalid trader configuration value.');
   });
-});
+
+  it('accepts absolute spread values in quote-price units, including short stock tickers', () => {
+    const parsed = parseTraderConfig({
+      SPREAD_VALUES_JSON: '{"BTCUSD":20,"EURUSD":0.00008,"USDJPY":0.01,"XAUUSD":0.2,"NAS100":1.5,"V":0.05,"MA":0.06,"PG":0.05}',
+    });
+    expect(parsed.SPREAD_VALUES_JSON).toEqual({
+      BTCUSD: 20, EURUSD: 0.00008, USDJPY: 0.01, XAUUSD: 0.2, NAS100: 1.5, V: 0.05, MA: 0.06, PG: 0.05,
+    });
+    expect(parsed.SPREAD_RATES_JSON).toEqual({});
+  });
+
+  it('rejects invalid absolute spreads and conflicting units for the same symbol', () => {
+    expect(() => parseTraderConfig({ SPREAD_VALUES_JSON: '{"BTCUSD":-1}' })).toThrow('SPREAD_VALUES_JSON has an invalid trader configuration value.');
+    expect(() => parseTraderConfig({ SPREAD_VALUES_JSON: '{"BTCUSD":"20"}' })).toThrow('SPREAD_VALUES_JSON has an invalid trader configuration value.');
+    expect(() => parseTraderConfig({ SPREAD_RATES_JSON: '{"BTCUSD":0.0005}', SPREAD_VALUES_JSON: '{"BTCUSD":20}' }))
+      .toThrow('trader configuration has an invalid trader configuration value.');
