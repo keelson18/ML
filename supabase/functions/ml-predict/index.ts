@@ -888,6 +888,10 @@ function regimeGroupForFeatures(features: number[], featureNames: string[]): str
 }
 
 async function retrainInternal(supabase: SupabaseClient, symbol: string, timeframe: string, accessToken?: string, executionCosts?: ExecutionCostAssumptions, retrainReason?: string): Promise<{ ok: boolean; metrics: ModelMetrics; version: string }> {
+  // Resolve the current active model even for an admin-triggered retrain that did
+  // not arrive through ensureModel; a candidate must not displace a fresh approval.
+  const activeModelBeforeRetrain = modelStates.get(modelKey(symbol, timeframe))
+    ?? await loadPersistedModel(supabase, symbol, timeframe);
   const featureDataset = await fetchFeatureDataset(symbol, timeframe, 1000, accessToken ?? '');
   const { candles, higherCandles, provider, quoteCurrency, sourceInstrument, featureDatasetId } = featureDataset;
   const { features, labels, sampleIndices, forwardReturns, featureNames, valid } = computeFeatures(candles, timeframe, higherCandles);
@@ -1060,10 +1064,14 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     trained_at: trainedAt,
   });
   if (persistError) throw new Error(`Could not persist trained ML model artifact: ${persistError.message}`);
-  const activeModel = modelStates.get(modelKey(symbol, timeframe));
+  const activeModel = modelStates.get(modelKey(symbol, timeframe)) ?? activeModelBeforeRetrain;
+  const activeModelAgeMs = activeModel ? Math.max(0, Date.now() - Date.parse(activeModel.trainedAt)) : Number.POSITIVE_INFINITY;
   // Retraining creates a candidate, never an implicit deployment. Preserve a
-  // currently approved model until a separate approval action activates the candidate.
-  if (!activeModel || activeModel.approvalState !== 'approved' || activeModel.metrics.noEdge) {
+  // fresh approved model until a separate approval action activates the candidate.
+  if (activeModel && activeModel.approvalState === 'approved' && !activeModel.metrics.noEdge
+    && activeModelAgeMs <= MODEL_MAX_AGE_MS) {
+    modelStates.set(modelKey(symbol, timeframe), activeModel);
+  } else {
     modelStates.set(modelKey(symbol, timeframe), modelState);
   }
   console.log(`[ml] retrained on ${symbol} ${timeframe}: test_acc=${testMetrics.accuracy.toFixed(3)} test_macro_f1=${testMetrics.macroF1.toFixed(3)} momentum_acc=${baselineAccuracy.toFixed(3)} baseline_discordant=${comparison.discordantPairs} baseline_lcb=${comparison.modelWinsLowerBound.toFixed(3)} no_edge=${noEdge} test_samples=${testMetrics.samples} net_return_pct=${netReturnEvaluation.expectedNetReturnPct ?? 'unavailable'} net_return_samples=${netReturnEvaluation.samples} regime_slices=${Object.keys(regimeMetrics).length}`);
