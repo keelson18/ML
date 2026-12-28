@@ -584,6 +584,9 @@ Deno.serve(async (req: Request) => {
       if (!modelState) return jsonResponse({ error: 'A trained model is unavailable.' }, 503, headers);
       const { features, featureNames, valid } = computeFeatures(candles, timeframe, higherCandles, true);
       if (!valid || features.length === 0) return jsonResponse({ error: 'Insufficient data' }, 422, headers);
+      if (JSON.stringify(featureNames) !== JSON.stringify(modelState.featureNames)) {
+        return jsonResponse({ error: 'Model and inference feature contracts do not match.' }, 409, headers);
+      }
       const last = features[features.length - 1];
       const rawProbabilities = predictSoftmax({
         schemaVersion: PREDICTION_SCHEMA_VERSION,
@@ -672,7 +675,7 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: 'Prediction ATR threshold is unavailable.' }, 503, headers);
       }
       const neutralThresholdPct = atr14Pct * labelAtrMultiple() * 100;
-      const observationKey = [pair, timeframe, predictionCandle.time, modelState.version, datasetId].join(':');
+      const observationKey = [pair, timeframe, predictionCandle.time, modelState.version, featureDatasetId].join(':');
       const { error: observationError } = await supabase.from('ml_prediction_observations').upsert({
         observation_key: observationKey,
         symbol: pair,
