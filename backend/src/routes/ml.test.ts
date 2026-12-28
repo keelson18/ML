@@ -65,7 +65,7 @@ describe('authenticated ML prediction route', () => {
 
   it('forwards the user token and prediction request to the Edge Function', async () => {
     const prediction = {
-      pair: 'BTCUSD', timeframe: '1h', schema_version: 'prediction-v2', feature_schema_version: 'market-mtf-regime-v4',
+      pair: 'BTCUSD', timeframe: '1h', schema_version: 'prediction-v2', feature_schema_version: 'ohlcv-indicators-14-v1',
       prediction: 'BUY', probabilities: { buy: 0.7, sell: 0.1, no_trade: 0.2 }, calibrated: false,
       calibration_method: null, expected_gross_return_pct: null, estimated_cost_pct: null,
       expected_net_return_pct: null, model_version: 'v2-model', training_dataset_id: 'training-v2',

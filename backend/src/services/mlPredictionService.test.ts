@@ -15,7 +15,7 @@ async function prediction(pair: string, timeframe: string) {
   return {
     pair, timeframe,
     schema_version: 'prediction-v2',
-    feature_schema_version: 'market-mtf-regime-v4',
+    feature_schema_version: 'ohlcv-indicators-14-v1',
     prediction: 'SELL',
     probabilities: { buy: 0.1, sell: 0.7, no_trade: 0.2 },
     probability: 0.7, directional_probability: 0.7,

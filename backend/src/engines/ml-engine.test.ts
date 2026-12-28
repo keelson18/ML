@@ -16,7 +16,7 @@ async function prediction(overrides: Record<string, unknown> = {}) {
     pair: 'BTCUSD',
     timeframe: '1h' as const,
     schema_version: 'prediction-v2' as const,
-    feature_schema_version: 'market-mtf-regime-v4' as const,
+    feature_schema_version: 'ohlcv-indicators-14-v1' as const,
     prediction: 'BUY' as const,
     probabilities: { buy: 0.7, sell: 0.1, no_trade: 0.2 },
     calibrated: true,

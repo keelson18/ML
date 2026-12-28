@@ -94,7 +94,7 @@ export function ensembleToMLPrediction(
     confidence: ensemble.confidence,
     // Ensemble predictions are not calibrated and do not carry a validated edge.
     schema_version: 'prediction-v2',
-    feature_schema_version: 'market-mtf-regime-v4',
+    feature_schema_version: 'ohlcv-indicators-14-v1',
     probabilities: { buy: buyProb, sell: sellProb, no_trade: noTradeProb },
     calibrated: false,
     calibration_method: null,
