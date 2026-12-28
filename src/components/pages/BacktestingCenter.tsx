@@ -407,7 +407,7 @@ function SettingsPanel(props: {
       <div><b className="text-text">Modelling:</b> closed 15m bars generate signals; 1m OHLC bars monitor fills and exits.</div>
       <div><b className="text-text">Fill timing:</b> qualified signals open at Backtest Kit’s current 1m VWAP.</div>
       <div><b className="text-text">Direction:</b> long-only spot model for historical research.</div>
-      <div><b className="text-text">Spread:</b> provider-defined; fee and slippage are separate assumptions.</div>
+      <div><b className="text-text">Spread:</b> configured per symbol as a full bid/ask width; half is charged adversely on entry and exit. Missing spread assumptions block a backtest.</div>
     </div>
     {props.settingsError && <p role="alert" className="text-xs text-danger">{props.settingsError}</p>}
     {props.settings && <p className="text-xs text-muted">Server defaults for {market?.label ?? props.selectedSymbol}: deposit {money(props.settings.initialEquity)}, risk {props.settings.riskPercent}%, fee {(props.settings.feeRate * 100).toFixed(3)}%, slippage {(props.settings.slippageRate * 100).toFixed(3)}%. Costs are configurable assumptions, not broker quotes.</p>}
@@ -473,6 +473,7 @@ function ResultsPanel(props: { result: BacktestResult | null; report: ReturnType
         <Assumption label="Decision and execution bars" value={`${assumptions.decisionTimeframe} closed bars generate signals · ${assumptions.executionTimeframe} candles monitor fills and exits.`} />
         <Assumption label="Entry price" value={assumptions.entryPriceMethod} />
         <Assumption label="Costs per fill" value={`${percent(assumptions.feeRate)} fee · ${percent(assumptions.slippageRate)} slippage, charged on entry and exit.`} />
+        <Assumption label="Full bid/ask spread" value={`${assumptions.spread.type === 'absolute' ? `${assumptions.spread.value} quote-price units` : `${percent(assumptions.spread.value)} of price`} · half per side.`} />
         <Assumption label="Position sizing" value={`${assumptions.riskPercent}% risk target on ${money(assumptions.initialEquity)}; ${assumptions.sizingRule}.`} />
         <Assumption label="Stops and targets" value={`Stop ${assumptions.stopAtrMultiple}× ATR · target ≥ ${assumptions.targetR}R; exits watched on 1m candles.`} />
         <Assumption label="Trade management" value={`${assumptions.trailingStopEnabled ? `Break-even at ${assumptions.breakEvenR}R; ATR/structure trail from ${assumptions.trailStartR}R (${assumptions.trailingAtrMultiple}× ATR).` : 'Trailing stop disabled.'} Time stop after ${assumptions.timeStopBars} 15m bars if progress is below ${assumptions.minimumTimeStopProgressR}R.`} />
@@ -493,7 +494,7 @@ function ResultsPanel(props: { result: BacktestResult | null; report: ReturnType
     <Breakdown title="Results by entry hour (UTC)" rows={report.byHour} />
     <Breakdown title="Results by weekday (UTC)" rows={report.byWeekday} />
     <Breakdown title="Results by month (UTC)" rows={report.byMonth} />
-    <details className="text-xs text-muted"><summary className="cursor-pointer">Metric definitions</summary><p className="mt-2">Net return = final marked equity ÷ initial deposit − 1. Drawdown = largest peak-to-trough decline from bar-level marked equity. Win rate counts completed positions. Expectancy is mean net R. Profit factor = net winning P&amp;L ÷ absolute net losing P&amp;L. Recovery factor = net profit ÷ maximum drawdown in currency. Costs include entry and exit fees, slippage and spread for strategy trades. Buy-and-hold invests the initial deposit at the first in-range close, pays the same configured round-trip fee and slippage, and exits at the last close. Exposure is the share of replay bars with an open position. Stats verdict threshold: {props.settings?.minimumTradesForStats ?? 'server configured'} completed positions.</p></details>
+    <details className="text-xs text-muted"><summary className="cursor-pointer">Metric definitions</summary><p className="mt-2">Net return = final marked equity ÷ initial deposit − 1. Drawdown = largest peak-to-trough decline from bar-level marked equity. Win rate counts completed positions. Expectancy is mean net R. Profit factor = net winning P&amp;L ÷ absolute net losing P&amp;L. Recovery factor = net profit ÷ maximum drawdown in currency. Costs include entry and exit fees, slippage and spread for strategy trades. Buy-and-hold invests the initial deposit at the first in-range close and pays the same fee, slippage and configured half-spread on entry and exit. Exposure is the share of replay bars with an open position. Stats verdict threshold: {props.settings?.minimumTradesForStats ?? 'server configured'} completed positions.</p></details>
   </div>;
 }
 
@@ -620,7 +621,7 @@ function RobustnessPanel(props: { summary: ReturnType<typeof buildRobustnessSumm
     </section>
     <section className="rounded border border-border p-3">
       <h3 className="font-medium">Cost sensitivity · full replays</h3>
-      <p className="mt-1 text-xs text-muted">Runs the same historical range through the server engine at half and double fee/slippage rates. A comparison is shown only when provider, source instrument, data hash and code revision match the current run.</p>
+      <p className="mt-1 text-xs text-muted">Runs the same historical range through the server engine at half and double fee/slippage rates; the configured spread remains unchanged. A comparison is shown only when provider, source instrument, data hash and code revision match the current run.</p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button type="button" disabled={!props.canRunCostSensitivity || props.costSensitivityBusy} onClick={props.startCostSensitivity}
           className="min-h-8 rounded bg-primary px-3 text-xs font-semibold text-black disabled:opacity-50">Run cost scenarios</button>
