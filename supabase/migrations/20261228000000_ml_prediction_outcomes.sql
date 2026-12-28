@@ -1,0 +1,79 @@
+-- Immutable, reproducible ML prediction observations and their independently evaluated outcomes.
+-- Writes are service-role only; end users cannot alter training evidence.
+CREATE TABLE IF NOT EXISTS public.ml_prediction_observations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  observation_key text NOT NULL UNIQUE CHECK (length(observation_key) BETWEEN 1 AND 500),
+  symbol text NOT NULL CHECK (length(symbol) BETWEEN 2 AND 30),
+  timeframe text NOT NULL CHECK (timeframe IN ('1m','3m','5m','15m','30m','1h','4h','1d','1w','1M')),
+  prediction_timestamp timestamptz NOT NULL,
+  data_end bigint NOT NULL CHECK (data_end > 0),
+  data_end_index bigint NOT NULL,
+  target_candle_index bigint NOT NULL,
+  prediction_horizon_bars integer NOT NULL CHECK (prediction_horizon_bars BETWEEN 1 AND 100),
+  reference_price double precision NOT NULL CHECK (reference_price > 0 AND reference_price < 'Infinity'::double precision),
+  neutral_threshold_pct double precision NOT NULL CHECK (neutral_threshold_pct >= 0 AND neutral_threshold_pct < 'Infinity'::double precision),
+  predicted_class text NOT NULL CHECK (predicted_class IN ('BUY','SELL','NO_TRADE')),
+  probabilities jsonb NOT NULL CHECK (
+    jsonb_typeof(probabilities) = 'object'
+    AND jsonb_typeof(probabilities->'buy') = 'number'
+    AND jsonb_typeof(probabilities->'sell') = 'number'
+    AND jsonb_typeof(probabilities->'no_trade') = 'number'
+  ),
+  feature_snapshot jsonb NOT NULL CHECK (jsonb_typeof(feature_snapshot) = 'object'),
+  schema_version text NOT NULL CHECK (schema_version = 'prediction-v2'),
+  feature_schema_version text NOT NULL CHECK (feature_schema_version = 'ohlcv-indicators-14-v1'),
+  model_version text NOT NULL CHECK (length(model_version) BETWEEN 1 AND 200),
+  training_dataset_id text NOT NULL CHECK (length(training_dataset_id) BETWEEN 1 AND 200),
+  dataset_id text NOT NULL CHECK (length(dataset_id) BETWEEN 1 AND 200),
+  provider text NOT NULL CHECK (length(provider) BETWEEN 1 AND 100),
+  data_fetched_at timestamptz NOT NULL,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','evaluated','missed_data')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (symbol, timeframe, data_end, model_version, dataset_id)
+);
+
+CREATE INDEX IF NOT EXISTS ml_prediction_observations_pending_idx
+  ON public.ml_prediction_observations (symbol, timeframe, target_candle_index)
+  WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS ml_prediction_observations_model_idx
+  ON public.ml_prediction_observations (model_version, prediction_timestamp DESC);
+
+CREATE TABLE IF NOT EXISTS public.ml_prediction_outcomes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  prediction_id uuid NOT NULL UNIQUE REFERENCES public.ml_prediction_observations(id) ON DELETE RESTRICT,
+  evaluation_status text NOT NULL CHECK (evaluation_status IN ('evaluated','missed_data')),
+  outcome_candle_time timestamptz,
+  outcome_dataset_id text,
+  outcome_provider text,
+  actual_return_pct double precision,
+  actual_class text CHECK (actual_class IS NULL OR actual_class IN ('BUY','SELL','NO_TRADE')),
+  class_correct boolean,
+  brier_score double precision,
+  evaluated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (
+    (evaluation_status = 'evaluated'
+      AND outcome_candle_time IS NOT NULL
+      AND outcome_dataset_id IS NOT NULL
+      AND outcome_provider IS NOT NULL
+      AND actual_return_pct IS NOT NULL
+      AND actual_class IS NOT NULL
+      AND class_correct IS NOT NULL
+      AND brier_score IS NOT NULL)
+    OR
+    (evaluation_status = 'missed_data'
+      AND actual_return_pct IS NULL
+      AND actual_class IS NULL
+      AND class_correct IS NULL
+      AND brier_score IS NULL)
+  )
+);
+
+CREATE INDEX IF NOT EXISTS ml_prediction_outcomes_status_idx
+  ON public.ml_prediction_outcomes (evaluation_status, evaluated_at DESC);
+
+ALTER TABLE public.ml_prediction_observations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ml_prediction_outcomes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.ml_prediction_observations FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.ml_prediction_outcomes FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.ml_prediction_observations TO service_role;
+GRANT SELECT, INSERT, UPDATE ON public.ml_prediction_outcomes TO service_role;
