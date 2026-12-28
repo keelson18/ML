@@ -19,6 +19,10 @@ describe('historical ML backtest simulator', () => {
     expect(result.losses).toBe(1);
     expect(result.byRegime.trend?.trades).toBe(2);
     expect(result.byRegime.range?.trades).toBe(1);
+    expect(result.byDirection.BUY.trades).toBe(2);
+    expect(result.byDirection.SELL.trades).toBe(2);
+    expect(result.byDirection.BUY.wins).toBe(1);
+    expect(result.byDirection.SELL.wins).toBe(2);
     expect(result.netReturnPct).toBeGreaterThan(0);
   });
 
