@@ -15,7 +15,7 @@ const ONE_MINUTE = 60;
 const timeframeMinutes: Partial<Record<Timeframe, number>> = { '5m': 5, '15m': 15, '30m': 30, '1h': 60, '4h': 240, '1d': 1440 };
 type LocalDateParts = { year: number; month: number; day: number; hour: number; minute: number; second: number; millisecond: number };
 
-export interface HistoricalDataRequest { symbol: string; timeframe: Timeframe; startMs: number; endMs: number; allowPartialStart?: boolean }
+export interface HistoricalDataRequest { symbol: string; timeframe: Timeframe; startMs: number; endMs: number; allowPartialStart?: boolean; allowPartialEnd?: boolean }
 export interface HistoricalDataResult {
   symbol: string; provider: string; sourceInstrument: string; timeframe: Timeframe; candles: Candle[];
   bidCandles?: Candle[]; askCandles?: Candle[]; priceSide: 'bid' | 'ask' | 'mid' | 'bid-ask' | 'provider-defined'; spreadMode: 'measured' | 'assumed' | 'provider-defined';
@@ -85,21 +85,26 @@ export class CsvHistoricalDataSource implements HistoricalDataSource {
     const requested = request.timeframe === '1m' ? oneMinute : aggregateCompleteCandles(oneMinute, market, request.timeframe);
     const requestedBid = bid && (request.timeframe === '1m' ? filterClosedSessionCandles(market, '1m', bid) : aggregateCompleteCandles(filterClosedSessionCandles(market, '1m', bid), market, request.timeframe));
     const requestedAsk = ask && (request.timeframe === '1m' ? filterClosedSessionCandles(market, '1m', ask) : aggregateCompleteCandles(filterClosedSessionCandles(market, '1m', ask), market, request.timeframe));
-    const first = requested[0]; const last = requested.at(-1);
-    if (!first || !last || (!request.allowPartialStart && first.time * 1000 > request.startMs) || closeTime(request.timeframe, last) * 1000 < request.endMs) {
-      throw new Error(`CSV file does not fully cover the requested dates (${first?.time ?? 'none'}..${last ? closeTime(request.timeframe, last) : 'none'} vs ${request.startMs / 1000}..${request.endMs / 1000}); no partial range was returned.`);
+    // Never include a bar whose close falls beyond the requested end: it may
+    // contain future prices relative to the backtest cutoff.
+    const candles = requested.filter((candle) => candle.time * 1000 >= request.startMs
+      && closeTime(request.timeframe, candle) * 1000 <= request.endMs);
+    const first = candles[0]; const last = candles.at(-1);
+    if (!first || !last || (!request.allowPartialStart && first.time * 1000 > request.startMs)
+      || (!request.allowPartialEnd && closeTime(request.timeframe, last) * 1000 < request.endMs)) {
+      throw new Error(`CSV file does not fully cover the requested dates with closed candles (${first?.time ?? 'none'}..${last ? closeTime(request.timeframe, last) : 'none'} vs ${request.startMs / 1000}..${request.endMs / 1000}); no partial range was returned.`);
     }
-    const candles = requested.filter((candle) => candle.time * 1000 >= request.startMs && candle.time * 1000 < request.endMs);
-    if (!candles.length) throw new Error('CSV file has no complete candles in the requested dates.');
     if (requestedBid && requestedAsk) assertAlignedQuotes(requestedBid, requestedAsk);
+    const includedTimes = new Set(candles.map((candle) => candle.time));
+    const bidCandles = requestedBid?.filter((bar) => includedTimes.has(bar.time));
+    const askCandles = requestedAsk?.filter((bar) => includedTimes.has(bar.time));
     const hashes = [parsed.single?.hash, parsed.bid?.hash, parsed.ask?.hash].filter((hash): hash is string => Boolean(hash));
     const dataHash = createHash('sha256').update(JSON.stringify({ hashes, symbol: request.symbol, timezone: this.input.timezone,
       timeframe: request.timeframe, start: request.startMs, end: request.endMs })).digest('hex');
     const firstCandle = candles[0]!; const lastCandle = candles.at(-1)!;
     return { symbol: request.symbol, provider: 'manual-csv-local', sourceInstrument: request.symbol, timeframe: request.timeframe,
       priceSide: requestedBid && requestedAsk ? 'bid-ask' : this.input.singleSide!,
-      candles, ...(requestedBid && requestedAsk ? { bidCandles: requestedBid.filter((bar) => bar.time * 1000 >= request.startMs && bar.time * 1000 < request.endMs),
-        askCandles: requestedAsk.filter((bar) => bar.time * 1000 >= request.startMs && bar.time * 1000 < request.endMs) } : {}),
+      candles, ...(bidCandles && askCandles ? { bidCandles, askCandles } : {}),
       spreadMode: requestedBid && requestedAsk ? 'measured' : 'assumed', dataHash,
       datasetId: `csv:${request.symbol}:${request.timeframe}:${dataHash}`,
       coverage: { start: firstCandle.time, end: closeTime(request.timeframe, lastCandle), bars: candles.length },
