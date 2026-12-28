@@ -529,27 +529,38 @@ Deno.serve(async (req: Request) => {
         if (error) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
         artifact = data as Record<string, unknown> | null;
       }
+      const artifactTestMetrics = artifact?.test_metrics && typeof artifact.test_metrics === 'object'
+        ? artifact.test_metrics as Record<string, unknown> : null;
+      const artifactBaselineComparison = storedBaselineComparison(artifactTestMetrics?.baselineComparison);
+      const artifactMajorityBaselineComparison = storedBaselineComparison(artifactTestMetrics?.majorityBaselineComparison);
+      const artifactHasBothBenchmarks = artifactBaselineComparison?.beatsBaseline === true
+        && artifactMajorityBaselineComparison?.beatsBaseline === true;
+      const artifactHasVerifiedApproval = Boolean(artifact
+        && hasVerifiedApprovalEvidence(artifact as unknown as StoredModelArtifact, artifactBaselineComparison, artifactMajorityBaselineComparison));
       const modelMetrics = modelState?.metrics ?? (artifact ? {
-        accuracy: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).accuracy,
-        f1: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).f1,
-        samples: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).samples,
-        brierScore: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).brierScore,
-        logLoss: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).logLoss,
+        accuracy: artifactTestMetrics?.accuracy,
+        f1: artifactTestMetrics?.f1,
+        samples: artifactTestMetrics?.samples,
+        brierScore: artifactTestMetrics?.brierScore,
+        logLoss: artifactTestMetrics?.logLoss,
         trainAccuracy: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).accuracy,
         trainF1: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).f1,
         trainSamples: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).samples,
         momentumBaselineAccuracy: Number(artifact.momentum_baseline_accuracy),
-        noEdge: artifact.no_edge,
-        baselineComparison: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).baselineComparison,
-        majorityBaselineComparison: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).majorityBaselineComparison,
+        noEdge: artifact.no_edge !== false || !artifactHasBothBenchmarks,
+        baselineComparison: artifactBaselineComparison,
+        majorityBaselineComparison: artifactMajorityBaselineComparison,
       } : null);
-      const noEdge = modelState?.metrics.noEdge ?? artifact?.no_edge;
+      const noEdge = modelState?.metrics.noEdge ?? (artifact ? artifact.no_edge !== false || !artifactHasBothBenchmarks : undefined);
+      const approved = modelState
+        ? modelState.approvalState === 'approved' && modelState.calibrated && !modelState.metrics.noEdge
+        : artifact?.approval_state === 'approved' && artifact.calibrated === true && !noEdge && artifactHasVerifiedApproval;
       return jsonResponse({
         trained: Boolean(modelState || artifact),
         version: modelState?.version ?? artifact?.version ?? 'untrained',
         trainedAt: modelState?.trainedAt ?? artifact?.trained_at ?? null,
         metrics: modelMetrics,
-        edgeStatus: noEdge === undefined ? 'untrained' : (noEdge ? 'no-edge' : modelState?.approvalState === 'approved' && modelState.calibrated ? 'approved' : artifact?.approval_state === 'approved' && artifact?.calibrated === true ? 'approved' : 'candidate'),
+        edgeStatus: noEdge === undefined ? 'untrained' : (noEdge ? 'no-edge' : approved ? 'approved' : 'candidate'),
         dataRange: modelState?.dataRange ?? (artifact ? { start: artifact.data_start, end: artifact.data_end } : null),
         pair: modelState?.pair ?? artifact?.symbol ?? pair ?? null,
         timeframe: modelState?.timeframe ?? artifact?.timeframe ?? timeframe ?? null,
@@ -787,6 +798,10 @@ interface ModelMetrics {
   trainSamples: number;
   momentumBaselineAccuracy: number;
   noEdge: boolean;
+  baselineComparison: PairedBaselineComparison;
+  majorityBaselineComparison: PairedBaselineComparison;
+  brierScore?: number;
+  logLoss?: number;
 }
 
 async function retrainInternal(supabase: SupabaseClient, symbol: string, timeframe: string, accessToken?: string): Promise<{ ok: boolean; metrics: ModelMetrics; version: string }> {
