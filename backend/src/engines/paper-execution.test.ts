@@ -126,7 +126,7 @@ describe('paper position reductions and closes', () => {
   });
 
   it('applies exit half-spread separately from exit slippage and allocates entry spread proportionally', () => {
-    const position = { ...openPosition, entrySpread: 2.02 };
+    const position = { ...openPosition, entryPrice: 102.01, entrySpread: 2.02 };
     const state = account({ cash: 500, positions: [position] });
     const result = reducePaperPosition(state, position.id, 0.5, 110, 0, 'test-1', 'spread-close',
       '2026-01-01T01:00:00.000Z', 'partial', undefined, 0.01, 0.02);
@@ -138,7 +138,7 @@ describe('paper position reductions and closes', () => {
     expect(result.trade.exitSpread).toBeCloseTo(0.5445);
     expect(result.trade.spread).toBeCloseTo(1.0495);
     expect(result.trade.slippage).toBeCloseTo(1.05);
-    expect(result.trade.realizedPnl).toBeCloseTo(2.361445);
+    expect(result.trade.realizedPnl).toBeCloseTo(2.9005);
     expect(result.account.positions[0]?.entrySpread).toBeCloseTo(1.515);
   });
 
