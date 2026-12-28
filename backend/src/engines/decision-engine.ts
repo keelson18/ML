@@ -202,7 +202,7 @@ function structuralPlan(context: DecisionEngineContext, market: ReturnType<typeo
   const estimatedCostPerUnit = entry * estimatedRoundTripCostRate;
   // Prefer a real opposing swing/liquidity pool. If none exists, use a transparent
   // R-multiple objective that leaves enough room to meet the NET R:R after costs.
-  const fallbackReward = risk * minimumRiskReward + estimatedCostPerUnit * (minimumRiskReward + 1);
+  const fallbackReward = risk * minimumRiskReward + estimatedCostPerUnit * (minimumRiskReward + 1) + Math.max(entry * 1e-8, 1e-10);
   const target = liquidityTarget ?? swingTarget
     ?? (direction === 'buy' ? entry + fallbackReward : entry - fallbackReward);
   if (!Number.isFinite(target) || (direction === 'buy' ? target <= entry : target >= entry)) return undefined;
