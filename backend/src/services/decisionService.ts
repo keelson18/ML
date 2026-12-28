@@ -8,6 +8,38 @@ import type { TradePlan } from '../trader/types';
 import { traderConfig } from '../trader/config';
 import { getMarket } from '../../../src/lib/markets';
 
+export function resolveSymbolSpreadRate(input: { absoluteSpread?: number; fractionalSpread?: number; referencePrice?: number }): number | undefined {
+  if (input.absoluteSpread !== undefined) {
+    if (!Number.isFinite(input.absoluteSpread) || input.absoluteSpread < 0 || !Number.isFinite(input.referencePrice) || !input.referencePrice || input.referencePrice <= 0) return undefined;
+    return input.absoluteSpread / input.referencePrice;
+  }
+  if (input.fractionalSpread !== undefined && Number.isFinite(input.fractionalSpread) && input.fractionalSpread >= 0 && input.fractionalSpread <= 1) return input.fractionalSpread;
+  return undefined;
+}
+
+export interface SymbolExecutionCosts {
+  feeRatePerSide: number;
+  spreadRateRoundTrip: number;
+  slippageRatePerSide: number;
+}
+
+/** Resolves per-symbol overrides first, then the documented global per-side fallbacks. */
+export function resolveSymbolExecutionCosts(input: {
+  symbol: string;
+  spreadRateRoundTrip?: number;
+  feeRates: Record<string, number>;
+  slippageRates: Record<string, number>;
+  defaultFeeRatePerSide: number;
+  defaultSlippageRatePerSide: number;
+}): SymbolExecutionCosts | undefined {
+  const { spreadRateRoundTrip } = input;
+  if (spreadRateRoundTrip === undefined || !Number.isFinite(spreadRateRoundTrip) || spreadRateRoundTrip < 0 || spreadRateRoundTrip >= 1) return undefined;
+  const feeRatePerSide = input.feeRates[input.symbol] ?? input.defaultFeeRatePerSide;
+  const slippageRatePerSide = input.slippageRates[input.symbol] ?? input.defaultSlippageRatePerSide;
+  if (![feeRatePerSide, slippageRatePerSide].every((rate) => Number.isFinite(rate) && rate >= 0 && rate < 1)) return undefined;
+  return { feeRatePerSide, spreadRateRoundTrip, slippageRatePerSide };
+}
+
 export interface AnalyzeInput {
   symbol: string;
   timeframe: Timeframe;
@@ -27,16 +59,21 @@ async function buildContext(input: AnalyzeInput): Promise<DecisionEngineContext>
   const latest = input.candles[input.candles.length - 1];
   const supportedTrigger = input.plan && (input.plan.trigger.kind === 'close_above_level' || input.plan.trigger.kind === 'close_below_level')
     ? { kind: input.plan.trigger.kind, level: input.plan.trigger.level } as const : undefined;
+  const spreadRateRoundTrip = resolveSymbolSpreadRate({ absoluteSpread: traderConfig.SPREAD_VALUES_JSON[input.symbol], fractionalSpread: traderConfig.SPREAD_RATES_JSON[input.symbol], referencePrice: latest?.close });
+  const executionCosts = resolveSymbolExecutionCosts({
+    symbol: input.symbol,
+    spreadRateRoundTrip,
+    feeRates: traderConfig.FEE_RATES_JSON,
+    slippageRates: traderConfig.SLIPPAGE_RATES_JSON,
+    defaultFeeRatePerSide: traderConfig.FEE_RATE,
+    defaultSlippageRatePerSide: traderConfig.SLIPPAGE_RATE,
+  });
   return {
     inputContextId: input.inputContextId ?? `${input.symbol}:${input.timeframe}:${latest?.time ?? Date.now()}`,
     symbol: input.symbol,
     timeframe: input.timeframe,
     candles: input.candles,
-    assumptions: resolveDecisionAssumptions(traderConfig.MIN_RR, traderConfig.SPREAD_RATES_JSON[input.symbol] === undefined || !latest?.close || latest.close <= 0 ? undefined : {
-      feeRatePerSide: traderConfig.FEE_RATE,
-      spreadRateRoundTrip: traderConfig.SPREAD_RATES_JSON[input.symbol]! / latest.close,
-      slippageRatePerSide: traderConfig.SLIPPAGE_RATE,
-    }),
+    assumptions: resolveDecisionAssumptions(traderConfig.MIN_RR, executionCosts),
     candlesByTimeframe: input.candlesByTimeframe,
     observedAt: Math.floor(Date.now() / 1000),
     analysisOnly: true,
