@@ -100,7 +100,8 @@ describe('trader configuration', () => {
     expect(resolveSpreadRate('BTCUSD', 100_000, config).spreadRate).toBeCloseTo(0.0002);
     expect(resolveSpreadRate('XAUUSD', 2_000, config).spreadRate).toBeCloseTo(0.0001);
     expect(resolveSpreadRate('EURUSD', 1.08, config).spreadRate).toBe(0.0001);
-    expect(resolveSpreadRate('UNKNOWN', 100, config).spreadRate).toBe(0);
+    expect(resolveSpreadRate('UNKNOWN', 100, config)).toEqual({ spreadRate: 0, configured: false });
+    expect(resolveSpreadRate('BTCUSD', 100_000, config).configured).toBe(true);
     expect(() => resolveSpreadRate('BTCUSD', 0, config)).toThrow('positive verified reference price');
     expect(() => resolveSpreadRate('BTCUSD', Number.NaN, config)).toThrow('positive verified reference price');
   });
