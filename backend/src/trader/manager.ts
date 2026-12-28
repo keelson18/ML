@@ -1,6 +1,6 @@
 // Applies closed-candle position rules; stop checks precede every discretionary adjustment.
 import type { Candle } from '../../../src/lib/types';
-import { traderConfig } from './config';
+import { resolveExecutionCostRates, traderConfig } from './config';
 import type { PaperPosition } from '../engines/paper-execution';
 
 export interface PositionExit {
@@ -89,7 +89,7 @@ export function managePaperPosition(input: {
       ? (candle.high - position.entryPrice) / initialRisk
       : (position.entryPrice - candle.low) / initialRisk;
     if (favorableR >= traderConfig.BREAK_EVEN_R) {
-      const feeRate = input.feeRate ?? traderConfig.FEE_RATE;
+      const feeRate = input.feeRate ?? resolveExecutionCostRates(position.symbol).feeRatePerSide;
       const breakEven = feeRate < 1
         ? position.side === 'buy'
           ? position.entryPrice * (1 + feeRate) / (1 - feeRate)
