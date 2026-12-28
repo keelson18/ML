@@ -73,6 +73,28 @@ describe('master decision staged behavior', () => {
     expect(result.decisionTrace.directionalSupport.buy.length).toBeGreaterThan(0);
   });
 
+  it('keeps an untriggered setup visible as WATCHING with its full trade plan', () => {
+    const sample = candles.map((candle) => ({ ...candle }));
+    const latest = sample.at(-1)!;
+    const previous = sample.at(-2)!;
+    sample[sample.length - 1] = {
+      ...latest,
+      open: previous.close - 0.1,
+      close: previous.close + 0.05,
+      high: previous.close + 0.3,
+      low: previous.close - 0.2,
+    };
+    forceSignal('buy', 0.99, undefined, sample);
+    const result = masterDecisionEngine.analyze(context({ candles: sample })).result;
+    expect(result.opportunity).toBeDefined();
+    expect(result.opportunity?.status).toBe('WATCHING');
+    expect(result.opportunity?.triggerConfirmed).toBe(false);
+    expect(result.opportunity?.entryZone).toBeDefined();
+    expect(result.opportunity?.protectiveStop).toBeGreaterThan(0);
+    expect(result.opportunity?.targets.length).toBeGreaterThan(0);
+    expect(result.decision).toBe('NO_TRADE');
+  });
+
   it('keeps percentage conversion bounded and rounds half-up to one decimal', () => {
     expect(confidencePercentage(0.456)).toBe(45.6);
     expect(confidencePercentage(0.4565)).toBe(45.7);
@@ -196,7 +218,8 @@ describe('master decision staged behavior', () => {
     const result = masterDecisionEngine.analyze(context({ candlesByTimeframe: { '4h': alignedHigher } }));
     expect(result.result.opportunity).toBeDefined();
     expect(result.result.opportunity?.targets.length).toBeGreaterThan(0);
-    expect(result.result.opportunity?.grossRiskReward).toBeGreaterThan(0);
+    expect(result.result.opportunity?.grossRiskReward).toBeGreaterThanOrEqual(2);
+    expect(result.result.opportunity?.netRiskReward).toBeGreaterThanOrEqual(2);
     expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(true);
   });
 
@@ -215,6 +238,7 @@ describe('master decision staged behavior', () => {
     if (result.result.decision !== 'BUY') throw new Error('Expected an actionable buy decision.');
     expect(result.result.netRiskReward).toBeLessThan(result.result.grossRiskReward);
     expect(result.result.estimatedRoundTripCostRate).toBeGreaterThan(0);
+    expect(result.result.estimatedRoundTripCostRate).toBeCloseTo(0.0017, 10); // 2 x fee + 1 x full spread + 2 x slippage.
     expect(result.result.targets).toEqual(plan.targets);
     expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(true);
   });

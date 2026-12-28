@@ -10,6 +10,7 @@ import { marketRoutes } from './routes/market';
 import { registerAuthGuards } from './middleware/fastify-auth';
 import { marketAvailabilityRoutes } from './routes/market-availability';
 import { signalRoutes } from './routes/signals';
+import { opportunityRoutes } from './routes/opportunities';
 import { retiredTradingRoutes } from './routes/retired-trading';
 import { adminUserRoutes } from './routes/admin-users';
 import { eventRoutes } from './routes/events';
@@ -109,6 +110,7 @@ export function buildServer() {
   void app.register(retiredTradingRoutes);
   void app.register(marketAvailabilityRoutes);
   void app.register(signalRoutes);
+  void app.register(opportunityRoutes);
   void app.register(backtestRoutes);
   void app.register(coachContextRoutes);
   void app.register(mlRoutes);

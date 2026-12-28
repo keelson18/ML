@@ -7,23 +7,38 @@ const timeframeValues = TIMEFRAMES.map(({ value }) => value) as [string, ...stri
 const csv = (fallback: string, allowedValues: readonly string[]) => z.string().default(fallback)
   .transform((value) => value.split(',').map((entry) => entry.trim()).filter(Boolean))
   .pipe(z.array(z.enum(allowedValues as [string, ...string[]])).min(1));
-const spreadRatesJson = z.string().default('{}').transform((raw, context) => {
-  // Treat an unset/blank value as no calibrated spreads. This is fail-closed:
-  // symbols without a configured spread remain ineligible for execution.
+function parseSpreadMap(raw: string, context: z.RefinementCtx, description: string): unknown {
   const value = raw.replace(/^\\uFEFF/, '').trim();
   if (!value) return {};
   try {
     const parsed: unknown = JSON.parse(value);
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      context.addIssue({ code: 'custom', message: 'must be a JSON object mapping symbols to numeric spread fractions' });
+      context.addIssue({ code: 'custom', message: `must be a JSON object mapping symbols to numeric ${description}` });
       return z.NEVER;
     }
     return parsed;
   } catch {
-    context.addIssue({ code: 'custom', message: 'must contain valid JSON (for example: {"BTCUSD":0.0005})' });
+    context.addIssue({ code: 'custom', message: 'must contain valid JSON object syntax' });
     return z.NEVER;
   }
-}).pipe(z.record(z.string().regex(/^[A-Z0-9._-]{3,30}$/), z.number().finite().min(0).max(1)));
+}
+
+// Legacy fraction: 0.0005 means 0.05% of the instrument price.
+const spreadRatesJson = z.string().default('{}').transform((raw, context) =>
+  parseSpreadMap(raw, context, 'spread fractions'))
+  .pipe(z.record(z.string().regex(/^[A-Z0-9._-]{1,30}$/), z.number().finite().min(0).max(1)));
+
+// Absolute quote-price units: BTCUSD 20 means a $20 full bid/ask spread.
+// Converted to a fraction using the latest verified market price at decision time.
+const spreadValuesJson = z.string().default('{}').transform((raw, context) =>
+  parseSpreadMap(raw, context, 'absolute spread values'))
+  .pipe(z.record(z.string().regex(/^[A-Z0-9._-]{1,30}$/), z.number().finite().min(0).max(1000000)));
+
+// Fee and slippage overrides are fractional rates charged per side, not round-trip totals.
+// For example, 0.0004 means 0.04% on each side of the trade.
+const perSideCostRatesJson = z.string().default('{}').transform((raw, context) =>
+  parseSpreadMap(raw, context, 'per-side fractional cost rates'))
+  .pipe(z.record(z.string().regex(/^[A-Z0-9._-]{1,30}$/), z.number().finite().min(0).max(1)));
 
 const traderConfigSchema = z.object({
   TRADER_STARTING_EQUITY: z.coerce.number().finite().positive().default(100_000),
@@ -44,7 +59,10 @@ const traderConfigSchema = z.object({
   MIN_RR: z.coerce.number().finite().positive().default(2),
   FEE_RATE: z.coerce.number().finite().min(0).max(1).default(0.001),
   SLIPPAGE_RATE: z.coerce.number().finite().min(0).max(1).default(0.0005),
+  FEE_RATES_JSON: perSideCostRatesJson,
+  SLIPPAGE_RATES_JSON: perSideCostRatesJson,
   SPREAD_RATES_JSON: spreadRatesJson,
+  SPREAD_VALUES_JSON: spreadValuesJson,
   HTF_TIMEFRAMES: csv('4h,1d', timeframeValues),
   SETUP_TIMEFRAME: z.literal('1h').default('1h'),
   TRIGGER_TIMEFRAMES: csv('15m,1h', timeframeValues).refine((values) => values[0] === '15m'),
@@ -75,6 +93,16 @@ const traderConfigSchema = z.object({
   ALLOWED_SETUP_TYPES: csv(SETUP_TYPES.join(','), SETUP_TYPES),
   WATCHLIST_MAX_SIZE: z.coerce.number().int().positive().default(12),
   STALE_DATA_BLOCKS_ENTRIES: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
+}).superRefine((config, context) => {
+  for (const symbol of Object.keys(config.SPREAD_VALUES_JSON)) {
+    if (config.SPREAD_RATES_JSON[symbol] !== undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['SPREAD_VALUES_JSON', symbol],
+        message: `${symbol} cannot be configured as both an absolute spread value and a fractional spread rate`,
+      });
+    }
+  }
 });
 
 export type TraderConfig = z.infer<typeof traderConfigSchema> & { eventBlackoutMinImpact: 'low' | 'medium' | 'high' };
@@ -91,3 +119,19 @@ export function parseTraderConfig(source: NodeJS.ProcessEnv = process.env): Trad
 }
 
 export const traderConfig = parseTraderConfig();
+
+export interface ExecutionCostRates {
+  feeRatePerSide: number;
+  slippageRatePerSide: number;
+}
+
+/** Per-symbol overrides take precedence; global rates remain explicit fallbacks. */
+export function resolveExecutionCostRates(
+  symbol: string,
+  config: Pick<TraderConfig, 'FEE_RATE' | 'SLIPPAGE_RATE' | 'FEE_RATES_JSON' | 'SLIPPAGE_RATES_JSON'> = traderConfig,
+): ExecutionCostRates {
+  return {
+    feeRatePerSide: config.FEE_RATES_JSON[symbol] ?? config.FEE_RATE,
+    slippageRatePerSide: config.SLIPPAGE_RATES_JSON[symbol] ?? config.SLIPPAGE_RATE,
+  };
+}

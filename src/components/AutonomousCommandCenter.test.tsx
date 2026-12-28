@@ -81,6 +81,7 @@ describe('AutonomousCommandCenter authoritative decision display', () => {
     expect(html).toContain('Detected opportunity');
     expect(html).toContain('WATCHING');
     expect(html).toContain('Protective stop');
+    expect(html).toContain('Entry reference');
     expect(html).toContain('Thesis invalidation');
     expect(html).toContain('Wait for a closed candle to confirm the entry trigger.');
     expect(html).toContain('Trigger candle did not close.');
