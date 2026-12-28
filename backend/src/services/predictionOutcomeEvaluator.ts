@@ -28,6 +28,11 @@ export async function evaluatePredictionOutcomes(input: {
   const orderedCandles = [...input.candles].sort((a, b) => a.time - b.time);
   if (orderedCandles.length === 0) return { evaluated: 0, missedData: 0 };
   const candleTimes = orderedCandles.map((candle) => candle.time);
+  if (orderedCandles.some((candle, index) => !Number.isSafeInteger(candle.time)
+    || !Number.isFinite(candle.close) || candle.close <= 0
+    || (index > 0 && candle.time <= orderedCandles[index - 1]!.time))) {
+    throw new Error('Outcome candles must have unique increasing timestamps and finite positive closes.');
+  }
   const client = getSupabaseClient();
   const { data: pending, error: pendingError } = await client.from('ml_prediction_observations')
     .select('id,data_end,provider,prediction_horizon_bars,reference_price,neutral_threshold_pct,predicted_class,probabilities')
@@ -35,6 +40,10 @@ export async function evaluatePredictionOutcomes(input: {
     .eq('timeframe', input.timeframe)
     .eq('provider', input.provider)
     .eq('status', 'pending')
+    // Exclude old/new observations outside this fetch window so they cannot
+    // occupy the 1,000-row cap and starve predictions that have matured.
+    .gte('data_end', candleTimes[0]!)
+    .lte('data_end', candleTimes[candleTimes.length - 1]!)
     .order('data_end', { ascending: true })
     .limit(1000);
   if (pendingError) throw new Error('Pending ML predictions could not be loaded for outcome evaluation.');
