@@ -68,8 +68,9 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, ca
         <div><p className="text-xs font-semibold uppercase tracking-wide text-primary">Detected opportunity · {serverDecision.opportunity.direction}</p><p className="mt-1 text-sm">{serverDecision.opportunity.status === 'TRIGGERED' ? 'Entry trigger confirmed on a closed candle.' : 'Setup identified. Waiting for its entry trigger.'}</p></div>
         <span className="rounded-full border border-border px-3 py-1 text-xs font-semibold">{serverDecision.opportunity.status}</span>
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-5">
+      <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
         <div><p className="text-xs text-muted">Entry zone</p><strong>{formatMarketPrice(symbol, serverDecision.opportunity.entryZone.low)} – {formatMarketPrice(symbol, serverDecision.opportunity.entryZone.high)}</strong></div>
+        <div><p className="text-xs text-muted">Entry reference</p><strong>{formatMarketPrice(symbol, serverDecision.opportunity.entry)}</strong></div>
         <div><p className="text-xs text-muted">Protective stop</p><strong>{formatMarketPrice(symbol, serverDecision.opportunity.protectiveStop)}</strong></div>
         <div><p className="text-xs text-muted">Thesis invalidation</p><strong>{formatMarketPrice(symbol, serverDecision.opportunity.thesisInvalidation)}</strong></div>
         <div><p className="text-xs text-muted">Targets</p><strong>{serverDecision.opportunity.targets.map((target) => formatMarketPrice(symbol, target.price)).join(' / ')}</strong></div>
