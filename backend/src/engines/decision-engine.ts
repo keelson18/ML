@@ -67,7 +67,23 @@ export interface DecisionEngineContext extends EngineContext {
   };
 }
 
+export interface TradeOpportunity {
+  direction: 'BUY' | 'SELL';
+  status: 'WATCHING' | 'TRIGGERED';
+  entryZone: { low: number; high: number };
+  entry: number;
+  trigger: { kind: 'close_above_level' | 'close_below_level'; level: number };
+  triggerConfirmed: boolean;
+  thesisInvalidation: number;
+  protectiveStop: number;
+  targets: { price: number }[];
+  grossRiskReward: number;
+  netRiskReward?: number;
+  blockers: string[];
+}
+
 interface TradeDecisionBase {
+  opportunity?: TradeOpportunity;
   marketBias: Side;
   noTradeReasonCode?: NoTradeReasonCode;
   stages: {
@@ -142,16 +158,32 @@ function directionalEvidence(signals: Signal[]): EngineEvidence[] {
 }
 
 function structuralPlan(context: DecisionEngineContext, market: ReturnType<typeof analyzeMarketIntelligence>, direction: 'buy' | 'sell') {
-  const zone = context.entryZone;
-  const latestClose = context.candles.at(-1)?.close;
-  if (!zone || !Number.isFinite(zone.low) || !Number.isFinite(zone.high) || zone.low <= 0 || zone.high < zone.low
-    || !latestClose || context.candleClosure !== 'verified_closed') return undefined;
-  // Use the conservative edge of the proposed entry zone; the analysis path never assumes a fill.
+  const latest = context.candles.at(-1);
+  const latestClose = latest?.close;
+  const currentAtr = market.context.result.atr;
+  if (!latest || !Number.isFinite(latestClose) || latestClose! <= 0
+    || !Number.isFinite(currentAtr) || !currentAtr || currentAtr <= 0
+    || context.candleClosure !== 'verified_closed') return undefined;
+
+  // A directional setup should be planned before its trigger fires. This lets the
+  // scanner publish a WATCHING opportunity instead of hiding every untriggered setup.
+  const zone = context.entryZone && Number.isFinite(context.entryZone.low)
+    && Number.isFinite(context.entryZone.high) && context.entryZone.low > 0
+    && context.entryZone.high >= context.entryZone.low
+    ? context.entryZone
+    : direction === 'buy'
+      ? { low: latestClose! - currentAtr * 0.15, high: latestClose! }
+      : { low: latestClose!, high: latestClose! + currentAtr * 0.15 };
   const entry = direction === 'buy' ? zone.high : zone.low;
   const structure = market.structure.result;
-  const thesisInvalidation = direction === 'buy'
+  const thesisSwing = direction === 'buy'
     ? structure.lows.filter((point) => point.value < entry).sort((a, b) => b.value - a.value)[0]?.value
     : structure.highs.filter((point) => point.value > entry).sort((a, b) => a.value - b.value)[0]?.value;
+  // ATR is a bounded fallback when the structure engine has not confirmed a swing.
+  const thesisInvalidation = thesisSwing ?? (direction === 'buy' ? entry - currentAtr : entry + currentAtr);
+  const protectiveStop = direction === 'buy'
+    ? thesisInvalidation - currentAtr * 0.1
+    : thesisInvalidation + currentAtr * 0.1;
   const swingTarget = direction === 'buy'
     ? structure.highs.filter((point) => point.value > entry).sort((a, b) => a.value - b.value)[0]?.value
     : structure.lows.filter((point) => point.value < entry).sort((a, b) => b.value - a.value)[0]?.value;
@@ -160,23 +192,30 @@ function structuralPlan(context: DecisionEngineContext, market: ReturnType<typeo
       .sort((a, b) => a.price - b.price)[0]?.price
     : market.liquidity.result.zones.filter((item) => item.status === 'confirmed' && item.type === 'below_lows' && item.price < entry)
       .sort((a, b) => b.price - a.price)[0]?.price;
-  const target = liquidityTarget ?? swingTarget;
+  const risk = Math.abs(entry - protectiveStop);
+  if (!Number.isFinite(risk) || risk <= 0 || protectiveStop <= 0) return undefined;
   const minimumRiskReward = Math.max(context.risk.limits.minRiskReward, context.assumptions.minimumRiskReward);
+  // Prefer a real opposing swing/liquidity pool. If none exists, use a transparent
+  // R-multiple objective derived from the structural stop distance.
+  const target = liquidityTarget ?? swingTarget
+    ?? (direction === 'buy' ? entry + risk * minimumRiskReward : entry - risk * minimumRiskReward);
+  if (!Number.isFinite(target) || (direction === 'buy' ? target <= entry : target >= entry)) return undefined;
+
+  const priorCandles = context.candles.slice(-6, -1);
+  if (priorCandles.length < 3) return undefined;
+  const rangeTrigger = direction === 'buy'
+    ? Math.max(...priorCandles.map((candle) => candle.high))
+    : Math.min(...priorCandles.map((candle) => candle.low));
   const breakout = structure.lastBreakout;
-  const triggerLevel = breakout?.level;
+  const breakoutMatches = breakout?.lifecycle === 'confirmed_break' && Number.isFinite(breakout.level)
+    && (direction === 'buy' ? breakout.level < latestClose! : breakout.level > latestClose!);
+  const triggerLevel = breakoutMatches ? breakout!.level : rangeTrigger;
   const triggerKind = direction === 'buy' ? 'close_above_level' as const : 'close_below_level' as const;
-  const triggerConfirmed = breakout?.lifecycle === 'confirmed_break' && triggerLevel !== undefined
-    && (direction === 'buy' ? latestClose > triggerLevel : latestClose < triggerLevel);
-  const currentAtr = market.context.result.atr;
-  if (thesisInvalidation && target && triggerConfirmed && Number.isFinite(currentAtr) && currentAtr && currentAtr > 0) {
-    const protectiveStop = direction === 'buy' ? thesisInvalidation - currentAtr * 0.1 : thesisInvalidation + currentAtr * 0.1;
-    const risk = Math.abs(entry - protectiveStop);
-    const reward = Math.abs(target - entry);
-    if (protectiveStop > 0 && risk > 0 && reward / risk >= minimumRiskReward) {
-      return { zone, thesisInvalidation, protectiveStop, trigger: { kind: triggerKind, level: triggerLevel }, targets: [{ price: target }] };
-    }
-  }
-  return undefined;
+  return {
+    zone, thesisInvalidation, protectiveStop,
+    trigger: { kind: triggerKind, level: triggerLevel },
+    targets: [{ price: target }],
+  };
 }
 
 export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
@@ -337,24 +376,24 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
             : 'A completed candle confirmed the entry trigger and the plan has valid structural levels and risk/reward.';
     const accountRiskApproved = risk.result.accountApproved && portfolio.result.accountApproved;
     const proposalRiskApproved = risk.result.approved && portfolio.result.approved;
-    const hardRejected = dataQualityBlocked || !accountRiskApproved || !proposalRiskApproved || hasHighContradiction
-      || hasHigherTimeframeConflict || missingHigherTimeframeContext;
+    // Higher-timeframe disagreement and missing optional frames are context, not
+    // universal vetoes. A high-severity contradiction, bad data, or risk failure
+    // remains a hard stop.
+    const hardRejected = dataQualityBlocked || !accountRiskApproved || !proposalRiskApproved || hasHighContradiction;
     const directionForAction = direction === 'buy' ? 'BUY' : direction === 'sell' ? 'SELL' : undefined;
     const decision: TradeDecisionType = !hasDirectionalEvidence || hardRejected ? 'NO_TRADE'
-      : entryConfirmed && confidence >= assumptions.minimumConfidence && !hasHighContradiction && !hasMediumContradiction && !strategyExecutionBlocked && proposalRiskApproved ? directionForAction ?? 'NO_TRADE'
+      : entryConfirmed && confidence >= assumptions.minimumConfidence && proposalRiskApproved ? directionForAction ?? 'NO_TRADE'
         : 'NO_TRADE';
     const finalReason = decision === 'BUY' || decision === 'SELL'
       ? `${decision} recommendation: trend/regime-eligible strategy evidence, a completed entry-trigger close, separate thesis invalidation and protective stop, structural targets meeting the configured net risk/reward after estimated costs, risk approval, and confidence threshold passed.`
       : dataQualityBlocked ? 'No trade: market data quality is blocked.'
-          : hasHigherTimeframeConflict ? 'No trade: a supplied higher timeframe opposes the primary directional setup.'
-            : missingHigherTimeframeContext ? 'No trade: aligned higher-timeframe context is missing; lower-timeframe evidence is not promoted as confirmed.'
-            : hasHighContradiction ? 'No trade: a high-severity contradiction blocks the decision.'
+          : hasHighContradiction ? 'No trade: a high-severity contradiction blocks the decision.'
             : !accountRiskApproved || !proposalRiskApproved ? `No trade: risk approval rejected. ${riskApprovalReasons.join(' ')}`
-              : strategyExecutionBlocked ? `No trade: a strategy detector failed. ${market.strategy.result.executionFailures.map((failure) => `${failure.strategy}: ${failure.message}`).join(' ')}`
-                : !hasDirectionalEvidence ? (market.context.result.trend.direction === 'neutral' || market.context.result.trend.direction === 'unknown'
+              : !hasDirectionalEvidence ? (strategyExecutionBlocked
+                  ? `No trade: no detector produced directional evidence; ${market.strategy.result.executionFailures.map((failure) => `${failure.strategy}: ${failure.message}`).join(' ')}`
+                  : (market.context.result.trend.direction === 'neutral' || market.context.result.trend.direction === 'unknown'
                   ? 'No trade: no directional bias; aggregate strategy confluence and the trend ensemble are neutral.'
                   : 'No trade: directional confluence did not meet its score and support threshold.')
-                  : hasMediumContradiction ? 'No trade: opposing evidence prevents confirmation.'
                     : !validPlan ? 'No trade: directional evidence lacks a complete plan with separate thesis invalidation and protective stop.'
                       : !costAssumptionsAvailable ? 'No trade: configured fee, spread, and slippage assumptions are required.'
                         : !acceptableRiskReward ? `No trade: net risk/reward is below the ${assumptions.minimumRiskReward} minimum.`
@@ -363,19 +402,40 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
                         : `No trade: confidence score ${confidencePercentage(confidence)}% is below the ${confidencePercentage(assumptions.minimumConfidence)}% action threshold.`;
     const noTradeReasonCode: NoTradeReasonCode | undefined = decision !== 'NO_TRADE' ? undefined
       : dataQualityBlocked ? NO_TRADE_REASONS.DATA_QUALITY_BLOCKED
-        : hasHigherTimeframeConflict ? NO_TRADE_REASONS.HIGHER_TIMEFRAME_CONFLICT
-          : missingHigherTimeframeContext ? NO_TRADE_REASONS.MULTI_TIMEFRAME_DATA_MISSING
-            : hasHighContradiction ? NO_TRADE_REASONS.HIGH_SEVERITY_CONTRADICTION
+        : hasHighContradiction ? NO_TRADE_REASONS.HIGH_SEVERITY_CONTRADICTION
               : !accountRiskApproved || !proposalRiskApproved ? NO_TRADE_REASONS.RISK_REJECTED
-                : strategyExecutionBlocked ? NO_TRADE_REASONS.STRATEGY_DETECTOR_FAILED
-                  : !hasDirectionalEvidence ? NO_TRADE_REASONS.NO_DIRECTIONAL_EVIDENCE
-                    : hasMediumContradiction ? NO_TRADE_REASONS.MEDIUM_SEVERITY_CONTRADICTION
+                : !hasDirectionalEvidence ? (strategyExecutionBlocked ? NO_TRADE_REASONS.STRATEGY_DETECTOR_FAILED : NO_TRADE_REASONS.NO_DIRECTIONAL_EVIDENCE)
                       : !validPlan ? NO_TRADE_REASONS.NO_STRUCTURAL_PLAN
                         : !costAssumptionsAvailable ? NO_TRADE_REASONS.COST_ASSUMPTIONS_MISSING
                           : !acceptableRiskReward ? NO_TRADE_REASONS.RISK_REWARD_BELOW_MINIMUM
                           : !triggerConfirmed ? NO_TRADE_REASONS.ENTRY_TRIGGER_NOT_CONFIRMED
                             : !entryConfirmed ? NO_TRADE_REASONS.CANDLE_NOT_CONFIRMED
                           : NO_TRADE_REASONS.CONFIDENCE_BELOW_THRESHOLD;
+    const opportunityBlockers = [
+      ...(!triggerConfirmed ? ['Wait for a closed candle to confirm the entry trigger.'] : []),
+      ...(!costAssumptionsAvailable ? ['Instrument-specific fee, spread and slippage assumptions are not configured.'] : []),
+      ...(costAssumptionsAvailable && !acceptableRiskReward ? [`Net risk/reward is below ${assumptions.minimumRiskReward} after estimated costs.`] : []),
+      ...(confidence < assumptions.minimumConfidence ? [`Confidence ${confidencePercentage(confidence)}% is below the ${confidencePercentage(assumptions.minimumConfidence)}% action threshold.`] : []),
+      ...(hasHighContradiction ? ['A high-severity contradiction blocks publication.'] : []),
+      ...(dataQualityBlocked ? ['Market data quality is not verified.'] : []),
+      ...(!accountRiskApproved || !proposalRiskApproved ? ['Risk approval failed.'] : []),
+    ];
+    const opportunity: TradeOpportunity | undefined = validPlan && suppliedPlan && planEntry !== undefined
+      ? {
+          direction: direction === 'buy' ? 'BUY' : 'SELL',
+          status: triggerConfirmed ? 'TRIGGERED' : 'WATCHING',
+          entryZone: suppliedPlan.zone,
+          entry: planEntry,
+          trigger: suppliedPlan.trigger,
+          triggerConfirmed,
+          thesisInvalidation: suppliedPlan.thesisInvalidation,
+          protectiveStop: suppliedPlan.protectiveStop,
+          targets: suppliedPlan.targets.map(({ price }) => ({ price })),
+          grossRiskReward: grossRiskReward ?? 0,
+          ...(netRiskReward !== undefined ? { netRiskReward } : {}),
+          blockers: opportunityBlockers,
+        }
+      : undefined;
     const explanation = `${finalReason}${contradictions.length ? ` ${contradictions.join(' ')}` : ''}`;
     const chartEndTime = context.candles.at(-1)?.time ?? 0;
     const smcZones: SMCChartZone[] = [
@@ -426,21 +486,21 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       conflicts: contradictions,
       gates: [
         { name: 'directional_confluence', passed: hasDirectionalEvidence, reason: `${aggregateDirection.direction} score ${aggregateDirection.score.toFixed(3)}; supporting strategies: ${aggregateDirection.supporting.join(', ') || 'none'}; opposing strategies: ${aggregateDirection.opposing.join(', ') || 'none'}; trend carry: ${aggregateDirection.trendCarry}.` },
-        { name: 'higher_timeframe_context', passed: htfContexts.length > 0 ? !hasHigherTimeframeConflict : false, reason: htfContexts.length
-          ? hasHigherTimeframeConflict ? `One or more supplied higher timeframes oppose the primary direction: ${htfContexts.filter((item) => item.alignmentWithPrimary === 'opposed').map((item) => item.timeframe).join(', ')}.`
+        { name: 'higher_timeframe_context', passed: !hasHigherTimeframeConflict, reason: htfContexts.length
+          ? hasHigherTimeframeConflict ? `Higher-timeframe opposition (${htfContexts.filter((item) => item.alignmentWithPrimary === 'opposed').map((item) => item.timeframe).join(', ')}) reduces confidence; it is not an automatic veto.`
             : `${htfContexts.map((item) => `${item.timeframe}:${item.alignmentWithPrimary}`).join(', ')}; HTF alignment adjusts confidence by ${htfAdjustment > 0 ? '+' : ''}${htfAdjustment.toFixed(1)}.`
-          : 'No completed aligned higher-timeframe series supplied; lower-timeframe evidence is not promoted as confirmed.' },
+          : 'No completed higher-timeframe series supplied; the setup is evaluated from available closed-candle evidence with no HTF bonus.' },
         { name: 'data_quality', passed: !dataQualityBlocked, reason: dataQualityBlocked ? market.dataQuality.result.anomalies.join(' ') || 'Data quality requirements failed.' : 'Closed-candle data quality checks passed.' },
         { name: 'strategy_execution', passed: !strategyExecutionBlocked, reason: strategyExecutionBlocked ? `${market.strategy.result.executionFailures.length} detector failure(s) were reported.` : 'Strategy detectors completed without errors.' },
-        { name: 'structural_plan', passed: validPlan && costAssumptionsAvailable && acceptableRiskReward, reason: !validPlan
-          ? 'A complete plan with separate thesis invalidation, protective stop, trigger and targets is missing or directionally invalid.'
-          : !costAssumptionsAvailable ? 'Fee, spread and slippage assumptions are missing or invalid.'
-            : !acceptableRiskReward ? `Net risk/reward after estimated costs is below the configured ${assumptions.minimumRiskReward} minimum.`
-              : 'Entry zone, explicit trigger, separate thesis invalidation, protective stop, targets and net risk/reward are valid.' },
+        { name: 'structural_plan', passed: validPlan, reason: !validPlan
+          ? 'A complete entry zone, trigger, thesis invalidation, protective stop and target plan could not be derived.'
+          : !costAssumptionsAvailable ? 'A complete setup plan exists; verified fee, spread and slippage assumptions are still needed before publishing an actionable signal.'
+            : !acceptableRiskReward ? `A complete setup plan exists, but net risk/reward after costs is below the configured ${assumptions.minimumRiskReward} minimum.`
+              : 'Entry zone, trigger, thesis invalidation, protective stop and targets are available.' },
         { name: 'candle_confirmation', passed: context.candleClosure === 'verified_closed', reason: context.candleClosure === 'verified_closed' ? 'Latest analyzed candle is verified closed.' : 'Latest analyzed candle is not verified closed.' },
         { name: 'risk', passed: accountRiskApproved && proposalRiskApproved, reason: riskApprovalReasons.join(' ') || (context.analysisOnly ? 'Account execution risk is not applicable to informational analysis.' : 'Risk checks passed.') },
         { name: 'confidence', passed: confidence >= assumptions.minimumConfidence, reason: `Score ${confidencePercentage(confidence)}%; action threshold ${confidencePercentage(assumptions.minimumConfidence)}%.` },
-        { name: 'conflicts', passed: !hasHighContradiction && !hasMediumContradiction, reason: contradictions.join(' ') || 'No decision-blocking conflicts detected.' },
+        { name: 'conflicts', passed: !hasHighContradiction, reason: contradictions.join(' ') || 'No high-severity decision-blocking conflicts detected. Medium and low conflicts reduce confidence but do not automatically veto a setup.' },
       ],
       finalAction: { action: decision, reason: finalReason, ...(noTradeReasonCode ? { reasonCode: noTradeReasonCode } : {}) },
       assumptions,
@@ -480,6 +540,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
     };
 
     const resultBase: TradeDecisionBase = {
+      ...(opportunity ? { opportunity } : {}),
       marketBias: deterministicDirection,
       ...(noTradeReasonCode ? { noTradeReasonCode } : {}),
       stages: {
