@@ -61,6 +61,16 @@ describe('local CSV historical source', () => {
     expect(result.askCandles?.[0]?.close).toBe(102);
   });
 
+  it('allows explicitly requested higher-timeframe warm-up to begin before the requested range', async () => {
+    const start = Math.floor(1_700_000_000 / 60) * 60;
+    const source = new CsvHistoricalDataSource({ symbol: 'BTCUSD', timeframe: '1m', timezone: 'UTC',
+      singleSide: 'mid', single: file(csvBars([start, start + 60])) });
+    const request = { symbol: 'BTCUSD', timeframe: '1m' as const, startMs: (start - 60) * 1000, endMs: (start + 120) * 1000 };
+    await expect(source.load(request)).rejects.toThrow(/does not fully cover/);
+    const result = await source.load({ ...request, allowPartialStart: true });
+    expect(result.candles.map((candle) => candle.time)).toEqual([start, start + 60]);
+  });
+
   // Minute bars are aggregated only when every expected in-session source minute exists.
   it('builds complete higher-timeframe candles and preserves flat-bar diagnostics', async () => {
     const start = Math.ceil(1_700_000_000 / 900) * 900;
