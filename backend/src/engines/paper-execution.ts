@@ -291,7 +291,6 @@ export function reducePaperPosition(
     entryFee: Math.max(0, position.entryFee - allocatedEntryFee),
     entrySlippage: Math.max(0, (position.entrySlippage ?? 0) * (position.quantity - quantity) / position.quantity),
     entrySpread: Math.max(0, (position.entrySpread ?? 0) * (position.quantity - quantity) / position.quantity),
-    entrySpread: Math.max(0, (position.entrySpread ?? 0) * (position.quantity - quantity) / position.quantity),
     status: isClosed ? 'closed' : 'open',
     closedAt: isClosed ? timestamp : undefined,
   };
