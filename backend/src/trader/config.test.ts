@@ -1,6 +1,6 @@
 // Covers trader configuration defaults, environment overrides, and invalid values.
 import { describe, expect, it } from 'vitest';
-import { parseTraderConfig } from './config';
+import { parseTraderConfig, resolveExecutionCostRates } from './config';
 
 describe('trader configuration', () => {
   it('parses the recommended trader defaults', () => {
@@ -72,6 +72,17 @@ describe('trader configuration', () => {
     expect(parsed.SLIPPAGE_RATES_JSON).toEqual({ BTCUSD: 0.0001, AAPL: 0.00003 });
     expect(parsed.FEE_RATE).toBe(0.001);
     expect(parsed.SLIPPAGE_RATE).toBe(0.0005);
+  });
+
+  it('resolves per-symbol fee and slippage overrides with global fallbacks', () => {
+    const config = parseTraderConfig({
+      FEE_RATE: '0.001', SLIPPAGE_RATE: '0.0005',
+      FEE_RATES_JSON: '{"BTCUSD":0.0004}',
+      SLIPPAGE_RATES_JSON: '{"BTCUSD":0.0001,"EURUSD":0.00002}',
+    });
+    expect(resolveExecutionCostRates('BTCUSD', config)).toEqual({ feeRatePerSide: 0.0004, slippageRatePerSide: 0.0001 });
+    expect(resolveExecutionCostRates('EURUSD', config)).toEqual({ feeRatePerSide: 0.001, slippageRatePerSide: 0.00002 });
+    expect(resolveExecutionCostRates('XAUUSD', config)).toEqual({ feeRatePerSide: 0.001, slippageRatePerSide: 0.0005 });
   });
 
   it('rejects malformed or out-of-range per-symbol cost rates', () => {
