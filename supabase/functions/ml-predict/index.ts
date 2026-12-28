@@ -612,14 +612,13 @@ Deno.serve(async (req: Request) => {
         console.error('[ml] prediction observation is missing required outcome lineage.');
         return jsonResponse({ error: 'Prediction outcome lineage is incomplete.' }, 503, headers);
       }
-      // Match the exact label threshold used during training: minimumMoveAtr ×
-      // the prediction candle's true range, divided by its close.
-      const predictionTrueRange = Math.max(
-        predictionCandle.high - predictionCandle.low,
-        Math.abs(predictionCandle.high - predictionCandle.close),
-        Math.abs(predictionCandle.low - predictionCandle.close),
-      );
-      const neutralThresholdPct = predictionTrueRange / predictionCandle.close * labelAtrMultiple() * 100;
+      // Match computeMlFeatures exactly: the label threshold is the model's
+      // Wilder ATR(14) feature multiplied by minimumMoveAtr.
+      const atr14Pct = Number(featureSnapshot.atr14Pct);
+      if (!Number.isFinite(atr14Pct) || atr14Pct <= 0) {
+        return jsonResponse({ error: 'Prediction ATR threshold is unavailable.' }, 503, headers);
+      }
+      const neutralThresholdPct = atr14Pct * labelAtrMultiple() * 100;
       const observationKey = [pair, timeframe, predictionCandle.time, modelState.version, datasetId].join(':');
       const { error: observationError } = await supabase.from('ml_prediction_observations').upsert({
         observation_key: observationKey,
