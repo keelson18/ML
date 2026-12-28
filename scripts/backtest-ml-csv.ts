@@ -143,7 +143,7 @@ async function main() {
       classification,
       probability,
       backtest: mlBacktest,
-      baselines: { majorityClass, majorityBacktest, momentumBacktest },
+      baselines: { majorityBacktest, momentumBacktest },
     });
   }
 
