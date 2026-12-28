@@ -473,7 +473,7 @@ function ResultsPanel(props: { result: BacktestResult | null; report: ReturnType
         <Assumption label="Decision and execution bars" value={`${assumptions.decisionTimeframe} closed bars generate signals · ${assumptions.executionTimeframe} candles monitor fills and exits.`} />
         <Assumption label="Entry price" value={assumptions.entryPriceMethod} />
         <Assumption label="Costs per fill" value={`${percent(assumptions.feeRate)} fee · ${percent(assumptions.slippageRate)} slippage, charged on entry and exit.`} />
-        <Assumption label="Full bid/ask spread" value={`${assumptions.spread.type === 'absolute' ? `${assumptions.spread.value} quote-price units` : `${percent(assumptions.spread.value)} of price`} · half per side.`} />
+        <Assumption label="Full bid/ask spread" value={`${assumptions.spread ? (assumptions.spread.type === 'absolute' ? `${assumptions.spread.value} quote-price units` : `${percent(assumptions.spread.value)} of price`) : 'Not recorded in this saved run'} · half per side.`} />
         <Assumption label="Position sizing" value={`${assumptions.riskPercent}% risk target on ${money(assumptions.initialEquity)}; ${assumptions.sizingRule}.`} />
         <Assumption label="Stops and targets" value={`Stop ${assumptions.stopAtrMultiple}× ATR · target ≥ ${assumptions.targetR}R; exits watched on 1m candles.`} />
         <Assumption label="Trade management" value={`${assumptions.trailingStopEnabled ? `Break-even at ${assumptions.breakEvenR}R; ATR/structure trail from ${assumptions.trailStartR}R (${assumptions.trailingAtrMultiple}× ATR).` : 'Trailing stop disabled.'} Time stop after ${assumptions.timeStopBars} 15m bars if progress is below ${assumptions.minimumTimeStopProgressR}R.`} />
