@@ -35,16 +35,17 @@ function isOpportunity(value: unknown): value is OpportunityPayload {
   const targets = item.targets;
   return (item.direction === 'BUY' || item.direction === 'SELL')
     && (item.status === 'WATCHING' || item.status === 'TRIGGERED')
-    && Boolean(zone) && Number.isFinite(zone?.low) && Number.isFinite(zone?.high)
-    && Number(zone?.low) > 0 && Number(zone?.high) >= Number(zone?.low)
-    && Number.isFinite(item.entry) && Number(item.entry) > 0
-    && Boolean(trigger) && typeof trigger?.kind === 'string' && Number.isFinite(trigger?.level)
+    && Boolean(zone) && typeof zone?.low === 'number' && Number.isFinite(zone.low)
+    && typeof zone?.high === 'number' && Number.isFinite(zone.high)
+    && zone.low > 0 && zone.high >= zone.low
+    && typeof item.entry === 'number' && Number.isFinite(item.entry) && item.entry > 0
+    && Boolean(trigger) && typeof trigger?.kind === 'string' && typeof trigger?.level === 'number' && Number.isFinite(trigger.level)
     && typeof item.triggerConfirmed === 'boolean'
-    && Number.isFinite(item.thesisInvalidation) && Number(item.thesisInvalidation) > 0
-    && Number.isFinite(item.protectiveStop) && Number(item.protectiveStop) > 0
+    && typeof item.thesisInvalidation === 'number' && Number.isFinite(item.thesisInvalidation) && item.thesisInvalidation > 0
+    && typeof item.protectiveStop === 'number' && Number.isFinite(item.protectiveStop) && item.protectiveStop > 0
     && Array.isArray(targets) && targets.length > 0
     && targets.every((target) => target && Number.isFinite(target.price) && target.price > 0)
-    && Number.isFinite(item.grossRiskReward)
+    && typeof item.grossRiskReward === 'number' && Number.isFinite(item.grossRiskReward)
     && Array.isArray(item.blockers) && item.blockers.every((blocker) => typeof blocker === 'string');
 }
 
@@ -100,7 +101,7 @@ export async function opportunityRoutes(app: FastifyInstance) {
         datasetId: String(row.dataset_id),
         decision: {
           action: typeof decision?.decision === 'string' ? decision.decision : 'NO_TRADE',
-          confidence: Number.isFinite(decision?.confidence) ? Number(decision?.confidence) : 0,
+          confidence: typeof decision?.confidence === 'number' && Number.isFinite(decision.confidence) ? decision.confidence : 0,
           strategy: typeof decision?.strategy === 'string' ? decision.strategy : 'Market structure',
           explanation: typeof decision?.explanation === 'string' ? decision.explanation : '',
         },
