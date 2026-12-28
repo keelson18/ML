@@ -132,7 +132,7 @@ export class MarketIntelligenceScheduler {
               // Prediction learning is deliberately independent of signal publication:
               // BUY, SELL and NO_TRADE model observations all mature on their own horizon.
               const predictionOutcomes = await evaluatePredictionOutcomes({
-                symbol: job.symbol, timeframe: job.timeframe, candle: latest,
+                symbol: job.symbol, timeframe: job.timeframe, candles: closed,
                 provider: series.dataset.provider, datasetId: series.dataset.id,
               }).catch((error) => {
                 console.error(JSON.stringify({
