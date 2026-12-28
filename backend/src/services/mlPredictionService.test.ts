@@ -94,6 +94,25 @@ describe('ML prediction service', () => {
     expect(JSON.parse(String(request.body))).toMatchObject({ pair: 'UNTRAINEDX', timeframe: '4h', trainIfMissing: false });
   });
 
+  it('binds autonomous scanner inference to the exact closed-candle dataset', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({
+        ...(await prediction('BTCUSD', '1h')),
+        dataset_id: await fingerprintCandleDataset('BTCUSD', '1h', body.expectedCandles),
+      }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const first = await fetchExistingMLPrediction('BTCUSD', '1h', candles);
+    const second = await fetchExistingMLPrediction('BTCUSD', '1h', candles);
+    expect(first?.dataset_id).toBe(await fingerprintCandleDataset('BTCUSD', '1h', candles));
+    expect(second?.dataset_id).toBe(first?.dataset_id);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))).toMatchObject({
+      pair: 'BTCUSD', timeframe: '1h', trainIfMissing: false, expectedCandles: candles,
+    });
+  });
+
   it('requires a server-side key for autonomous service inference', async () => {
     config.mlServiceApiKey = '';
     await expect(fetchExistingMLPrediction('BTCUSD', '1h')).resolves.toBeUndefined();
