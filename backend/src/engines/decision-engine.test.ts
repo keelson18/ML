@@ -218,6 +218,7 @@ describe('master decision staged behavior', () => {
     if (result.result.decision !== 'BUY') throw new Error('Expected an actionable buy decision.');
     expect(result.result.netRiskReward).toBeLessThan(result.result.grossRiskReward);
     expect(result.result.estimatedRoundTripCostRate).toBeGreaterThan(0);
+    expect(result.result.estimatedRoundTripCostRate).toBeCloseTo(0.0017, 10); // 2 x fee + 1 x full spread + 2 x slippage.
     expect(result.result.targets).toEqual(plan.targets);
     expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(true);
   });
