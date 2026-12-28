@@ -228,6 +228,9 @@ export interface PaperTrade {
   slippage: number;
   entrySlippage: number;
   exitSlippage: number;
+  spread?: number;
+  entrySpread?: number;
+  exitSpread?: number;
   exitReason: string;
   executionVersion: string;
   engineVersions: Record<string, string>;
