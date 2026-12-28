@@ -81,8 +81,14 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
   const dataset = await source.load({ symbol, timeframe, startMs, endMs });
   const requiredHigher = requiredMtfTimeframes(timeframe);
   const higherDatasets: Record<string, Awaited<ReturnType<typeof source.load>>> = {};
+  // Load additional pre-range history for higher-timeframe indicator warm-up.
+  // The source is still the same 1m CSV, so every timeframe shares identical provenance.
+  const higherWarmupMs = 105 * 86_400_000;
   for (const higherTimeframe of requiredHigher) {
-    higherDatasets[higherTimeframe] = await source.load({ symbol, timeframe: higherTimeframe as Timeframe, startMs, endMs });
+    higherDatasets[higherTimeframe] = await source.load({
+      symbol, timeframe: higherTimeframe as Timeframe,
+      startMs: Math.max(0, startMs - higherWarmupMs), endMs, allowPartialStart: true,
+    });
   }
   const higherCandles = Object.fromEntries(Object.entries(higherDatasets).map(([higherTimeframe, higher]) => [higherTimeframe, higher.candles]));
   const featureSchema = requiredHigher.length ? MTF_FEATURE_SCHEMA_V1 : 'ohlcv-regime-18-v2';
