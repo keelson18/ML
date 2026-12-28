@@ -13,10 +13,26 @@ function flatCandles(count: number): MlCandle[] {
 }
 
 describe('ML feature engineering', () => {
-  it('exposes a stable, unique ordered feature contract for the current OHLCV model', () => {
-    expect(ML_FEATURE_NAMES).toHaveLength(14);
+  it('exposes a stable, unique ordered feature contract for the regime-aware OHLCV model', () => {
+    expect(ML_FEATURE_NAMES).toHaveLength(18);
     expect(new Set(ML_FEATURE_NAMES).size).toBe(ML_FEATURE_NAMES.length);
   });
+  it('adds finite causal regime features for trend, volatility and range context', () => {
+    const candles = Array.from({ length: 320 }, (_, index) => {
+      const close = 100 + index * 0.08 + Math.sin(index / 5) * 0.4;
+      const open = index ? 100 + (index - 1) * 0.08 + Math.sin((index - 1) / 5) * 0.4 : close;
+      return { time: index, open, close, high: Math.max(open, close) + 0.2, low: Math.min(open, close) - 0.2, volume: 10 + index % 4 };
+    });
+    const result = computeMlFeatures(candles, { includeUnlabeledTail: true });
+    const row = result.features.at(-1)!;
+    expect(row).toHaveLength(ML_FEATURE_NAMES.length);
+    expect(row.slice(-4).every(Number.isFinite)).toBe(true);
+    expect(row.at(-4)).toBe(1);
+    expect(row.at(-2)).toBeGreaterThan(0);
+    expect(row.at(-1)).toBeGreaterThanOrEqual(0);
+    expect(row.at(-1)).toBeLessThanOrEqual(1);
+  });
+
   it('uses neutral RSI when the warmup window has no gains or losses', () => {
     expect(computeRsi(Array(20).fill(100))[14]).toBe(50);
     expect(computeRsi(Array(20).fill(100)).every(Number.isFinite)).toBe(true);
