@@ -68,6 +68,7 @@ function compactHigherFeatures(candles: readonly MlCandle[]): Map<number, number
     const price = closes[i]!;
     const window = closes.slice(i - 19, i + 1);
     const mean = window.reduce((sum, value) => sum + value, 0) / 20;
+    const trendMean50 = closes.slice(i - 49, i + 1).reduce((sum, value) => sum + value, 0) / 50;
     const variance = window.reduce((sum, value) => sum + (value - mean) ** 2, 0) / 20;
     const previousVolume = candles[i - 1]!.volume;
     result.set(i, [
@@ -79,8 +80,8 @@ function compactHigherFeatures(candles: readonly MlCandle[]): Map<number, number
       (4 * Math.sqrt(variance)) / mean,
       candles[i]!.volume / (previousVolume || 1) - 1,
       atr[i]! / price,
-      Math.sign(price - mean),
-      Math.abs(price - mean) / (atr[i]! || price * 1e-8),
+      Math.sign(mean - trendMean50),
+      Math.abs(mean - trendMean50) / (atr[i]! || price * 1e-8),
       atr[i]! / (meanTrueRange50[i]! || atr[i]! || price * 1e-8),
       (price - Math.min(...candles.slice(i - 19, i + 1).map((item) => item.low))) /
         (Math.max(...candles.slice(i - 19, i + 1).map((item) => item.high)) - Math.min(...candles.slice(i - 19, i + 1).map((item) => item.low)) || price * 1e-8),
