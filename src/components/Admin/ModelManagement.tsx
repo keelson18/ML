@@ -68,7 +68,7 @@ export default function ModelManagement() {
     try {
       const [nextStatus, observed] = await Promise.all([
         fetchAdminMLModelStatus(symbol, timeframe),
-        mlApi.getVersions(),
+        mlApi.getVersions().catch(() => ({ versions: [] })),
       ]);
       setStatus(nextStatus);
       const unique = new Map<string, ModelRecord>();
