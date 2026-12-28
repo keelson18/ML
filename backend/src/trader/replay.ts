@@ -38,6 +38,7 @@ export interface ReplayExitLeg {
   quantity: number;
   fees: number;
   slippage: number;
+  spread: number;
   pnlAfterCosts: number;
   maeR: number | null;
   mfeR: number | null;
