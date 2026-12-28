@@ -26,7 +26,8 @@
     "test": "vitest run",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
-    "ml:train:markets": "tsx scripts/train-market-models.ts"
+    "ml:train:markets": "tsx scripts/train-market-models.ts",
+    "ml:backtest:csv": "tsx scripts/backtest-ml-csv.ts"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
@@ -79,5 +80,8 @@
       "esbuild"
     ]
   },
-  "workspaces": [".", "backend"]
+  "workspaces": [
+    ".",
+    "backend"
+  ]
 }
