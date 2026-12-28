@@ -125,12 +125,12 @@ export async function fetchExistingMLPrediction(
   const datasetFingerprint = expectedCandles
     ? await fingerprintCandleDataset(pair, timeframe, expectedCandles)
     : 'latest';
-  const cacheKey = `${modelKey}:${datasetFingerprint}`;
-  const cached = existingPredictionCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) return cached.prediction;
+  const cached = existingPredictionCache.get(modelKey);
+  const cacheMatchesDataset = !expectedCandles || cached?.prediction.dataset_id === datasetFingerprint;
+  if (cached && cacheMatchesDataset && cached.expiresAt > Date.now()) return cached.prediction;
   try {
     const prediction = await requestPrediction(pair, timeframe, undefined, false, expectedCandles);
-    existingPredictionCache.set(cacheKey, { prediction, expiresAt: Date.now() + EXISTING_PREDICTION_CACHE_MS });
+    existingPredictionCache.set(modelKey, { prediction, expiresAt: Date.now() + EXISTING_PREDICTION_CACHE_MS });
     return prediction;
   } catch (error) {
     if (error instanceof MLPredictionServiceError && error.status === 404) {
