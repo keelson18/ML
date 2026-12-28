@@ -430,7 +430,7 @@ export async function manageOpenPositions(accountId: string, symbol: string, can
         : candidate) };
       for (const exit of managed.exits) {
         const result = reducePaperPosition(account, position.id, exit.quantity, exit.price, executionCosts.feeRatePerSide,
-          'paper-simulator-1.0.0', `trade-${Date.now()}-${closedTrades.length}`, new Date(candle.time * 1000).toISOString(), exit.reason, candle, executionCosts.slippageRatePerSide);
+          'paper-simulator-1.0.0', `trade-${Date.now()}-${closedTrades.length}`, new Date(candle.time * 1000).toISOString(), exit.reason, candle, executionCosts.slippageRatePerSide, resolveSpreadRate(symbol, candle.close).spreadRate);
         if ('trade' in result) {
           account = recordPaperTrade(result.account, result.trade, timeframe, candle);
           closedTrades.push(result.trade);
