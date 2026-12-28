@@ -53,8 +53,8 @@ export async function evaluatePredictionOutcomes(input: {
     }
 
     const originIndex = orderedCandles.findIndex((candle) => candle.time === dataEnd);
-    if (originIndex < 0) {
-      if (prediction.provider === input.provider && dataEnd >= orderedCandles[0]!.time) continue;
+    if (prediction.provider !== input.provider || originIndex < 0) {
+      if (prediction.provider === input.provider && originIndex < 0 && dataEnd >= orderedCandles[0]!.time) continue;
       const { error: outcomeError } = await client.from('ml_prediction_outcomes').upsert({
         prediction_id: prediction.id,
         evaluation_status: 'missed_data',
