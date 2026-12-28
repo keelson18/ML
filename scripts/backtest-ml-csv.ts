@@ -38,8 +38,12 @@ function rate(args: Record<string, string>, name: string): number {
   return value;
 }
 function regime(features: number[]): string {
-  const trend = features[15]! >= 0.5 ? (features[14]! > 0 ? 'trend-up' : 'trend-down') : 'range';
-  return trend + (features[16]! >= 1.5 ? '-high-volatility' : '-normal-volatility');
+  // Match the production trainer's regime grouping: direction plus volatility,
+  // with no additional strength threshold that would change sample weighting.
+  const direction = features[14]!;
+  const trend = direction > 0 ? 'bullish' : direction < 0 ? 'bearish' : 'ranging';
+  const volatility = features[16]! >= 1.5 ? 'high-volatility' : 'normal-volatility';
+  return `${trend}:${volatility}`;
 }
 function argmax(values: readonly number[]): 0 | 1 | 2 {
   let best: 0 | 1 | 2 = 0;
