@@ -82,7 +82,7 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
   const source = new CsvHistoricalDataSource(paired
     ? { symbol, timeframe: '1m', timezone: args.timezone, bid: bidFile, ask: askFile }
     : { symbol, timeframe: '1m', timezone: args.timezone, single: file, singleSide: 'mid' });
-  const dataset = await source.load({ symbol, timeframe, startMs, endMs });
+  const dataset = await source.load({ symbol, timeframe, startMs, endMs, allowPartialStart: true, allowPartialEnd: true });
   const requiredHigher = requiredMtfTimeframes(timeframe);
   const higherDatasets: Record<string, Awaited<ReturnType<typeof source.load>>> = {};
   // Load additional pre-range history for higher-timeframe indicator warm-up.
@@ -91,7 +91,7 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
   for (const higherTimeframe of requiredHigher) {
     higherDatasets[higherTimeframe] = await source.load({
       symbol, timeframe: higherTimeframe as Timeframe,
-      startMs: Math.max(0, startMs - higherWarmupMs), endMs, allowPartialStart: true,
+      startMs: Math.max(0, startMs - higherWarmupMs), endMs, allowPartialStart: true, allowPartialEnd: true,
     });
   }
   const higherCandles = Object.fromEntries(Object.entries(higherDatasets).map(([higherTimeframe, higher]) => [higherTimeframe, higher.candles]));
