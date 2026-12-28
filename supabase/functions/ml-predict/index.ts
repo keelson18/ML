@@ -195,6 +195,8 @@ interface ModelMetrics {
   momentumBaselineAccuracy: number;
   noEdge: boolean;
   baselineComparison: PairedBaselineComparison;
+  brierScore?: number;
+  logLoss?: number;
 }
 
 interface StoredModelArtifact {
@@ -237,14 +239,22 @@ function numberArray(value: unknown): number[] | undefined {
   return Array.isArray(value) && value.every((item) => typeof item === 'number' && Number.isFinite(item)) ? value : undefined;
 }
 
-function storedMetrics(value: unknown): { accuracy: number; f1: number; samples: number } | undefined {
+function storedMetrics(value: unknown): { accuracy: number; f1: number; samples: number; brierScore?: number; logLoss?: number } | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const metrics = value as Record<string, unknown>;
   if (typeof metrics.accuracy !== 'number' || !Number.isFinite(metrics.accuracy)
     || typeof metrics.f1 !== 'number' || !Number.isFinite(metrics.f1)
     || metrics.accuracy < 0 || metrics.accuracy > 1 || metrics.f1 < 0 || metrics.f1 > 1
-    || typeof metrics.samples !== 'number' || !Number.isInteger(metrics.samples) || metrics.samples <= 0) return undefined;
-  return { accuracy: metrics.accuracy, f1: metrics.f1, samples: metrics.samples };
+    || typeof metrics.samples !== 'number' || !Number.isInteger(metrics.samples) || metrics.samples <= 0
+    || (metrics.brierScore !== undefined && (typeof metrics.brierScore !== 'number' || !Number.isFinite(metrics.brierScore) || metrics.brierScore < 0 || metrics.brierScore > 2))
+    || (metrics.logLoss !== undefined && (typeof metrics.logLoss !== 'number' || !Number.isFinite(metrics.logLoss) || metrics.logLoss < 0))) return undefined;
+  return {
+    accuracy: metrics.accuracy,
+    f1: metrics.f1,
+    samples: metrics.samples,
+    ...(typeof metrics.brierScore === 'number' ? { brierScore: metrics.brierScore } : {}),
+    ...(typeof metrics.logLoss === 'number' ? { logLoss: metrics.logLoss } : {}),
+  };
 }
 
 function storedBaselineComparison(value: unknown): PairedBaselineComparison | undefined {
@@ -347,6 +357,8 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     accuracy: test.accuracy, f1: test.f1, samples: test.samples,
     trainAccuracy: train.accuracy, trainF1: train.f1, trainSamples: train.samples,
     momentumBaselineAccuracy: baseline, noEdge: row.no_edge, baselineComparison,
+    ...(test.brierScore !== undefined ? { brierScore: test.brierScore } : {}),
+    ...(test.logLoss !== undefined ? { logLoss: test.logLoss } : {}),
   };
   return {
     weights, mean, std, bias, metrics, returnCalibration: calibration,
