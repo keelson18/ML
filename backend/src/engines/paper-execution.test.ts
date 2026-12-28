@@ -65,6 +65,14 @@ describe('paper order execution validation', () => {
     expect(state.positions).toHaveLength(0);
   });
 
+  it('applies half the full spread adversely on entry and records it separately from slippage', () => {
+    const result = simulatePaperOrder(account({ cash: 1_000 }), order({ feeRate: 0, slippageRate: 0, spreadRate: 0.02 }));
+    expect(result).toMatchObject({ accepted: true, fillPrice: 101, fee: 0 });
+    if (!result.accepted) throw new Error(result.reason);
+    expect(result.account.positions[0]).toMatchObject({ entryPrice: 101, entrySlippage: 0, entrySpread: 2 });
+    expect(result.account.cash).toBeCloseTo(798);
+  });
+
   it('fills at the requested price with zero execution costs', () => {
     const result = simulatePaperOrder(account(), order({ feeRate: 0, slippageRate: 0 }));
 
@@ -115,6 +123,23 @@ describe('paper position reductions and closes', () => {
     expect(result.account.positions[0]).toMatchObject({ quantity: 1.5, status: 'open' });
     expect(result.account.positions[0]?.entryFee).toBeCloseTo(1.515);
     expect(result.account.trades).toHaveLength(1);
+  });
+
+  it('applies exit half-spread separately from exit slippage and allocates entry spread proportionally', () => {
+    const position = { ...openPosition, entrySpread: 2.02 };
+    const state = account({ cash: 500, positions: [position] });
+    const result = reducePaperPosition(state, position.id, 0.5, 110, 0, 'test-1', 'spread-close',
+      '2026-01-01T01:00:00.000Z', 'partial', undefined, 0.01, 0.02);
+    if ('error' in result) throw new Error(result.error);
+    expect(result.trade.exitPrice).toBeCloseTo(107.811);
+    expect(result.trade.entrySlippage).toBeCloseTo(0.5);
+    expect(result.trade.exitSlippage).toBeCloseTo(0.55);
+    expect(result.trade.entrySpread).toBeCloseTo(0.505);
+    expect(result.trade.exitSpread).toBeCloseTo(0.5445);
+    expect(result.trade.spread).toBeCloseTo(1.0495);
+    expect(result.trade.slippage).toBeCloseTo(1.05);
+    expect(result.trade.realizedPnl).toBeCloseTo(2.361445);
+    expect(result.account.positions[0]?.entrySpread).toBeCloseTo(1.515);
   });
 
   it('closes no more than the remaining position quantity and records the ledger trade', () => {
