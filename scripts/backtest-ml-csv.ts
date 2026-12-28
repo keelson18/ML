@@ -1,5 +1,5 @@
 /**
- * Offline, reproducible ML walk-forward backtest from a local 1-minute MID-price CSV.
+ * Offline, reproducible ML walk-forward backtest from a local 1-minute MID or paired BID/ASK CSV.
  * No network calls, database writes, live orders, or model promotion occur.
  *
  * Example:
@@ -24,7 +24,7 @@ function parseArgs(values: string[]): Record<string, string> {
     if (!match || result[match[1]!]) throw new Error('Use unique --name=value options.');
     result[match[1]!] = match[2]!;
   }
-  const allowed = new Set(['symbol','timeframe','timezone','start','end','file','side','fee-per-side','spread-round-trip','slippage-per-side','minimum-move-atr','epochs']);
+  const allowed = new Set(['symbol','timeframe','timezone','start','end','file','bid-file','ask-file','side','fee-per-side','spread-round-trip','slippage-per-side','minimum-move-atr','epochs']);
   if (Object.keys(result).some((key) => !allowed.has(key))) throw new Error('Unknown backtest option.');
   return result;
 }
@@ -49,9 +49,11 @@ function pick<T>(values: T[], indices: number[]): T[] { return indices.map((inde
 export async function runHistoricalCsvBacktest(args: Record<string, string>) {
   const symbol = args.symbol?.toUpperCase();
   const timeframe = args.timeframe as Timeframe;
+  const paired = args.side === 'bid-ask' && Boolean(args['bid-file']) && Boolean(args['ask-file']) && !args.file;
+  const singleMid = args.side === 'mid' && Boolean(args.file) && !args['bid-file'] && !args['ask-file'];
   if (!symbol || !['1m','5m','1d'].includes(timeframe)
-    || !args.timezone || !args.start || !args.end || !args.file || args.side !== 'mid') {
-    throw new Error('Specify --symbol, --timeframe=1m|5m|1d (the base-feature model contract), --timezone, --start, --end, --file and --side=mid.');
+    || !args.timezone || !args.start || !args.end || (!paired && !singleMid)) {
+    throw new Error('Specify symbol, timeframe, timezone, start/end and either --file with --side=mid or --bid-file/--ask-file with --side=bid-ask.');
   }
   const startMs = Date.parse(args.start);
   const endMs = Date.parse(args.end);
@@ -68,9 +70,15 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
   }
 
   const file: CsvSideFile = { open: () => createReadStream(args.file!) };
-  const source = new CsvHistoricalDataSource({ symbol, timeframe: '1m', timezone: args.timezone, single: file, singleSide: 'mid' });
+  const bidFile: CsvSideFile = { open: () => createReadStream(args['bid-file']!) };
+  const askFile: CsvSideFile = { open: () => createReadStream(args['ask-file']!) };
+  const source = new CsvHistoricalDataSource(paired
+    ? { symbol, timeframe: '1m', timezone: args.timezone, bid: bidFile, ask: askFile }
+    : { symbol, timeframe: '1m', timezone: args.timezone, single: file, singleSide: 'mid' });
   const dataset = await source.load({ symbol, timeframe, startMs, endMs });
-  if (dataset.priceSide !== 'mid') throw new Error('Backtest requires an explicitly declared MID-price CSV.');
+  if (dataset.priceSide !== 'mid' && dataset.priceSide !== 'bid-ask') throw new Error('Backtest requires explicitly declared MID or paired BID/ASK prices.');
+  if (paired && (!dataset.bidCandles || !dataset.askCandles)) throw new Error('Paired BID/ASK source did not return both executable quote series.');
+  const executionCosts = paired ? { ...costs, spreadRateRoundTrip: 0 } : costs;
   const built = computeMlFeatures(dataset.candles, { predictionHorizon: 5, minimumMoveAtr });
   if (!built.valid || built.features.length !== built.labels.length) throw new Error('Not enough valid history to build the versioned ML feature set.');
   const rows = built.sampleIndices.map((_, index) => index).filter((index) => built.labels[index] !== null);
@@ -85,6 +93,8 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
     labels: [] as number[],
     probabilities: [] as Array<[number, number, number]>,
     forwardReturns: [] as number[],
+    buyForwardReturns: [] as number[],
+    sellForwardReturns: [] as number[],
     regimes: [] as string[],
     majorityPredictions: [] as number[],
     momentumPredictions: [] as number[],
@@ -127,10 +137,22 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
       if (!entry || !exit || entry.open <= 0) throw new Error('A test signal has no complete next-open execution window.');
       return (exit.close - entry.open) / entry.open;
     });
+    const buyReturns = testIndices.map((sampleIndex) => {
+      const entry = paired ? dataset.askCandles![sampleIndex + 1] : dataset.candles[sampleIndex + 1];
+      const exit = paired ? dataset.bidCandles![sampleIndex + 5] : dataset.candles[sampleIndex + 5];
+      if (!entry || !exit || entry.open <= 0) throw new Error('A BUY signal has no complete executable quote window.');
+      return (exit.close - entry.open) / entry.open;
+    });
+    const sellReturns = testIndices.map((sampleIndex) => {
+      const entry = paired ? dataset.bidCandles![sampleIndex + 1] : dataset.candles[sampleIndex + 1];
+      const exit = paired ? dataset.askCandles![sampleIndex + 5] : dataset.candles[sampleIndex + 5];
+      if (!entry || !exit || entry.open <= 0) throw new Error('A SELL signal has no complete executable quote window.');
+      return (entry.open - exit.close) / entry.open;
+    });
     const testRegimes = pick(built.features, testRows).map(regime);
     const classification = predictionMetrics(predictions, testLabels);
     const probability = probabilityMetrics(testProbabilities, testLabels);
-    const mlBacktest = runHistoricalBacktest({ predictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs });
+    const mlBacktest = runHistoricalBacktest({ predictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs: executionCosts, ...(paired ? { directionalForwardReturns: { buy: buyReturns, sell: sellReturns } } : {}) });
     const majorityBacktest = runHistoricalBacktest({ predictions: majorityPredictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs });
     const momentumBacktest = runHistoricalBacktest({ predictions: momentumPredictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs });
 
@@ -139,6 +161,8 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
     outOfSample.labels.push(...testLabels);
     outOfSample.probabilities.push(...testProbabilities);
     outOfSample.forwardReturns.push(...testReturns);
+    outOfSample.buyForwardReturns.push(...buyReturns);
+    outOfSample.sellForwardReturns.push(...sellReturns);
     outOfSample.regimes.push(...testRegimes);
     outOfSample.majorityPredictions.push(...majorityPredictions);
     outOfSample.momentumPredictions.push(...momentumPredictions);
@@ -158,17 +182,18 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
   const probability = probabilityMetrics(outOfSample.probabilities, outOfSample.labels);
   const majorityComparison = compareMulticlassWithBaseline(outOfSample.predictions, outOfSample.majorityPredictions, outOfSample.labels);
   const momentumComparison = compareMulticlassWithBaseline(outOfSample.predictions, outOfSample.momentumPredictions, outOfSample.labels);
-  const mlBacktest = runHistoricalBacktest({ predictions: outOfSample.predictions, forwardReturns: outOfSample.forwardReturns, regimes: outOfSample.regimes, sampleIndices: outOfSample.indices, horizonBars: 5, costs });
-  const majorityBacktest = runHistoricalBacktest({ predictions: outOfSample.majorityPredictions, forwardReturns: outOfSample.forwardReturns, regimes: outOfSample.regimes, sampleIndices: outOfSample.indices, horizonBars: 5, costs });
-  const momentumBacktest = runHistoricalBacktest({ predictions: outOfSample.momentumPredictions, forwardReturns: outOfSample.forwardReturns, regimes: outOfSample.regimes, sampleIndices: outOfSample.indices, horizonBars: 5, costs });
+  const directional = paired ? { directionalForwardReturns: { buy: outOfSample.buyForwardReturns, sell: outOfSample.sellForwardReturns } } : {};
+  const mlBacktest = runHistoricalBacktest({ predictions: outOfSample.predictions, forwardReturns: outOfSample.forwardReturns, regimes: outOfSample.regimes, sampleIndices: outOfSample.indices, horizonBars: 5, costs: executionCosts, ...directional });
+  const majorityBacktest = runHistoricalBacktest({ predictions: outOfSample.majorityPredictions, forwardReturns: outOfSample.forwardReturns, regimes: outOfSample.regimes, sampleIndices: outOfSample.indices, horizonBars: 5, costs: executionCosts, ...directional });
+  const momentumBacktest = runHistoricalBacktest({ predictions: outOfSample.momentumPredictions, forwardReturns: outOfSample.forwardReturns, regimes: outOfSample.regimes, sampleIndices: outOfSample.indices, horizonBars: 5, costs: executionCosts, ...directional });
 
   return {
     status: 'offline-historical-backtest-complete',
     warning: 'Research result only. Not a live-trading recommendation, model approval, or guarantee of future performance.',
     instrument: { symbol, timeframe, provider: dataset.provider, priceSide: dataset.priceSide, spreadMode: dataset.spreadMode },
     dataset: { id: dataset.datasetId, sha256: dataset.dataHash, bars: dataset.coverage.bars, start: dataset.coverage.start, end: dataset.coverage.end, quality: dataset.quality },
-    methodology: { horizonBars: 5, execution: 'signal after candle close; enter next candle open; exit horizon candle close', featureSchema: 'ohlcv-regime-18-v2', split: '4-fold expanding-window purged walk-forward', folds: foldReports, outOfSampleTestSamples: outOfSample.labels.length, epochs, minimumMoveAtr },
-    executionCosts: { ...costs, roundTripRate: costs.feeRatePerSide * 2 + costs.spreadRateRoundTrip + costs.slippageRatePerSide * 2 },
+    methodology: { horizonBars: 5, execution: paired ? 'signal after midpoint feature candle close; BUY enters ask next open/exits bid horizon close; SELL enters bid next open/exits ask horizon close' : 'signal after candle close; enter next candle open; exit horizon candle close', featureSchema: 'ohlcv-regime-18-v2', split: '4-fold expanding-window purged walk-forward', folds: foldReports, outOfSampleTestSamples: outOfSample.labels.length, epochs, minimumMoveAtr },
+    executionCosts: { ...executionCosts, spreadTreatment: paired ? 'measured-from-paired-bid-ask; spreadRateRoundTrip forced to zero to prevent double counting' : 'explicit-assumption', roundTripRate: executionCosts.feeRatePerSide * 2 + executionCosts.spreadRateRoundTrip + executionCosts.slippageRatePerSide * 2 },
     ml: { classification, probability, majorityComparison, momentumComparison, backtest: mlBacktest },
     baselines: { majorityBacktest, momentumBacktest },
     promotionEligible: false,
