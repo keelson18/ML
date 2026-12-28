@@ -1,6 +1,6 @@
 import type { Candle, Timeframe } from '../../../src/lib/types';
 import { getSupabaseClient } from '../db';
-import { classifyMlOutcome, multiclassBrierScore } from '../../../shared/ml-outcomes';
+import { classifyMlOutcome, classifyMlPredictionError, multiclassBrierScore } from '../../../shared/ml-outcomes';
 
 interface PendingPrediction {
   id: string;
@@ -81,6 +81,7 @@ export async function evaluatePredictionOutcomes(input: {
       actual_return_pct: actualReturnPct,
       actual_class: actualClass,
       class_correct: prediction.predicted_class === actualClass,
+      error_category: classifyMlPredictionError(prediction.predicted_class, actualClass),
       brier_score: brierScore,
     }, { onConflict: 'prediction_id', ignoreDuplicates: true });
     if (outcomeError) throw new Error('ML prediction outcome could not be persisted.');
