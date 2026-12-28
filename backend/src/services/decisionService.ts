@@ -8,6 +8,15 @@ import type { TradePlan } from '../trader/types';
 import { traderConfig } from '../trader/config';
 import { getMarket } from '../../../src/lib/markets';
 
+export function resolveSymbolSpreadRate(input: { absoluteSpread?: number; fractionalSpread?: number; referencePrice?: number }): number | undefined {
+  if (input.absoluteSpread !== undefined) {
+    if (!Number.isFinite(input.absoluteSpread) || input.absoluteSpread < 0 || !Number.isFinite(input.referencePrice) || !input.referencePrice || input.referencePrice <= 0) return undefined;
+    return input.absoluteSpread / input.referencePrice;
+  }
+  if (input.fractionalSpread !== undefined && Number.isFinite(input.fractionalSpread) && input.fractionalSpread >= 0 && input.fractionalSpread <= 1) return input.fractionalSpread;
+  return undefined;
+}
+
 export interface AnalyzeInput {
   symbol: string;
   timeframe: Timeframe;
@@ -27,14 +36,15 @@ async function buildContext(input: AnalyzeInput): Promise<DecisionEngineContext>
   const latest = input.candles[input.candles.length - 1];
   const supportedTrigger = input.plan && (input.plan.trigger.kind === 'close_above_level' || input.plan.trigger.kind === 'close_below_level')
     ? { kind: input.plan.trigger.kind, level: input.plan.trigger.level } as const : undefined;
+  const spreadRateRoundTrip = resolveSymbolSpreadRate({ absoluteSpread: traderConfig.SPREAD_VALUES_JSON[input.symbol], fractionalSpread: traderConfig.SPREAD_RATES_JSON[input.symbol], referencePrice: latest?.close });
   return {
     inputContextId: input.inputContextId ?? `${input.symbol}:${input.timeframe}:${latest?.time ?? Date.now()}`,
     symbol: input.symbol,
     timeframe: input.timeframe,
     candles: input.candles,
-    assumptions: resolveDecisionAssumptions(traderConfig.MIN_RR, traderConfig.SPREAD_RATES_JSON[input.symbol] === undefined ? undefined : {
+    assumptions: resolveDecisionAssumptions(traderConfig.MIN_RR, spreadRateRoundTrip === undefined ? undefined : {
       feeRatePerSide: traderConfig.FEE_RATE,
-      spreadRateRoundTrip: traderConfig.SPREAD_RATES_JSON[input.symbol]!,
+      spreadRateRoundTrip,
       slippageRatePerSide: traderConfig.SLIPPAGE_RATE,
     }),
     candlesByTimeframe: input.candlesByTimeframe,
