@@ -203,6 +203,8 @@ export async function advanceStoredTradePlans(input: {
         if (!session.allowed) return { approved: false, quantity: 0, reason: session.reason };
         if (!traderConfig.ALLOWED_GRADES.includes(plan.grade) || !traderConfig.ALLOWED_SETUP_TYPES.includes(plan.setupType)) return { approved: false, quantity: 0, reason: 'Setup grade or type is not enabled.' };
         if (!isShadow && !promotedSetups.has(plan.setupType)) return { approved: false, quantity: 0, reason: 'Setup has not passed the server-validated research promotion gate.' };
+        const spreadAssumption = resolveSpreadRate(plan.symbol, input.candle.close);
+        if (!spreadAssumption.configured) return { approved: false, quantity: 0, reason: `Spread assumption is missing for ${plan.symbol}; paper entry is blocked.` };
         const target = plan.targets[0]?.price;
         const stopDistance = entryPrice - plan.invalidation;
         if (!target || stopDistance <= 0 || (target - entryPrice) / stopDistance < Math.max(traderConfig.MIN_RR, plan.minRR)) return { approved: false, quantity: 0, reason: 'Plan risk/reward is below the configured minimum.' };
