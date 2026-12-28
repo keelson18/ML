@@ -153,8 +153,8 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
     const classification = predictionMetrics(predictions, testLabels);
     const probability = probabilityMetrics(testProbabilities, testLabels);
     const mlBacktest = runHistoricalBacktest({ predictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs: executionCosts, ...(paired ? { directionalForwardReturns: { buy: buyReturns, sell: sellReturns } } : {}) });
-    const majorityBacktest = runHistoricalBacktest({ predictions: majorityPredictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs });
-    const momentumBacktest = runHistoricalBacktest({ predictions: momentumPredictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs });
+    const majorityBacktest = runHistoricalBacktest({ predictions: majorityPredictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs: executionCosts, ...(paired ? { directionalForwardReturns: { buy: buyReturns, sell: sellReturns } } : {}) });
+    const momentumBacktest = runHistoricalBacktest({ predictions: momentumPredictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs: executionCosts, ...(paired ? { directionalForwardReturns: { buy: buyReturns, sell: sellReturns } } : {}) });
 
     outOfSample.indices.push(...testIndices);
     outOfSample.predictions.push(...predictions);
