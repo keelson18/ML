@@ -613,10 +613,14 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: 'Prediction outcome lineage is incomplete.' }, 503, headers);
       }
       const dataEndIndex = candleIndex(timeframe as Timeframe, predictionCandle.time);
-      const atr14Pct = Number(featureSnapshot.atr14Pct);
-      const neutralThresholdPct = Number.isFinite(atr14Pct) && atr14Pct > 0
-        ? atr14Pct * labelAtrMultiple() * 100
-        : 0;
+      // Match the exact label threshold used during training: minimumMoveAtr ×
+      // the prediction candle's true range, divided by its close.
+      const predictionTrueRange = Math.max(
+        predictionCandle.high - predictionCandle.low,
+        Math.abs(predictionCandle.high - predictionCandle.close),
+        Math.abs(predictionCandle.low - predictionCandle.close),
+      );
+      const neutralThresholdPct = predictionTrueRange / predictionCandle.close * labelAtrMultiple() * 100;
       const observationKey = [pair, timeframe, predictionCandle.time, modelState.version, datasetId].join(':');
       const { error: observationError } = await supabase.from('ml_prediction_observations').upsert({
         observation_key: observationKey,
