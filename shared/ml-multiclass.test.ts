@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { labelThreeClass } from './ml-features';
-import { applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, softmax, trainSoftmax } from './ml-multiclass';
+import { applyTemperatureScaling, fitTemperatureScaling, groupedPredictionMetrics, predictSoftmax, predictionMetrics, probabilityMetrics, softmax, trainSoftmax } from './ml-multiclass';
 
 describe('versioned three-class prediction foundation', () => {
   it('retains SELL, neutral and BUY outcomes at the threshold boundaries', () => {
@@ -23,6 +23,29 @@ describe('versioned three-class prediction foundation', () => {
     expect(() => trainSoftmax(x, [0, 0, 0, 0, 2, 2])).toThrow('All three classes');
   });
 
+
+  it('balances regime contributions using only the supplied training groups', () => {
+    const features = [[0], [1], [2], [3], [4], [5]];
+    const labels = [0, 0, 1, 1, 2, 2];
+    const groups = ['trend', 'trend', 'trend', 'range', 'range', 'range'];
+    const model = trainSoftmax(features, labels, 20, 0.05, 'test-regime-schema', groups);
+    expect(model.classCounts).toEqual([2, 2, 2]);
+    expect(model.weights.flat().every(Number.isFinite)).toBe(true);
+    expect(() => trainSoftmax(features, labels, 20, 0.05, 'test-regime-schema', ['trend'])).toThrow(/matching the training rows/);
+  });
+
+  it('reports classification and probability quality separately for each market regime', () => {
+    const metrics = groupedPredictionMetrics(
+      ['bullish:normal', 'bullish:normal', 'ranging:high-vol', 'ranging:high-vol'],
+      [2, 1, 0, 1],
+      [[0.05, 0.05, 0.9], [0.1, 0.8, 0.1], [0.8, 0.1, 0.1], [0.1, 0.8, 0.1]],
+      [2, 1, 0, 2],
+    );
+    expect(metrics['bullish:normal']).toMatchObject({ samples: 2, accuracy: 1 });
+    expect(metrics['ranging:high-vol']?.samples).toBe(2);
+    expect(metrics['ranging:high-vol']?.brierScore).toBeGreaterThan(0);
+    expect(() => groupedPredictionMetrics(['trend'], [2, 1], [[0.1, 0.1, 0.8], [0.1, 0.8, 0.1]], [2, 1])).toThrow(/matching non-empty/);
+  });
 
   it('binds model artifacts to the feature schema used during training', () => {
     const model = trainSoftmax([[-2, 0], [-1, 0], [0, 1], [0.2, 1], [1, 2], [2, 2]], [0, 0, 1, 1, 2, 2], 100, 0.1, 'ohlcv-mtf-compact-v1');
