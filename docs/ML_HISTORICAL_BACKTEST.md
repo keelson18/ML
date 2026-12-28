@@ -32,12 +32,12 @@ All cost values are required fractions, not percentages. For example, `0.001` me
 
 1. The CSV loader aggregates complete 1-minute bars into the requested timeframe and rejects partial date coverage.
 2. The feature builder uses the current versioned 18-feature base schema. Features at each sample use only current and previous candles.
-3. Samples are split chronologically into 70% training, 15% validation and 15% test. Forward-label windows are purged at train/validation/test boundaries.
-4. Softmax weights and regime/class sample weights are fitted on the training partition only.
-5. Temperature calibration is fitted on validation predictions only. The final test partition is not used to tune the model.
-6. The test report compares ML predictions against a training-only majority-class baseline and a previous-candle momentum baseline.
+3. Four expanding-window walk-forward folds are built: the initial training window is 50% of history, each validation window is 10%, and each fold tests the next 10%. The training window expands after each fold; validation/test forward-label windows are purged at their boundaries. Test windows are disjoint.
+4. A new softmax model and regime/class sample weights are fitted from that fold's training partition only.
+5. Temperature calibration is fitted on that fold's validation predictions only. Its test partition is never used to tune the model.
+6. Each fold compares ML predictions against a majority-class baseline learned only from that fold's training labels and a previous-candle momentum baseline. Aggregate out-of-sample metrics combine the disjoint fold test windows.
 7. The trade simulator takes BUY/SELL signals only, holds each position for the fixed five-candle prediction horizon, ignores new signals while a position is open, compounds sequential trade returns, and deducts round-trip costs on every trade.
-8. It reports overall results and held-out results grouped by entry-time regime.
+8. It reports fold-level and combined held-out results, including performance grouped by entry-time regime.
 
 ## Interpretation and limitations
 
