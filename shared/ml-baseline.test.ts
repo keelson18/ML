@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calibratedExpectedMove, calibrateExpectedReturns, classificationMetrics, compareMulticlassWithBaseline, compareWithBaseline, momentumBaselineAccuracy, purgedChronologicalSplit } from './ml-baseline';
+import { calibratedExpectedMove, calibrateExpectedReturns, classificationMetrics, compareMulticlassWithBaseline, compareWithBaseline, majorityClassPrediction, momentumBaselineAccuracy, purgedChronologicalSplit } from './ml-baseline';
 
 describe('ML held-out benchmark metrics', () => {
   it('scores the previous-candle momentum baseline against the same labels', () => {
@@ -22,6 +22,14 @@ describe('ML held-out benchmark metrics', () => {
     const inconclusiveModel = labels.map((_, index) => index < 11 ? 1 : index < 20 ? 0 : 1);
     const inconclusiveBaseline = labels.map((_, index) => index < 11 ? 0 : index < 20 ? 1 : 1);
     expect(compareWithBaseline(inconclusiveModel, inconclusiveBaseline, labels).beatsBaseline).toBe(false);
+  });
+
+  it('builds a majority-class baseline from training labels only with deterministic ties', () => {
+    expect(majorityClassPrediction([0, 1, 1, 2, 1])).toBe(1);
+    expect(majorityClassPrediction([0, 0, 1, 1, 2])).toBe(1);
+    expect(majorityClassPrediction([2, 2, 0])).toBe(2);
+    expect(() => majorityClassPrediction([])).toThrow(/non-empty/);
+    expect(() => majorityClassPrediction([0, 3])).toThrow(/SELL\/NO_TRADE\/BUY/);
   });
 
   it('benchmarks three-class BUY, SELL and NO_TRADE predictions with a Wilson lower bound', () => {
