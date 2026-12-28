@@ -17,11 +17,11 @@ vi.mock('../db', () => ({
         not(...args: unknown[]) { dbState.calls.push({ method: 'not', args }); return this; },
         gte(...args: unknown[]) { dbState.calls.push({ method: 'gte', args }); return this; },
         order(...args: unknown[]) { dbState.calls.push({ method: 'order', args }); return this; },
-        limit(...args: unknown[]) {
-          dbState.calls.push({ method: 'limit', args });
-          return Promise.resolve({ data: dbState.rows, error: dbState.error });
-        },
+        limit(...args: unknown[]) { dbState.calls.push({ method: 'limit', args }); return this; },
         eq(...args: unknown[]) { dbState.calls.push({ method: 'eq', args }); return this; },
+        then(resolve: (value: { data: Array<Record<string, unknown>>; error: typeof dbState.error }) => unknown, reject: (reason: unknown) => unknown) {
+          return Promise.resolve({ data: dbState.rows, error: dbState.error }).then(resolve, reject);
+        },
       };
       return builder;
     },
