@@ -1,13 +1,14 @@
 import type { Candle, Timeframe } from '../../../src/lib/types';
 import { candleIndex } from '../../../src/lib/candle-clock';
 import { getSupabaseClient } from '../db';
-import { classifyMlOutcome, multiclassBrierScore, type MlOutcomeClass } from '../../../shared/ml-outcomes';
+import { classifyMlOutcome, multiclassBrierScore } from '../../../shared/ml-outcomes';
 
 interface PendingPrediction {
   id: string;
   target_candle_index: number;
   reference_price: number;
   neutral_threshold_pct: number;
+  predicted_class: 'BUY' | 'SELL' | 'NO_TRADE';
   probabilities: { buy: number; sell: number; no_trade: number };
 }
 
@@ -25,7 +26,7 @@ export async function evaluatePredictionOutcomes(input: {
   const client = getSupabaseClient();
   const currentIndex = candleIndex(input.timeframe, input.candle.time);
   const { data: pending, error: pendingError } = await client.from('ml_prediction_observations')
-    .select('id,target_candle_index,reference_price,neutral_threshold_pct,probabilities')
+    .select('id,target_candle_index,reference_price,neutral_threshold_pct,predicted_class,probabilities')
     .eq('symbol', input.symbol)
     .eq('timeframe', input.timeframe)
     .eq('status', 'pending')
@@ -63,14 +64,6 @@ export async function evaluatePredictionOutcomes(input: {
     const actualClass = classifyMlOutcome(actualReturnPct, thresholdPct);
     const probabilities = prediction.probabilities;
     const brierScore = multiclassBrierScore(probabilities, actualClass);
-    const predictedClass = (() => {
-      const buy = Number(probabilities.buy);
-      const sell = Number(probabilities.sell);
-      const noTrade = Number(probabilities.no_trade);
-      if (![buy, sell, noTrade].every(Number.isFinite)) throw new Error('Stored ML prediction probabilities are invalid.');
-      return buy >= sell && buy >= noTrade ? 'BUY'
-        : sell >= noTrade ? 'SELL' : 'NO_TRADE';
-    })();
     const { error: outcomeError } = await client.from('ml_prediction_outcomes').upsert({
       prediction_id: prediction.id,
       evaluation_status: 'evaluated',
@@ -79,7 +72,7 @@ export async function evaluatePredictionOutcomes(input: {
       outcome_provider: input.provider,
       actual_return_pct: actualReturnPct,
       actual_class: actualClass,
-      class_correct: predictedClass === actualClass,
+      class_correct: prediction.predicted_class === actualClass,
       brier_score: brierScore,
     }, { onConflict: 'prediction_id', ignoreDuplicates: true });
     if (outcomeError) throw new Error('ML prediction outcome could not be persisted.');
