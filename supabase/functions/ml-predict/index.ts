@@ -519,22 +519,21 @@ Deno.serve(async (req: Request) => {
       const modelState = cachedModelState && Date.now() - cachedModelState.loadedAt < MODEL_CACHE_TTL_MS ? cachedModelState : undefined;
       let artifact: Record<string, unknown> | null = null;
       if (!modelState) {
-        let query = supabase.from('ml_model_artifacts')
+        const selectArtifact = () => supabase.from('ml_model_artifacts')
           .select('symbol,timeframe,version,trained_at,data_start,data_end,dataset_id,training_metrics,test_metrics,momentum_baseline_accuracy,no_edge,prediction_schema_version,class_counts,model_family,approval_state,feature_schema_version,calibrated,cost_assumptions')
           .eq('algorithm', 'softmax-regression-v2').eq('prediction_schema_version', PREDICTION_SCHEMA_VERSION)
           .eq('model_family', 'softmax-regression-v2').eq('prediction_horizon', PRED_HORIZON);
-        if (pair && timeframe) {
-          query = query.eq('symbol', pair).eq('timeframe', timeframe)
-            .eq('feature_schema_version', featureSchemaForTimeframe(timeframe));
-        }
-        const { data: approvedArtifact, error: approvedError } = await query.clone()
+        const applyArtifactScope = (query: ReturnType<typeof selectArtifact>) => pair && timeframe
+          ? query.eq('symbol', pair).eq('timeframe', timeframe).eq('feature_schema_version', featureSchemaForTimeframe(timeframe))
+          : query;
+        const { data: approvedArtifact, error: approvedError } = await applyArtifactScope(selectArtifact())
           .eq('approval_state', 'approved').eq('calibrated', true).eq('no_edge', false)
           .order('trained_at', { ascending: false }).limit(1).maybeSingle();
         if (approvedError) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
         if (approvedArtifact) {
           artifact = approvedArtifact as Record<string, unknown>;
         } else {
-          const { data, error } = await query.in('approval_state', ['candidate', 'no_edge'])
+          const { data, error } = await applyArtifactScope(selectArtifact()).in('approval_state', ['candidate', 'no_edge'])
             .order('trained_at', { ascending: false }).limit(1).maybeSingle();
           if (error) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
           artifact = data as Record<string, unknown> | null;
