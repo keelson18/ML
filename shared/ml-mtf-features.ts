@@ -1,4 +1,4 @@
-import { computeMlFeatures, computeRsi, ML_FEATURE_NAMES, type MlCandle } from './ml-features';
+import { computeMlFeatures, computeRsi, ML_FEATURE_NAMES, type MlCandle } from './ml-features.ts';
 
 export const MTF_FEATURE_SCHEMA_V1 = 'ohlcv-mtf-compact-v1' as const;
 const TIMEFRAME_SECONDS: Record<string, number> = {
