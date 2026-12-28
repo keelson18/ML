@@ -49,6 +49,7 @@ function errorLabel(code: string | null): string {
   if (code === 'insufficient_history') return 'The selected dates do not provide enough closed bars for strategy warmup.';
   if (code === 'data_unavailable') return 'The configured provider did not return complete data for the selected range.';
   if (code === 'worker_timeout') return 'The replay exceeded its server time limit.';
+  if (code === 'spread_assumption_missing') return 'No spread assumption is configured for this instrument. Set its full bid/ask width in SPREAD_VALUES_JSON or SPREAD_RATES_JSON before backtesting.';
   return 'The replay could not be completed. Check the journal and try a smaller date range.';
 }
 
