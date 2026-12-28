@@ -21,7 +21,7 @@ stateDiagram-v2
 - Confirmed entries use closed trigger candles. The candle that creates a pending order cannot also fill it; a later eligible candle is required.
 - On a later candle, risk and reward/risk are checked again at the modeled execution price, including a gap open. Position size includes configured entry and stop-exit fees and slippage.
 - Failed checks produce a rejection/no-trade outcome. Stale or incomplete marks and unavailable required market data must block the action.
-- Fills and exits are deterministic OHLC paper assumptions with configured fees and adverse slippage. Ambiguous stop/target touches prioritize the protective stop; gaps use the bar open where the simulator specifies.
+- Fills and exits are deterministic OHLC paper assumptions with configured per-side fees and adverse slippage, plus half of the configured full bid/ask spread on each side. Spread is reported separately and is not double-counted. Ambiguous stop/target touches prioritize the protective stop; gaps use the bar open where the simulator specifies.
 - Position management continues for open positions when new entries are disabled, provided required fresh management bars are available. Missing management data prevents a trustworthy advance and requires operator attention.
 
 ## Idempotency, retries and recovery
