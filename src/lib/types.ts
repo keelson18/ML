@@ -61,7 +61,8 @@ export interface MLPrediction {
   data_fetched_at?: number;
   prediction_timestamp?: string;
   schema_version?: 'prediction-v2';
-  feature_schema_version?: 'ohlcv-indicators-14-v1';
+  feature_schema_version?: 'ohlcv-indicators-14-v1' | 'ohlcv-mtf-compact-v1';
+  feature_dataset_id?: string;
   probabilities?: { buy: number; sell: number; no_trade: number };
   calibrated?: boolean;
   calibration_method?: string | null;
