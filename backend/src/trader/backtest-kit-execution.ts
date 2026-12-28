@@ -51,6 +51,31 @@ function validCandle(candle: Candle): boolean {
 
 type ClosedEvent = Omit<IStrategyTickResultClosed, 'closeReason'> & { closeReason: IStrategyTickResultClosed['closeReason'] | 'time-stop' };
 
+export function applyHalfSpreadToBacktestPrices(input: {
+  side: 'long' | 'short';
+  entryReferencePrice: number;
+  exitReferencePrice: number;
+  quantity: number;
+  entrySpreadRate: number;
+  exitSpreadRate: number;
+}) {
+  const values = [input.entryReferencePrice, input.exitReferencePrice, input.quantity, input.entrySpreadRate, input.exitSpreadRate];
+  if (!values.every(Number.isFinite) || input.entryReferencePrice <= 0 || input.exitReferencePrice <= 0
+    || input.quantity <= 0 || input.entrySpreadRate < 0 || input.entrySpreadRate >= 1
+    || input.exitSpreadRate < 0 || input.exitSpreadRate >= 1) {
+    throw new Error('Backtest spread adjustment requires positive prices and quantity plus valid spread rates.');
+  }
+  const entryHalf = input.entrySpreadRate / 2;
+  const exitHalf = input.exitSpreadRate / 2;
+  const entryPrice = input.entryReferencePrice * (input.side === 'long' ? 1 + entryHalf : 1 - entryHalf);
+  const exitPrice = input.exitReferencePrice * (input.side === 'long' ? 1 - exitHalf : 1 + exitHalf);
+  return {
+    entryPrice, exitPrice,
+    entrySpread: Math.abs(entryPrice - input.entryReferencePrice) * input.quantity,
+    exitSpread: Math.abs(input.exitReferencePrice - exitPrice) * input.quantity,
+  };
+}
+
 function buildResult(input: Input, closedEvents: Array<{ event: ClosedEvent; signal: IPublicSignalRow }>, opened: Map<string, IPublicSignalRow>, plans: Map<string, ReturnType<typeof createTradePlan>['plan']>, progress: number) {
   const closed = closedEvents.map(({ event, signal }) => {
     const entry = signal.pendingAt / 1000;
@@ -58,14 +83,14 @@ function buildResult(input: Input, closedEvents: Array<{ event: ClosedEvent; sig
     const quantity = signal.cost / signal.priceOpen;
     const entrySpreadRate = resolveSpreadRate(input.symbol, signal.priceOpen).spreadRate;
     const exitSpreadRate = resolveSpreadRate(input.symbol, event.pnl.priceClose).spreadRate;
-    const entryHalfSpread = entrySpreadRate / 2;
-    const exitHalfSpread = exitSpreadRate / 2;
-    const isLong = signal.position === 'long';
-    const entryPrice = signal.priceOpen * (isLong ? 1 + entryHalfSpread : 1 - entryHalfSpread);
-    const exitPrice = event.pnl.priceClose * (isLong ? 1 - exitHalfSpread : 1 + exitHalfSpread);
-    const entrySpread = Math.abs(entryPrice - signal.priceOpen) * quantity;
-    const exitSpread = Math.abs(event.pnl.priceClose - exitPrice) * quantity;
+    const adjusted = applyHalfSpreadToBacktestPrices({
+      side: signal.position === 'long' ? 'long' : 'short',
+      entryReferencePrice: signal.priceOpen, exitReferencePrice: event.pnl.priceClose, quantity,
+      entrySpreadRate, exitSpreadRate,
+    });
+    const { entryPrice, exitPrice, entrySpread, exitSpread } = adjusted;
     const spread = entrySpread + exitSpread;
+    const isLong = signal.position === 'long';
     const pnl = event.pnl.pnlCost - spread;
     const stopHalfSpread = resolveSpreadRate(input.symbol, signal.originalPriceStopLoss).spreadRate / 2;
     const adjustedStop = signal.originalPriceStopLoss * (isLong ? 1 - stopHalfSpread : 1 + stopHalfSpread);
