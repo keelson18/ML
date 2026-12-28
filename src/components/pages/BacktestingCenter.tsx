@@ -288,7 +288,7 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
       ...filteredTrades.map((trade) => [new Date(trade.entryTime * 1000).toISOString(), new Date(trade.exitTime * 1000).toISOString(),
         trade.symbol, 'Long', result?.finalPlans.find((plan) => plan.id === trade.planId)?.thesis ?? 'Plan rationale unavailable',
         trade.exitReason, trade.entryPrice, trade.exitPrice, trade.quantity, trade.pnlAfterCosts,
-        trade.rMultipleAfterCosts, trade.fees, trade.slippage, trade.mfeR ?? '', trade.maeR ?? ''])];
+        trade.rMultipleAfterCosts, trade.fees, trade.slippage, trade.spread, trade.mfeR ?? '', trade.maeR ?? ''])];
     const csv = rows.map((row) => row.map(safeBacktestCsvCell).join(',')).join('\r\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = `paper-backtest-${selectedSymbol}.csv`; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0);
@@ -493,7 +493,7 @@ function ResultsPanel(props: { result: BacktestResult | null; report: ReturnType
     <Breakdown title="Results by entry hour (UTC)" rows={report.byHour} />
     <Breakdown title="Results by weekday (UTC)" rows={report.byWeekday} />
     <Breakdown title="Results by month (UTC)" rows={report.byMonth} />
-    <details className="text-xs text-muted"><summary className="cursor-pointer">Metric definitions</summary><p className="mt-2">Net return = final marked equity ÷ initial deposit − 1. Drawdown = largest peak-to-trough decline from bar-level marked equity. Win rate counts completed positions. Expectancy is mean net R. Profit factor = net winning P&amp;L ÷ absolute net losing P&amp;L. Recovery factor = net profit ÷ maximum drawdown in currency. Costs include entry and exit fees and slippage. Buy-and-hold invests the initial deposit at the first in-range close, pays the same configured round-trip fee and slippage, and exits at the last close. Exposure is the share of replay bars with an open position. Stats verdict threshold: {props.settings?.minimumTradesForStats ?? 'server configured'} completed positions.</p></details>
+    <details className="text-xs text-muted"><summary className="cursor-pointer">Metric definitions</summary><p className="mt-2">Net return = final marked equity ÷ initial deposit − 1. Drawdown = largest peak-to-trough decline from bar-level marked equity. Win rate counts completed positions. Expectancy is mean net R. Profit factor = net winning P&amp;L ÷ absolute net losing P&amp;L. Recovery factor = net profit ÷ maximum drawdown in currency. Costs include entry and exit fees, slippage and spread for strategy trades. Buy-and-hold invests the initial deposit at the first in-range close, pays the same configured round-trip fee and slippage, and exits at the last close. Exposure is the share of replay bars with an open position. Stats verdict threshold: {props.settings?.minimumTradesForStats ?? 'server configured'} completed positions.</p></details>
   </div>;
 }
 
@@ -535,6 +535,7 @@ function TradesPanel(props: { trades: BacktestTrade[]; allTrades: BacktestTrade[
     { field: 'rMultipleAfterCosts', headerName: 'R', type: 'number', width: 70, align: 'right', headerAlign: 'right', valueFormatter: (value) => `${Number(value).toFixed(2)}R` },
     { field: 'fees', headerName: 'Fees', type: 'number', width: 95, align: 'right', headerAlign: 'right', valueFormatter: (value) => money(Number(value)) },
     { field: 'slippage', headerName: 'Slip', type: 'number', width: 95, align: 'right', headerAlign: 'right', valueFormatter: (value) => money(Number(value)) },
+     { field: 'spread', headerName: 'Spread', type: 'number', width: 100, align: 'right', headerAlign: 'right', valueFormatter: (value) => money(Number(value)) },
     { field: 'barsHeld', headerName: 'Bars', type: 'number', width: 60, align: 'right', headerAlign: 'right' },
     { field: 'mfeMaeLabel', headerName: 'MFE / MAE', width: 115, align: 'right', headerAlign: 'right' },
   ], [setTradeSelected]);
