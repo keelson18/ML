@@ -6,6 +6,8 @@ import { fetchMarketData, isTimeframe, MarketDataProviderError } from '../servic
 import { TIMEFRAMES, type MLPrediction } from '../../../src/lib/types';
 import { config } from '../config.js';
 import { fetchMLPrediction, MLPredictionServiceError } from '../services/mlPredictionService';
+import { getSupabaseClient } from '../db';
+import { evaluateModelApproval } from '../../../shared/ml-approval.js';
 
 interface PredictionRequest {
   pair?: unknown;
@@ -15,6 +17,86 @@ interface PredictionRequest {
 const validTimeframes = new Set<string>(TIMEFRAMES.map(({ value }) => value));
 
 export async function mlRoutes(app: FastifyInstance) {
+  app.post<{ Params: { symbol: string; timeframe: string; version: string }; Body: { reason?: unknown } }>(
+    '/api/v1/admin/ml/models/:symbol/:timeframe/:version/approve',
+    { preHandler: app.requireAdmin },
+    async (request, reply) => {
+      const { symbol, timeframe, version } = request.params;
+      const reason = typeof request.body?.reason === 'string' ? request.body.reason.trim() : '';
+      if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !getMarket(symbol) || !isTimeframe(timeframe)
+        || !/^[A-Za-z0-9._-]{1,100}$/.test(version) || reason.length < 3 || reason.length > 300) {
+        return reply.code(400).send({ error: 'A valid symbol, timeframe, model version and 3–300 character reason are required.' });
+      }
+      try {
+        const client = getSupabaseClient();
+        const { data: artifact, error: artifactError } = await client.from('ml_model_artifacts').select('*')
+          .eq('symbol', symbol).eq('timeframe', timeframe).eq('version', version).maybeSingle();
+        if (artifactError) return reply.code(503).send({ error: 'Model artifact could not be loaded.' });
+        if (!artifact) return reply.code(404).send({ error: 'Model artifact not found.' });
+        if (artifact.algorithm !== 'softmax-regression-v2' || artifact.prediction_schema_version !== 'prediction-v2'
+          || artifact.model_family !== 'softmax-regression-v2' || artifact.approval_state !== 'candidate') {
+          return reply.code(409).send({ error: 'Only a compatible candidate model can be approved.' });
+        }
+        const approval = evaluateModelApproval(artifact);
+        if (!approval.approved) return reply.code(422).send({ error: 'Model has not met the approval requirements.', blockers: approval.blockers });
+        const { data: current, error: currentError } = await client.from('ml_model_deployment_events')
+          .select('model_version').eq('symbol', symbol).eq('timeframe', timeframe)
+          .order('created_at', { ascending: false }).limit(1).maybeSingle();
+        if (currentError) return reply.code(503).send({ error: 'Current model deployment could not be checked.' });
+        if (current?.model_version === version) return reply.code(409).send({ error: 'This model version is already active.' });
+        const { error: insertError } = await client.from('ml_model_deployment_events').insert({
+          symbol, timeframe, model_version: version, action: 'approve', reason,
+          actor_id: request.authenticatedUserId,
+        });
+        if (insertError) {
+          request.log.error({ code: insertError.code }, 'ML model approval event could not be recorded');
+          return reply.code(503).send({ error: 'Model approval could not be recorded.' });
+        }
+        return { activated: true, symbol, timeframe, version, action: 'approve', reason, approvalEvidence: 'verified' };
+      } catch {
+        return reply.code(503).send({ error: 'Model approval service is unavailable.' });
+      }
+    },
+  );
+
+  app.post<{ Params: { symbol: string; timeframe: string }; Body: { reason?: unknown } }>(
+    '/api/v1/admin/ml/models/:symbol/:timeframe/rollback',
+    { preHandler: app.requireAdmin },
+    async (request, reply) => {
+      const { symbol, timeframe } = request.params;
+      const reason = typeof request.body?.reason === 'string' ? request.body.reason.trim() : '';
+      if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !getMarket(symbol) || !isTimeframe(timeframe)
+        || reason.length < 3 || reason.length > 300) {
+        return reply.code(400).send({ error: 'A valid symbol, timeframe and 3–300 character reason are required.' });
+      }
+      try {
+        const client = getSupabaseClient();
+        const { data: history, error: historyError } = await client.from('ml_model_deployment_events')
+          .select('model_version').eq('symbol', symbol).eq('timeframe', timeframe)
+          .order('created_at', { ascending: false }).limit(2);
+        if (historyError) return reply.code(503).send({ error: 'Model deployment history could not be loaded.' });
+        if (!history || history.length < 2) return reply.code(409).send({ error: 'No previous deployment is available to roll back to.' });
+        const previousVersion = history[1]!.model_version;
+        const { data: previousArtifact, error: artifactError } = await client.from('ml_model_artifacts').select('*')
+          .eq('symbol', symbol).eq('timeframe', timeframe).eq('version', previousVersion).maybeSingle();
+        if (artifactError) return reply.code(503).send({ error: 'Previous model artifact could not be loaded.' });
+        if (!previousArtifact || !evaluateModelApproval(previousArtifact).approved) {
+          return reply.code(409).send({ error: 'The previous model no longer satisfies the approval policy.' });
+        }
+        const { error: insertError } = await client.from('ml_model_deployment_events').insert({
+          symbol, timeframe, model_version: previousVersion, action: 'rollback', reason,
+          actor_id: request.authenticatedUserId,
+        });
+        if (insertError) {
+          request.log.error({ code: insertError.code }, 'ML model rollback event could not be recorded');
+          return reply.code(503).send({ error: 'Model rollback could not be recorded.' });
+        }
+        return { activated: true, symbol, timeframe, version: previousVersion, action: 'rollback', reason };
+      } catch {
+        return reply.code(503).send({ error: 'Model rollback service is unavailable.' });
+      }
+    },
+  );
   app.get<{ Params: { symbol: string }; Querystring: { timeframe?: string; limit?: string } }>('/api/v1/internal/ml/candles/:symbol', {
     config: { rateLimit: { max: config.marketRateLimitMax, timeWindow: config.rateLimitWindowMs } },
   }, async (request, reply) => {
