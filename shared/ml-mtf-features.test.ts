@@ -50,7 +50,7 @@ describe('leak-safe MTF feature alignment', () => {
     // is still forming and must not influence its feature row.
     expect(changed.features[0]).toEqual(original.features[0]);
     // Base candle 203 closes at hour 204; that same 4h candle is now closed.
-    expect(changed.features[3]?.slice(14, 22)).not.toEqual(original.features[3]?.slice(14, 22));
+    expect(changed.features[3]?.slice(18, 30)).not.toEqual(original.features[3]?.slice(18, 30));
   });
 
   it('uses the same SMA20-versus-SMA50 trend definition in higher-timeframe features', () => {
