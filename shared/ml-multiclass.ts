@@ -23,7 +23,14 @@ export function softmax(logits: number[]): [number, number, number] {
   return [exps[0]! / sum, exps[1]! / sum, exps[2]! / sum];
 }
 
-export function trainSoftmax(features: number[][], labels: number[], epochs = 300, learningRate = 0.05): MulticlassModel {
+export function trainSoftmax(
+  features: number[][],
+  labels: number[],
+  epochs = 300,
+  learningRate = 0.05,
+  featureSchemaVersion: string = FEATURE_SCHEMA_OHLCV_V1,
+): MulticlassModel {
+  if (!featureSchemaVersion || featureSchemaVersion.length > 100) throw new Error('A valid feature schema version is required.');
   if (!features.length || features.length !== labels.length || !Number.isInteger(epochs) || epochs < 1 || !(learningRate > 0)) throw new Error('Valid training rows, labels, epochs and learning rate are required.');
   const dimensions = features[0]!.length;
   if (!dimensions || features.some((row) => row.length !== dimensions || row.some((value) => !Number.isFinite(value)))) throw new Error('Training features must be finite and consistently sized.');
@@ -56,7 +63,7 @@ export function trainSoftmax(features: number[][], labels: number[], epochs = 30
       for (let j = 0; j < dimensions; j += 1) weights[c]![j]! -= learningRate * gradients[c]![j]! / features.length;
     }
   }
-  return { schemaVersion: PREDICTION_SCHEMA_VERSION, featureSchemaVersion: FEATURE_SCHEMA_OHLCV_V1, classMapping: PREDICTION_CLASSES, weights, bias, mean, std, classCounts };
+  return { schemaVersion: PREDICTION_SCHEMA_VERSION, featureSchemaVersion, classMapping: PREDICTION_CLASSES, weights, bias, mean, std, classCounts };
 }
 
 export function predictSoftmax(model: MulticlassModel, features: number[]): [number, number, number] {
