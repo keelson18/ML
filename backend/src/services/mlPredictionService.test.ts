@@ -94,7 +94,7 @@ describe('ML prediction service', () => {
     expect(JSON.parse(String(request.body))).toMatchObject({ pair: 'UNTRAINEDX', timeframe: '4h', trainIfMissing: false });
   });
 
-  it('binds autonomous scanner inference to the exact closed-candle dataset', async () => {
+  it('rechecks exact MTF inputs instead of reusing a base-only cached prediction', async () => {
     const fetchMock = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
       return new Response(JSON.stringify({
@@ -107,7 +107,7 @@ describe('ML prediction service', () => {
     const second = await fetchExistingMLPrediction('BTCUSD', '1h', candles);
     expect(first?.dataset_id).toBe(await fingerprintCandleDataset('BTCUSD', '1h', candles));
     expect(second?.dataset_id).toBe(first?.dataset_id);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))).toMatchObject({
       pair: 'BTCUSD', timeframe: '1h', trainIfMissing: false, expectedCandles: candles,
     });
@@ -117,12 +117,28 @@ describe('ML prediction service', () => {
       : candle);
     const next = await fetchExistingMLPrediction('BTCUSD', '1h', nextCandles);
     expect(next?.dataset_id).toBe(await fingerprintCandleDataset('BTCUSD', '1h', nextCandles));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('requires a server-side key for autonomous service inference', async () => {
     config.mlServiceApiKey = '';
     await expect(fetchExistingMLPrediction('BTCUSD', '1h')).resolves.toBeUndefined();
+  });
+
+  it('accepts MTF predictions only when the complete feature dataset has an identity', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+      const expectedCandles = JSON.parse(String(init.body)).expectedCandles;
+      return new Response(JSON.stringify({
+        ...(await prediction('BTCUSD', '1h')),
+        feature_schema_version: 'ohlcv-mtf-compact-v1',
+        feature_dataset_id: 'sha256:mtf-feature-dataset',
+        dataset_id: await fingerprintCandleDataset('BTCUSD', '1h', expectedCandles),
+      }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await fetchMLPrediction('BTCUSD', '1h', 'user-access-token', candles);
+    expect(result.feature_schema_version).toBe('ohlcv-mtf-compact-v1');
+    expect(result.feature_dataset_id).toBe('sha256:mtf-feature-dataset');
   });
 
   it('rejects legacy binary prediction payloads', async () => {

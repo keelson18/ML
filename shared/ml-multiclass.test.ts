@@ -24,6 +24,12 @@ describe('versioned three-class prediction foundation', () => {
   });
 
 
+  it('binds model artifacts to the feature schema used during training', () => {
+    const model = trainSoftmax([[-2, 0], [-1, 0], [0, 1], [0.2, 1], [1, 2], [2, 2]], [0, 0, 1, 1, 2, 2], 100, 0.1, 'ohlcv-mtf-compact-v1');
+    expect(model.featureSchemaVersion).toBe('ohlcv-mtf-compact-v1');
+    expect(predictSoftmax(model, [0, 1]).reduce((sum, value) => sum + value, 0)).toBeCloseTo(1);
+  });
+
   it('fits temperature scaling only with sufficient balanced validation examples', () => {
     const probabilities: Array<[number, number, number]> = [];
     const labels: number[] = [];
