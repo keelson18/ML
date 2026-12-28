@@ -11,6 +11,7 @@ import {
   pricePrecision,
   providerAdapterFor,
   providerSupport,
+  scannerMarketGroup,
   resolveSourceSymbol,
   settlementCurrency,
   supportsPlanSide,
@@ -36,6 +37,7 @@ describe('provider capability resolution', () => {
   it('builds scanner candidates across every configured asset class without including unmapped instruments', () => {
     const tracked = getTrackedMarkets();
     expect(new Set(tracked.map((instrument) => instrument.marketType))).toEqual(new Set(ALL_MARKET_TYPES));
+    expect(new Set(tracked.map(scannerMarketGroup))).toEqual(new Set(['forex', 'crypto', 'gold', 'indices', 'commodities', 'stocks']));
     expect(tracked.length).toBeGreaterThan(0);
     expect(tracked.every((instrument) => instrument.isActive && providerSupport(instrument).supported)).toBe(true);
     expect(tracked.some((instrument) => instrument.symbol === 'XAUUSD' && instrument.marketType === 'commodity')).toBe(true);
