@@ -59,6 +59,7 @@ export async function mlRoutes(app: FastifyInstance) {
           body: JSON.stringify({
             pair: symbol,
             timeframe,
+            retrainReason: reason,
             executionCosts: { feeRatePerSide, spreadRateRoundTrip: spread.spreadRate, slippageRatePerSide },
           }),
           signal: AbortSignal.timeout(120_000),
