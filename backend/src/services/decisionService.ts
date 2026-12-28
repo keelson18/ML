@@ -32,9 +32,9 @@ async function buildContext(input: AnalyzeInput): Promise<DecisionEngineContext>
     symbol: input.symbol,
     timeframe: input.timeframe,
     candles: input.candles,
-    assumptions: resolveDecisionAssumptions(traderConfig.MIN_RR, traderConfig.SPREAD_RATES_JSON[input.symbol] === undefined ? undefined : {
+    assumptions: resolveDecisionAssumptions(traderConfig.MIN_RR, traderConfig.SPREAD_RATES_JSON[input.symbol] === undefined || !latest?.close || latest.close <= 0 ? undefined : {
       feeRatePerSide: traderConfig.FEE_RATE,
-      spreadRateRoundTrip: traderConfig.SPREAD_RATES_JSON[input.symbol]!,
+      spreadRateRoundTrip: traderConfig.SPREAD_RATES_JSON[input.symbol]! / latest.close,
       slippageRatePerSide: traderConfig.SLIPPAGE_RATE,
     }),
     candlesByTimeframe: input.candlesByTimeframe,

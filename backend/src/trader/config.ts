@@ -23,7 +23,7 @@ const spreadRatesJson = z.string().default('{}').transform((raw, context) => {
     context.addIssue({ code: 'custom', message: 'must contain valid JSON (for example: {"BTCUSD":0.0005})' });
     return z.NEVER;
   }
-}).pipe(z.record(z.string().regex(/^[A-Z0-9._-]{3,30}$/), z.number().finite().min(0).max(1)));
+}).pipe(z.record(z.string().regex(/^[A-Z0-9._-]{3,30}$/), z.number().finite().nonnegative()));
 
 const traderConfigSchema = z.object({
   TRADER_STARTING_EQUITY: z.coerce.number().finite().positive().default(100_000),
