@@ -10,6 +10,8 @@ import { getSupabaseClient } from '../db';
 import { evaluateModelApproval } from '../../../shared/ml-approval.js';
 import { readJsonSafe } from '../../../shared/http.js';
 import { resolveSpreadRate, traderConfig } from '../trader/config';
+import { FEATURE_SCHEMA_OHLCV_V1 } from '../../../shared/ml-multiclass.js';
+import { MTF_FEATURE_SCHEMA_V1, requiredMtfTimeframes } from '../../../shared/ml-mtf-features.js';
 
 interface PredictionRequest {
   pair?: unknown;
@@ -93,8 +95,12 @@ export async function mlRoutes(app: FastifyInstance) {
           .eq('symbol', symbol).eq('timeframe', timeframe).eq('version', version).maybeSingle();
         if (artifactError) return reply.code(503).send({ error: 'Model artifact could not be loaded.' });
         if (!artifact) return reply.code(404).send({ error: 'Model artifact not found.' });
+        const expectedFeatureSchema = requiredMtfTimeframes(timeframe).length
+          ? MTF_FEATURE_SCHEMA_V1 : FEATURE_SCHEMA_OHLCV_V1;
         if (artifact.algorithm !== 'softmax-regression-v2' || artifact.prediction_schema_version !== 'prediction-v2'
-          || artifact.model_family !== 'softmax-regression-v2' || artifact.approval_state !== 'candidate') {
+          || artifact.model_family !== 'softmax-regression-v2' || artifact.approval_state !== 'candidate'
+          || artifact.feature_schema_version !== expectedFeatureSchema || artifact.prediction_horizon !== 5
+          || JSON.stringify(artifact.class_mapping) !== JSON.stringify(['SELL', 'NO_TRADE', 'BUY'])) {
           return reply.code(409).send({ error: 'Only a compatible candidate model can be approved.' });
         }
         const approval = evaluateModelApproval(artifact);
