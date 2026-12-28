@@ -29,6 +29,7 @@ export function trainSoftmax(
   epochs = 300,
   learningRate = 0.05,
   featureSchemaVersion: string = FEATURE_SCHEMA_OHLCV_V1,
+  sampleGroups?: string[],
 ): MulticlassModel {
   if (!featureSchemaVersion || featureSchemaVersion.length > 100) throw new Error('A valid feature schema version is required.');
   if (!features.length || features.length !== labels.length || !Number.isInteger(epochs) || epochs < 1 || !(learningRate > 0)) throw new Error('Valid training rows, labels, epochs and learning rate are required.');
@@ -44,8 +45,25 @@ export function trainSoftmax(
   const std = mean.map((m, j) => Math.sqrt(features.reduce((sum, row) => sum + (row[j]! - m) ** 2, 0) / features.length) || 1);
   const weights = Array.from({ length: 3 }, () => new Array<number>(dimensions).fill(0));
   const bias = [0, 0, 0];
-  // Inverse-frequency weights are derived exclusively from this training partition.
-  const sampleWeights = labels.map((label) => features.length / (3 * classCounts[label as ClassId]!));
+  // Class and regime weights are derived exclusively from this training partition.
+  // Equalizing regime mass reduces domination by the most common market condition;
+  // class balancing remains active inside each regime.
+  if (sampleGroups && (sampleGroups.length !== features.length || sampleGroups.some((group) => typeof group !== 'string' || !group.trim()))) {
+    throw new Error('Training sample groups must be non-empty labels matching the training rows.');
+  }
+  const groupCounts = new Map<string, number>();
+  sampleGroups?.forEach((group) => groupCounts.set(group, (groupCounts.get(group) ?? 0) + 1));
+  const groupCount = groupCounts.size || 1;
+  const rawSampleWeights = labels.map((label, index) => {
+    const classWeight = features.length / (3 * classCounts[label as ClassId]!);
+    const group = sampleGroups?.[index];
+    const regimeWeight = group && groupCounts.size
+      ? features.length / (groupCount * groupCounts.get(group)!)
+      : 1;
+    return classWeight * regimeWeight;
+  });
+  const meanSampleWeight = rawSampleWeights.reduce((sum, weight) => sum + weight, 0) / rawSampleWeights.length;
+  const sampleWeights = rawSampleWeights.map((weight) => weight / meanSampleWeight);
   for (let epoch = 0; epoch < epochs; epoch += 1) {
     const gradients = weights.map(() => new Array<number>(dimensions).fill(0));
     const biasGradients = [0, 0, 0];
@@ -90,6 +108,36 @@ export function predictionMetrics(predictions: number[], labels: number[]) {
   return { confusion, perClass, accuracy: confusion.reduce((sum, row, i) => sum + row[i]!, 0) / labels.length,
     macroF1: perClass.reduce((sum, metric) => sum + metric.f1, 0) / 3,
     balancedAccuracy: perClass.reduce((sum, metric) => sum + metric.recall, 0) / 3, samples: labels.length };
+}
+
+/** Three-class and probability metrics split by an externally supplied market regime. */
+export function groupedPredictionMetrics(
+  groups: string[],
+  predictions: number[],
+  probabilities: Array<[number, number, number]>,
+  labels: number[],
+) {
+  if (!labels.length || groups.length !== labels.length || predictions.length !== labels.length || probabilities.length !== labels.length
+    || groups.some((group) => typeof group !== 'string' || !group.trim())) {
+    throw new Error('Regime metrics require matching non-empty groups, predictions, probabilities and labels.');
+  }
+  const grouped = new Map<string, number[]>();
+  groups.forEach((group, index) => grouped.set(group, [...(grouped.get(group) ?? []), index]));
+  return Object.fromEntries([...grouped.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([group, indices]) => {
+    const regimePredictions = indices.map((index) => predictions[index]!);
+    const regimeProbabilities = indices.map((index) => probabilities[index]!);
+    const regimeLabels = indices.map((index) => labels[index]!);
+    const classification = predictionMetrics(regimePredictions, regimeLabels);
+    const probability = probabilityMetrics(regimeProbabilities, regimeLabels);
+    return [group, {
+      samples: classification.samples,
+      accuracy: classification.accuracy,
+      macroF1: classification.macroF1,
+      balancedAccuracy: classification.balancedAccuracy,
+      brierScore: probability.brierScore,
+      logLoss: probability.logLoss,
+    }];
+  }));
 }
 
 /** Probability-quality metrics for SELL / NO_TRADE / BUY forecasts. Lower is better. */
