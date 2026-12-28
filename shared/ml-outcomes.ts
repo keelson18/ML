@@ -5,10 +5,38 @@ export interface MlOutcomeProbabilities {
   no_trade: number;
 }
 
+export type OutcomeOriginLookup =
+  | { status: 'found'; index: number }
+  | { status: 'outside_window' }
+  | { status: 'missing_within_window' };
+
+/**
+ * Locate the exact prediction candle in a sorted candle-time window.
+ * A prediction outside a rolling fetch window is not proof of missing data.
+ */
+export function locateOutcomeOrigin(candleTimes: readonly number[], dataEnd: number): OutcomeOriginLookup {
+  if (!Number.isSafeInteger(dataEnd) || dataEnd <= 0 || candleTimes.length === 0) {
+    return { status: 'outside_window' };
+  }
+  if (dataEnd < candleTimes[0]! || dataEnd > candleTimes[candleTimes.length - 1]!) {
+    return { status: 'outside_window' };
+  }
+  let low = 0;
+  let high = candleTimes.length - 1;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const time = candleTimes[middle]!;
+    if (time === dataEnd) return { status: 'found', index: middle };
+    if (time < dataEnd) low = middle + 1;
+    else high = middle - 1;
+  }
+  return { status: 'missing_within_window' };
+}
+
 /** Apply the same neutral-band convention used by the three-class training labels. */
 export function classifyMlOutcome(returnPct: number, neutralThresholdPct: number): MlOutcomeClass {
   if (!Number.isFinite(returnPct) || !Number.isFinite(neutralThresholdPct) || neutralThresholdPct < 0) {
-    throw new Error('Outcome return and neutral threshold must be finite; threshold cannot be negative.');
+    throw new Error('Outcome return and threshold must be finite; threshold cannot be negative.');
   }
   if (returnPct > neutralThresholdPct) return 'BUY';
   if (returnPct < -neutralThresholdPct) return 'SELL';
