@@ -98,7 +98,7 @@ export async function mlRoutes(app: FastifyInstance) {
         if (!approval.approved) return reply.code(422).send({ error: 'Model has not met the approval requirements.', blockers: approval.blockers });
         const { data: current, error: currentError } = await client.from('ml_model_deployment_events')
           .select('model_version').eq('symbol', symbol).eq('timeframe', timeframe)
-          .order('created_at', { ascending: false }).limit(1).maybeSingle();
+          .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle();
         if (currentError) return reply.code(503).send({ error: 'Current model deployment could not be checked.' });
         if (current?.model_version === version) return reply.code(409).send({ error: 'This model version is already active.' });
         const { error: insertError } = await client.rpc('record_ml_model_deployment_event', {
