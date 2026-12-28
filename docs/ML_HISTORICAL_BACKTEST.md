@@ -1,0 +1,49 @@
+# Quantum Intelligence — offline ML historical backtest
+
+This runner evaluates the current three-class OHLCV ML model on a local historical CSV. It is a research tool only: it does not write to Supabase, approve/deploy a model, place orders, or contact a market-data provider.
+
+## Supported input
+
+- One instrument per run; repeat the command for each instrument in the Forex, Crypto, Gold, Indices, Commodities and Stocks groups.
+- CSV source bars must be 1-minute OHLCV with a header identifying `timestamp,open,high,low,close` and optional `volume`.
+- The file must contain MID prices and be declared explicitly with `--side=mid`.
+- Output timeframe is limited to `1m`, `5m`, or `1d` because this runner currently uses the base 18-feature contract. It intentionally does not claim to test the higher-timeframe MTF models used by 15m, 30m, 1h and 4h.
+- The local CSV parser requires the named market to exist in the canonical market registry and validates the declared timezone, timestamps, OHLC values, coverage and file size.
+
+## Example
+
+```bash
+pnpm ml:backtest:csv -- \
+  --symbol=BTCUSD \
+  --timeframe=5m \
+  --timezone=UTC \
+  --start=2025-01-01T00:00:00Z \
+  --end=2026-01-01T00:00:00Z \
+  --file=./data/BTCUSD-1m-mid.csv \
+  --side=mid \
+  --fee-per-side=0.0005 \
+  --spread-round-trip=0.001 \
+  --slippage-per-side=0.0005
+```
+
+All cost values are required fractions, not percentages. For example, `0.001` means 0.1%. Use actual venue/instrument assumptions; do not copy the illustrative command values as verified fees. The full round-trip cost is two per-side fees plus the full round-trip spread plus two per-side slippage assumptions.
+
+## Methodology
+
+1. The CSV loader aggregates complete 1-minute bars into the requested timeframe and rejects partial date coverage.
+2. The feature builder uses the current versioned 18-feature base schema. Features at each sample use only current and previous candles.
+3. Samples are split chronologically into 70% training, 15% validation and 15% test. Forward-label windows are purged at train/validation/test boundaries.
+4. Softmax weights and regime/class sample weights are fitted on the training partition only.
+5. Temperature calibration is fitted on validation predictions only. The final test partition is not used to tune the model.
+6. The test report compares ML predictions against a training-only majority-class baseline and a previous-candle momentum baseline.
+7. The trade simulator takes BUY/SELL signals only, holds each position for the fixed five-candle prediction horizon, ignores new signals while a position is open, compounds sequential trade returns, and deducts round-trip costs on every trade.
+8. It reports overall results and held-out results grouped by entry-time regime.
+
+## Interpretation and limitations
+
+- A positive test return on one CSV is not proof of a durable edge. Repeat on multiple non-overlapping periods and instruments, then use walk-forward/forward-paper evidence before considering approval.
+- The simulator assumes close-to-close entry/exit returns and a fixed-horizon exit. It does not model intrabar stop/limit fills, gaps within a candle, partial fills, financing/swap, borrow costs, market impact, latency, or portfolio-level correlated exposure.
+- It currently uses a single MID-price CSV plus explicit cost assumptions. Paired bid/ask execution simulation is not yet implemented in this runner.
+- The baseline comparison uses classification accuracy evidence; the report also includes cost-adjusted returns for each benchmark, but it does not yet backtest the existing deterministic strategy engine.
+- This is the base-feature model only. MTF model backtesting and a multi-instrument manifest runner remain future work.
+- The report always sets `promotionEligible: false`. This research runner cannot approve or deploy models.
