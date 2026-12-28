@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS public.ml_prediction_outcomes (
   actual_return_pct double precision,
   actual_class text CHECK (actual_class IS NULL OR actual_class IN ('BUY','SELL','NO_TRADE')),
   class_correct boolean,
+  error_category text CHECK (error_category IS NULL OR error_category IN ('correct_prediction','bullish_direction_error','bearish_direction_error','false_bullish_signal','false_bearish_signal','missed_bullish_move','missed_bearish_move')),
   brier_score double precision,
   evaluated_at timestamptz NOT NULL DEFAULT now(),
   CHECK (
@@ -60,12 +61,14 @@ CREATE TABLE IF NOT EXISTS public.ml_prediction_outcomes (
       AND actual_return_pct IS NOT NULL
       AND actual_class IS NOT NULL
       AND class_correct IS NOT NULL
+      AND error_category IS NOT NULL
       AND brier_score IS NOT NULL)
     OR
     (evaluation_status = 'missed_data'
       AND actual_return_pct IS NULL
       AND actual_class IS NULL
       AND class_correct IS NULL
+      AND error_category IS NULL
       AND brier_score IS NULL)
   )
 );
