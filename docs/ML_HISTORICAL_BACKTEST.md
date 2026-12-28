@@ -47,3 +47,41 @@ All cost values are required fractions, not percentages. For example, `0.001` me
 - The baseline comparison uses classification accuracy evidence; the report also includes cost-adjusted returns for each benchmark, but it does not yet backtest the existing deterministic strategy engine.
 - This is the base-feature model only. MTF model backtesting and a multi-instrument manifest runner remain future work.
 - The report always sets `promotionEligible: false`. This research runner cannot approve or deploy models.
+
+
+## Multi-instrument manifest
+
+To evaluate multiple instruments in one run, create a JSON file such as `./research/backtest-manifest.json`:
+
+```json
+{
+  "runs": [
+    {
+      "symbol": "BTCUSD",
+      "timeframe": "5m",
+      "timezone": "UTC",
+      "start": "2025-01-01T00:00:00Z",
+      "end": "2026-01-01T00:00:00Z",
+      "file": "../data/BTCUSD-1m-mid.csv",
+      "side": "mid",
+      "feeRatePerSide": 0.0005,
+      "spreadRateRoundTrip": 0.001,
+      "slippageRatePerSide": 0.0005
+    }
+  ]
+}
+```
+
+Run it with:
+
+```bash
+pnpm ml:backtest:manifest --manifest=./research/backtest-manifest.json
+```
+
+- Each row must use an active symbol from the canonical market registry and its own local CSV file.
+- CSV paths are resolved relative to the manifest file, not the project root.
+- Costs are explicit fractions per instrument; the runner does not infer or invent them.
+- Duplicate symbol/timeframe pairs are rejected.
+- Each instrument runs independently. A failed dataset is reported without hiding successful runs.
+- The summary reports which of Forex, Crypto, Gold, Indices, Commodities and Stocks have successful test results, and which groups are still missing.
+- This batch runner still uses the base 18-feature model contract and MID-price input. It does not yet test the production higher-timeframe MTF model or calculate the deterministic strategy engine's historical signals.
