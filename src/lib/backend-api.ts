@@ -452,9 +452,9 @@ export interface BacktestRequest extends Omit<BacktestSettings, 'symbol' | 'minT
 }
 export interface BacktestTrade {
   positionId: string; planId: string; symbol: string; entryTime: number; exitTime: number; entryPrice: number; exitPrice: number;
-  quantity: number; barsHeld: number; fees: number; slippage: number; pnlAfterCosts: number; rMultipleAfterCosts: number;
+  quantity: number; barsHeld: number; fees: number; slippage: number; spread: number; pnlAfterCosts: number; rMultipleAfterCosts: number;
   maeR: number | null; mfeR: number | null; exitReason: string;
-  exits: Array<{ time: number; price: number; quantity: number; fees: number; slippage: number; pnlAfterCosts: number; reason: string }>;
+  exits: Array<{ time: number; price: number; quantity: number; fees: number; slippage: number; spread: number; pnlAfterCosts: number; reason: string }>;
 }
 export interface BacktestResult {
   datasetId: string; configHash: string; engineVersions: Record<string, string>; barsProcessed: number;
