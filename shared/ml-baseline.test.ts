@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calibratedExpectedMove, calibrateExpectedReturns, classificationMetrics, compareMulticlassWithBaseline, compareWithBaseline, evaluateDirectionalNetReturns, majorityClassPrediction, momentumBaselineAccuracy, purgedChronologicalSplit } from './ml-baseline';
+import { calibratedExpectedMove, calibrateExpectedReturns, classificationMetrics, compareMulticlassWithBaseline, compareWithBaseline, evaluateDirectionalNetReturns, majorityClassPrediction, momentumBaselineAccuracy, purgedChronologicalSplit, rollingPurgedWalkForwardSplits } from './ml-baseline';
 
 describe('ML held-out benchmark metrics', () => {
   it('scores the previous-candle momentum baseline against the same labels', () => {
@@ -85,6 +85,26 @@ describe('ML held-out benchmark metrics', () => {
   it('rejects duplicate and out-of-order sample indices before splitting', () => {
     expect(() => purgedChronologicalSplit([10, 10, 11], 100, 5)).toThrow(/strictly increasing/);
     expect(() => purgedChronologicalSplit([11, 10], 100, 5)).toThrow(/strictly increasing/);
+  });
+
+  it('creates expanding purged walk-forward folds with disjoint test windows', () => {
+    const folds = rollingPurgedWalkForwardSplits(Array.from({ length: 995 }, (_, index) => index), 1000, 5);
+    expect(folds).toHaveLength(4);
+    expect(folds[0]).toMatchObject({ fold: 1, trainEnd: 500, validationEnd: 600, testEnd: 700 });
+    expect(folds[3]).toMatchObject({ fold: 4, trainEnd: 800, validationEnd: 900, testEnd: 1000 });
+    for (const fold of folds) {
+      expect(fold.train.every((row) => row + 5 < fold.trainEnd)).toBe(true);
+      expect(fold.validation.every((row) => row >= fold.trainEnd && row + 5 < fold.validationEnd)).toBe(true);
+      expect(fold.test.every((row) => row >= fold.validationEnd && row + 5 < fold.testEnd)).toBe(true);
+    }
+    const testRows = folds.flatMap((fold) => fold.test);
+    expect(new Set(testRows).size).toBe(testRows.length);
+  });
+
+  it('rejects invalid walk-forward configuration and empty folds', () => {
+    expect(() => rollingPurgedWalkForwardSplits([10, 9], 100, 5)).toThrow(/strictly increasing/);
+    expect(() => rollingPurgedWalkForwardSplits([10], 100, 5, { folds: 0 })).toThrow(/valid/);
+    expect(() => rollingPurgedWalkForwardSplits([10, 20], 100, 5, { initialTrainFraction: 0.95, validationFraction: 0.1 })).toThrow(/valid/);
   });
 
   it('calibrates signed forward returns on validation probabilities and withholds sparse buckets', () => {
