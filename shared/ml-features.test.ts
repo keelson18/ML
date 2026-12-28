@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeMlFeatures, computeRsi, ML_FEATURE_NAMES, type MlCandle } from './ml-features';
+import { computeMlFeatures, computeRsi, computeThreeClassLabels, ML_FEATURE_NAMES, type MlCandle } from './ml-features';
 
 function flatCandles(count: number): MlCandle[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -39,6 +39,27 @@ describe('ML feature engineering', () => {
     expect(strict.labels).toHaveLength(strict.features.length);
     expect(strict.labels.filter((label) => label !== null).length).toBe(strict.features.length);
     expect(strict.labels.filter((label) => label === 1).length).toBeGreaterThan(0);
+  });
+
+  it('uses the same Wilder ATR labels as the production feature pipeline', () => {
+    const candles = Array.from({ length: 320 }, (_, index) => {
+      const close = 100 + Math.sin(index / 4) * 2 + index * 0.02;
+      const previousClose = index === 0 ? close : 100 + Math.sin((index - 1) / 4) * 2 + (index - 1) * 0.02;
+      const open = previousClose;
+      return {
+        time: index,
+        open,
+        close,
+        high: Math.max(open, close) + 0.15 + (index % 5) * 0.02,
+        low: Math.min(open, close) - 0.12 - (index % 3) * 0.03,
+        volume: 10 + index % 7,
+      };
+    });
+    const production = computeMlFeatures(candles, { minimumMoveAtr: 0.4 });
+    const helper = computeThreeClassLabels(candles, production.sampleIndices, 5, 0.4);
+
+    expect(helper.labels).toEqual(production.labels);
+    expect(helper.forwardReturns).toEqual(production.forwardReturns);
   });
 
   it('can include the current candle for inference without inventing a forward label', () => {
