@@ -10,9 +10,8 @@
  */
 import { createReadStream } from 'node:fs';
 import { CsvHistoricalDataSource, type CsvSideFile } from '../backend/src/trader/historical-data-source';
-import { computeMlFeatures, labelThreeClass } from '../shared/ml-features';
+import { computeMlFeatures, labelThreeClass, ML_FEATURE_NAMES } from '../shared/ml-features';
 import { computeMtfFeatures, requiredMtfTimeframes, MTF_FEATURE_SCHEMA_V1 } from '../shared/ml-mtf-features';
-import { ML_FEATURE_NAMES } from '../shared/ml-features';
 import { fingerprintFeatureDataset } from '../shared/ml-feature-dataset';
 import { applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, trainSoftmax } from '../shared/ml-multiclass';
 import { compareMulticlassWithBaseline, majorityClassPrediction, rollingPurgedWalkForwardSplits } from '../shared/ml-baseline';
@@ -98,6 +97,9 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
   const built = requiredHigher.length
     ? computeMtfFeatures(dataset.candles, timeframe, higherCandles, { predictionHorizon: 5, minimumMoveAtr })
     : computeMlFeatures(dataset.candles, { predictionHorizon: 5, minimumMoveAtr });
+  const featureNames = requiredHigher.length
+    ? (built as ReturnType<typeof computeMtfFeatures>).featureNames
+    : [...ML_FEATURE_NAMES];
   if (!built.valid || built.features.length !== built.labels.length) throw new Error('Not enough valid history to build the versioned ML feature set.');
   const rows = built.sampleIndices.map((_, index) => index).filter((index) => built.labels[index] !== null);
   const labels = built.labels.map((label) => {
@@ -210,7 +212,7 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
     warning: 'Research result only. Not a live-trading recommendation, model approval, or guarantee of future performance.',
     instrument: { symbol, timeframe, provider: dataset.provider, priceSide: dataset.priceSide, spreadMode: dataset.spreadMode },
     dataset: { id: dataset.datasetId, featureDatasetId, sha256: dataset.dataHash, bars: dataset.coverage.bars, start: dataset.coverage.start, end: dataset.coverage.end, quality: dataset.quality, higherTimeframes: Object.fromEntries(Object.entries(higherDatasets).map(([key, value]) => [key, { id: value.datasetId, sha256: value.dataHash, bars: value.coverage.bars, start: value.coverage.start, end: value.coverage.end }])) },
-    methodology: { horizonBars: 5, execution: paired ? 'signal after midpoint feature candle close; BUY enters ask next open/exits bid horizon close; SELL enters bid next open/exits ask horizon close' : 'signal after candle close; enter next candle open; exit horizon candle close', featureSchema, featureNames: built.featureNames ?? [...ML_FEATURE_NAMES], requiredHigherTimeframes: requiredHigher, split: '4-fold expanding-window purged walk-forward', folds: foldReports, outOfSampleTestSamples: outOfSample.labels.length, epochs, minimumMoveAtr },
+    methodology: { horizonBars: 5, execution: paired ? 'signal after midpoint feature candle close; BUY enters ask next open/exits bid horizon close; SELL enters bid next open/exits ask horizon close' : 'signal after candle close; enter next candle open; exit horizon candle close', featureSchema, featureNames, requiredHigherTimeframes: requiredHigher, split: '4-fold expanding-window purged walk-forward', folds: foldReports, outOfSampleTestSamples: outOfSample.labels.length, epochs, minimumMoveAtr },
     executionCosts: { ...executionCosts, spreadTreatment: paired ? 'measured-from-paired-bid-ask; spreadRateRoundTrip forced to zero to prevent double counting' : 'explicit-assumption', roundTripRate: executionCosts.feeRatePerSide * 2 + executionCosts.spreadRateRoundTrip + executionCosts.slippageRatePerSide * 2 },
     ml: { classification, probability, majorityComparison, momentumComparison, backtest: mlBacktest },
     baselines: { majorityBacktest, momentumBacktest },
