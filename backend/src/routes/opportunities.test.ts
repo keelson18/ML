@@ -90,6 +90,7 @@ describe('market-wide opportunity feed', () => {
     dbState.rows = [
       row('fresh-watch', new Date((now - 60) * 1000).toISOString(), 'WATCHING'),
       row('fresh-trigger', new Date((now - 120) * 1000).toISOString(), 'TRIGGERED'),
+      row('older-opposite-candidate', new Date((now - 300) * 1000).toISOString(), 'WATCHING'),
       row('expired', new Date((now - 10 * 60 * 60) * 1000).toISOString(), 'WATCHING'),
       { ...row('malformed', new Date((now - 60) * 1000).toISOString()), decision: { opportunity: { direction: 'BUY' } } },
     ];
@@ -117,6 +118,21 @@ describe('market-wide opportunity feed', () => {
       ['symbol', 'EURUSD'], ['timeframe', '15m'], ['asset_class', 'forex'],
     ]);
     expect(response.json().opportunities).toHaveLength(1);
+  });
+
+  it('does not resurrect an older WATCHING setup when the latest setup is TRIGGERED', async () => {
+    const now = Date.now();
+    dbState.rows = [
+      row('latest-triggered', new Date(now - 60_000).toISOString(), 'TRIGGERED'),
+      row('older-watching', new Date(now - 120_000).toISOString(), 'WATCHING'),
+    ];
+    app = await createApp();
+    const response = await app.inject({
+      url: '/api/v1/opportunities?status=WATCHING',
+      headers: { authorization: 'Bearer test-user' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().opportunities).toEqual([]);
   });
 
   it('fails closed when persisted analysis cannot be read', async () => {
