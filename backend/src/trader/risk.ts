@@ -2,7 +2,7 @@
 import type { PaperAccountState, PaperPosition, PaperTrade } from '../engines/paper-execution';
 import type { Timeframe } from '../../../src/lib/types';
 import { candleSeconds } from './candle-math';
-import { traderConfig } from './config';
+import { resolveExecutionCostRates, traderConfig } from './config';
 import { getCorrelationCluster } from './constants';
 import type { TradePlan } from './types';
 
@@ -51,6 +51,7 @@ export interface PositionSizingInput {
   cash: number;
   grossExposure: number;
   symbolExposure: number;
+  symbol?: string;
   feeRate?: number;
   slippageRate?: number;
   riskPercent?: number;
@@ -66,8 +67,9 @@ export interface PositionSizingResult {
 }
 
 export function calculatePositionSize(input: PositionSizingInput): PositionSizingResult {
-  const feeRate = input.feeRate ?? traderConfig.FEE_RATE;
-  const slippageRate = input.slippageRate ?? traderConfig.SLIPPAGE_RATE;
+  const configuredCosts = input.symbol ? resolveExecutionCostRates(input.symbol) : { feeRatePerSide: traderConfig.FEE_RATE, slippageRatePerSide: traderConfig.SLIPPAGE_RATE };
+  const feeRate = input.feeRate ?? configuredCosts.feeRatePerSide;
+  const slippageRate = input.slippageRate ?? configuredCosts.slippageRatePerSide;
   const validInputs = [input.equity, input.entry, input.invalidation, input.cash, input.grossExposure, input.symbolExposure, feeRate, slippageRate].every(Number.isFinite)
     && input.equity > 0 && input.entry > 0 && input.entry <= Number.MAX_SAFE_INTEGER
     && input.invalidation > 0 && input.invalidation <= Number.MAX_SAFE_INTEGER && input.invalidation < input.entry
@@ -107,9 +109,10 @@ export function calculatePositionSize(input: PositionSizingInput): PositionSizin
   return { accepted: true, quantity, riskCash, perUnitRisk };
 }
 
-export function estimateOpenLongStopRisk(position: Pick<PaperPosition, 'entryPrice' | 'stopLoss' | 'quantity'>, costs: { feeRate?: number; slippageRate?: number } = {}): number {
-  const feeRate = costs.feeRate ?? traderConfig.FEE_RATE;
-  const slippageRate = costs.slippageRate ?? traderConfig.SLIPPAGE_RATE;
+export function estimateOpenLongStopRisk(position: Pick<PaperPosition, 'symbol' | 'entryPrice' | 'stopLoss' | 'quantity'>, costs: { feeRate?: number; slippageRate?: number } = {}): number {
+  const configuredCosts = resolveExecutionCostRates(position.symbol);
+  const feeRate = costs.feeRate ?? configuredCosts.feeRatePerSide;
+  const slippageRate = costs.slippageRate ?? configuredCosts.slippageRatePerSide;
   if (![position.entryPrice, position.quantity, feeRate, slippageRate].every(Number.isFinite)
     || position.entryPrice <= 0 || position.quantity <= 0 || feeRate < 0 || feeRate >= 1 || slippageRate < 0 || slippageRate >= 1) return Number.POSITIVE_INFINITY;
   const stop = position.stopLoss ?? position.entryPrice;
@@ -238,7 +241,7 @@ export function evaluatePaperEntryRiskGate(input: {
     grossExposure: marked.grossExposure,
     symbolExposure: marked.positions.filter((position) => position.position.symbol === input.plan.symbol)
       .reduce((sum, position) => sum + position.currentPrice * position.position.quantity, 0),
-    feeRate: input.feeRate, slippageRate: input.slippageRate, riskPercent: input.riskPercent,
+    symbol: input.plan.symbol, feeRate: input.feeRate, slippageRate: input.slippageRate, riskPercent: input.riskPercent,
   });
   if (!sizing.accepted) return { approved: false, quantity: 0, reason: sizing.reason };
   const openRisk = openPositions.reduce((sum, position) => sum + estimateOpenLongStopRisk(position, input), 0);
