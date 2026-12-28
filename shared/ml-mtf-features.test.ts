@@ -26,7 +26,7 @@ describe('leak-safe MTF feature alignment', () => {
   });
 
   it('aligns only completed higher-timeframe candles and never reads a future bar', () => {
-    const base = series(240, 0, 3_600);
+    const base = series(300, 0, 3_600);
     const fourHour = series(200, -400 * 3_600, 4 * 3_600);
     const daily = series(80, -40 * 86_400, 86_400);
     const changedFourHour = fourHour.map((candle) => candle.time === 200 * 3_600
