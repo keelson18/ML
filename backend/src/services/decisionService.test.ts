@@ -1,11 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import type { Candle } from '../../../src/lib/types';
-import { analyze } from './decisionService';
+import { analyze, resolveSymbolSpreadRate } from './decisionService';
 
 const candles: Candle[] = Array.from({ length: 240 }, (_, index) => {
   const close = 100 + index * 0.4;
   return { time: Math.floor(Date.now() / 3_600_000) * 3_600 - (240 - index) * 3_600,
     open: close - 0.1, high: close + 0.3, low: close - 0.3, close, volume: 1_000 };
+});
+
+describe('symbol spread conversion', () => {
+  it('converts an absolute quote-price spread into a fraction of the current price', () => {
+    expect(resolveSymbolSpreadRate({ absoluteSpread: 20, referencePrice: 100_000 })).toBeCloseTo(0.0002, 10);
+    expect(resolveSymbolSpreadRate({ absoluteSpread: 0.00008, referencePrice: 1.08 })).toBeCloseTo(0.000074074074, 10);
+    expect(resolveSymbolSpreadRate({ absoluteSpread: 0.01, referencePrice: 150 })).toBeCloseTo(0.000066666667, 10);
+  });
+
+  it('preserves legacy fractional spreads and fails closed on invalid absolute reference prices', () => {
+    expect(resolveSymbolSpreadRate({ fractionalSpread: 0.0005, referencePrice: 100 })).toBe(0.0005);
+    expect(resolveSymbolSpreadRate({ absoluteSpread: 0.2, referencePrice: 0 })).toBeUndefined();
+    expect(resolveSymbolSpreadRate({ absoluteSpread: -1, referencePrice: 100 })).toBeUndefined();
+    expect(resolveSymbolSpreadRate({})).toBeUndefined();
+  });
 });
 
 describe('decision service risk context', () => {
