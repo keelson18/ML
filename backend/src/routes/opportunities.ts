@@ -62,7 +62,7 @@ export async function opportunityRoutes(app: FastifyInstance) {
       .not('decision->opportunity', 'is', null)
       .gte('candle_time', since)
       .order('candle_time', { ascending: false })
-      .limit(500);
+      .limit(1000);
     if (filters.symbol) query = query.eq('symbol', filters.symbol);
     if (filters.timeframe) query = query.eq('timeframe', filters.timeframe);
     if (filters.assetClass) query = query.eq('asset_class', filters.assetClass);
@@ -74,6 +74,7 @@ export async function opportunityRoutes(app: FastifyInstance) {
     }
 
     const nowSeconds = Math.floor(Date.now() / 1000);
+    const seenMarkets = new Set<string>();
     const opportunities = (data ?? []).flatMap((row) => {
       const decision = row.decision as Record<string, unknown> | null;
       const opportunity = decision?.opportunity;
@@ -82,6 +83,11 @@ export async function opportunityRoutes(app: FastifyInstance) {
       if (!Number.isFinite(candleSecondsValue)) return [];
       const expiresAtSeconds = candleSecondsValue + candleSeconds(row.timeframe, candleSecondsValue) * 24;
       if (expiresAtSeconds <= nowSeconds) return [];
+      // Keep only the newest candidate for each instrument/timeframe. Older opposite-side
+      // candidates must not appear beside a newer setup for the same chart.
+      const marketKey = `${row.symbol}:${row.timeframe}`;
+      if (seenMarkets.has(marketKey)) return [];
+      seenMarkets.add(marketKey);
       if (filters.status && opportunity.status !== filters.status) return [];
       return [{
         id: String(row.id),
