@@ -3,7 +3,7 @@
  * No network calls, database writes, live orders, or model promotion occur.
  *
  * Example:
- * pnpm ml:backtest:csv -- --symbol=BTCUSD --timeframe=1h --timezone=UTC \
+ * pnpm ml:backtest:csv -- --symbol=BTCUSD --timeframe=5m --timezone=UTC \
  *   --start=2025-01-01T00:00:00Z --end=2026-01-01T00:00:00Z \
  *   --file=./data/BTCUSD.csv --side=mid --fee-per-side=0.0005 \
  *   --spread-round-trip=0.001 --slippage-per-side=0.0005
