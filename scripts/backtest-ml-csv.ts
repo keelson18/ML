@@ -119,7 +119,14 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
       return labelThreeClass((candle.close - previous.close) / previous.close, threshold);
     });
     const testIndices = pick(built.sampleIndices, testRows);
-    const testReturns = pick(built.forwardReturns, testRows);
+    // A signal is available only after its candle closes. Simulate entry at the
+    // next candle open and exit at the close of the five-candle horizon candle.
+    const testReturns = testIndices.map((sampleIndex) => {
+      const entry = dataset.candles[sampleIndex + 1];
+      const exit = dataset.candles[sampleIndex + 5];
+      if (!entry || !exit || entry.open <= 0) throw new Error('A test signal has no complete next-open execution window.');
+      return (exit.close - entry.open) / entry.open;
+    });
     const testRegimes = pick(built.features, testRows).map(regime);
     const classification = predictionMetrics(predictions, testLabels);
     const probability = probabilityMetrics(testProbabilities, testLabels);
@@ -160,7 +167,7 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
     warning: 'Research result only. Not a live-trading recommendation, model approval, or guarantee of future performance.',
     instrument: { symbol, timeframe, provider: dataset.provider, priceSide: dataset.priceSide, spreadMode: dataset.spreadMode },
     dataset: { id: dataset.datasetId, sha256: dataset.dataHash, bars: dataset.coverage.bars, start: dataset.coverage.start, end: dataset.coverage.end, quality: dataset.quality },
-    methodology: { horizonBars: 5, featureSchema: 'ohlcv-regime-18-v2', split: '4-fold expanding-window purged walk-forward', folds: foldReports, outOfSampleTestSamples: outOfSample.labels.length, epochs, minimumMoveAtr },
+    methodology: { horizonBars: 5, execution: 'signal after candle close; enter next candle open; exit horizon candle close', featureSchema: 'ohlcv-regime-18-v2', split: '4-fold expanding-window purged walk-forward', folds: foldReports, outOfSampleTestSamples: outOfSample.labels.length, epochs, minimumMoveAtr },
     executionCosts: { ...costs, roundTripRate: costs.feeRatePerSide * 2 + costs.spreadRateRoundTrip + costs.slippageRatePerSide * 2 },
     ml: { classification, probability, majorityComparison, momentumComparison, backtest: mlBacktest },
     baselines: { majorityBacktest, momentumBacktest },
