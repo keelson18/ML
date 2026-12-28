@@ -113,19 +113,28 @@ export async function fetchMLPrediction(
 
 // Autonomous scanner inference is read-only: it can use an already trained, fresh model,
 // but it must never fan out first-time model training across the whole market universe.
-export async function fetchExistingMLPrediction(pair: string, timeframe: Timeframe): Promise<MLPrediction | undefined> {
+export async function fetchExistingMLPrediction(
+  pair: string,
+  timeframe: Timeframe,
+  expectedCandles?: readonly Candle[],
+): Promise<MLPrediction | undefined> {
   if (config.mlServiceApiKey.trim().length < 32) return undefined;
-  const key = `${pair}:${timeframe}`;
-  if ((missingModelUntil.get(key) ?? 0) > Date.now()) return undefined;
-  const cached = existingPredictionCache.get(key);
+  if (expectedCandles && (expectedCandles.length < 210 || expectedCandles.length > 1000)) return undefined;
+  const modelKey = `${pair}:${timeframe}`;
+  if ((missingModelUntil.get(modelKey) ?? 0) > Date.now()) return undefined;
+  const datasetFingerprint = expectedCandles
+    ? await fingerprintCandleDataset(pair, timeframe, expectedCandles)
+    : 'latest';
+  const cacheKey = `${modelKey}:${datasetFingerprint}`;
+  const cached = existingPredictionCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.prediction;
   try {
-    const prediction = await requestPrediction(pair, timeframe, undefined, false);
-    existingPredictionCache.set(key, { prediction, expiresAt: Date.now() + EXISTING_PREDICTION_CACHE_MS });
+    const prediction = await requestPrediction(pair, timeframe, undefined, false, expectedCandles);
+    existingPredictionCache.set(cacheKey, { prediction, expiresAt: Date.now() + EXISTING_PREDICTION_CACHE_MS });
     return prediction;
   } catch (error) {
     if (error instanceof MLPredictionServiceError && error.status === 404) {
-      missingModelUntil.set(key, Date.now() + MISSING_MODEL_CACHE_MS);
+      missingModelUntil.set(modelKey, Date.now() + MISSING_MODEL_CACHE_MS);
       return undefined;
     }
     throw error;
