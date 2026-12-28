@@ -378,12 +378,19 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     || !trainingDatasetId
     || !Number.isFinite(dataStart) || !Number.isFinite(dataEnd) || dataEnd < dataStart
     || typeof row.trained_at !== 'string') throw new Error('Persisted ML model artifact failed schema validation.');
+  const persistedTestMetricValues = row.test_metrics as Record<string, unknown>;
   const metrics: ModelMetrics = {
     accuracy: test.accuracy, f1: test.f1, samples: test.samples,
     trainAccuracy: train.accuracy, trainF1: train.f1, trainSamples: train.samples,
     momentumBaselineAccuracy: baseline, noEdge: row.no_edge || !baselineComparison.beatsBaseline || !safeMajorityBaselineComparison.beatsBaseline, baselineComparison, majorityBaselineComparison: safeMajorityBaselineComparison,
     ...(test.brierScore !== undefined ? { brierScore: test.brierScore } : {}),
     ...(test.logLoss !== undefined ? { logLoss: test.logLoss } : {}),
+    ...(persistedTestMetricValues.regimeMetrics && typeof persistedTestMetricValues.regimeMetrics === 'object'
+      ? { regimeMetrics: persistedTestMetricValues.regimeMetrics as ModelMetrics['regimeMetrics'] } : {}),
+    expectedNetReturnPct: typeof persistedTestMetricValues.expectedNetReturnPct === 'number'
+      ? persistedTestMetricValues.expectedNetReturnPct : null,
+    expectedNetReturnSamples: typeof persistedTestMetricValues.expectedNetReturnSamples === 'number'
+      ? persistedTestMetricValues.expectedNetReturnSamples : 0,
   };
   return {
     weights, mean, std, bias, metrics, returnCalibration: calibration,
