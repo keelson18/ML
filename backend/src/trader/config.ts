@@ -119,3 +119,16 @@ export function parseTraderConfig(source: NodeJS.ProcessEnv = process.env): Trad
 }
 
 export const traderConfig = parseTraderConfig();
+
+export interface ExecutionCostRates {
+  feeRatePerSide: number;
+  slippageRatePerSide: number;
+}
+
+/** Per-symbol overrides take precedence; global rates remain explicit fallbacks. */
+export function resolveExecutionCostRates(symbol: string): ExecutionCostRates {
+  return {
+    feeRatePerSide: traderConfig.FEE_RATES_JSON[symbol] ?? traderConfig.FEE_RATE,
+    slippageRatePerSide: traderConfig.SLIPPAGE_RATES_JSON[symbol] ?? traderConfig.SLIPPAGE_RATE,
+  };
+}
