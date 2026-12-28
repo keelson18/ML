@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Candle } from '../../../src/lib/types';
-import { analyze, resolveSymbolExecutionCosts, resolveSymbolSpreadRate } from './decisionService';
+import { analyze, resolveBidAskSpreadRate, resolveSymbolExecutionCosts, resolveSymbolSpreadRate } from './decisionService';
 
 const candles: Candle[] = Array.from({ length: 240 }, (_, index) => {
   const close = 100 + index * 0.4;
@@ -13,6 +13,14 @@ describe('symbol spread conversion', () => {
     expect(resolveSymbolSpreadRate({ absoluteSpread: 20, referencePrice: 100_000 })).toBeCloseTo(0.0002, 10);
     expect(resolveSymbolSpreadRate({ absoluteSpread: 0.00008, referencePrice: 1.08 })).toBeCloseTo(0.000074074074, 10);
     expect(resolveSymbolSpreadRate({ absoluteSpread: 0.01, referencePrice: 150 })).toBeCloseTo(0.000066666667, 10);
+  });
+
+  it('derives the full round-trip spread from a validated live bid/ask quote', () => {
+    expect(resolveBidAskSpreadRate('99.9', '100.1')).toBeCloseTo(0.002, 10);
+    expect(resolveBidAskSpreadRate('100', '100')).toBe(0);
+    expect(resolveBidAskSpreadRate('0', '100')).toBeUndefined();
+    expect(resolveBidAskSpreadRate('101', '100')).toBeUndefined();
+    expect(resolveBidAskSpreadRate('not-a-price', '100')).toBeUndefined();
   });
 
   it('preserves legacy fractional spreads and fails closed on invalid absolute reference prices', () => {
