@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { labelThreeClass } from './ml-features';
+import { MTF_FEATURE_SCHEMA_V1 } from './ml-mtf-features';
 import { applyTemperatureScaling, fitTemperatureScaling, groupedPredictionMetrics, predictSoftmax, predictionMetrics, probabilityMetrics, softmax, trainSoftmax } from './ml-multiclass';
 
 describe('versioned three-class prediction foundation', () => {
@@ -48,8 +49,8 @@ describe('versioned three-class prediction foundation', () => {
   });
 
   it('binds model artifacts to the feature schema used during training', () => {
-    const model = trainSoftmax([[-2, 0], [-1, 0], [0, 1], [0.2, 1], [1, 2], [2, 2]], [0, 0, 1, 1, 2, 2], 100, 0.1, 'ohlcv-mtf-compact-v1');
-    expect(model.featureSchemaVersion).toBe('ohlcv-mtf-compact-v1');
+    const model = trainSoftmax([[-2, 0], [-1, 0], [0, 1], [0.2, 1], [1, 2], [2, 2]], [0, 0, 1, 1, 2, 2], 100, 0.1, MTF_FEATURE_SCHEMA_V1);
+    expect(model.featureSchemaVersion).toBe(MTF_FEATURE_SCHEMA_V1);
     expect(predictSoftmax(model, [0, 1]).reduce((sum, value) => sum + value, 0)).toBeCloseTo(1);
   });
 
