@@ -11,8 +11,10 @@ interface ManifestRun {
   timezone: string;
   start: string;
   end: string;
-  file: string;
-  side: 'mid';
+  file?: string;
+  bidFile?: string;
+  askFile?: string;
+  side: 'mid' | 'bid-ask';
   feeRatePerSide: number;
   spreadRateRoundTrip: number;
   slippageRatePerSide: number;
@@ -32,7 +34,11 @@ function validateRun(value: unknown, index: number, manifestDirectory: string): 
   for (const key of required) if (typeof run[key] !== 'string' || !(run[key] as string).trim()) {
     throw new Error(`Manifest run ${index + 1} is missing ${key}.`);
   }
-  if (run.side !== 'mid') throw new Error(`Manifest run ${index + 1}: only explicitly labelled MID-price CSV files are currently supported.`);
+  const singleMid = run.side === 'mid' && typeof run.file === 'string' && Boolean(run.file.trim())
+    && run.bidFile === undefined && run.askFile === undefined;
+  const paired = run.side === 'bid-ask' && typeof run.bidFile === 'string' && Boolean(run.bidFile.trim())
+    && typeof run.askFile === 'string' && Boolean(run.askFile.trim()) && run.file === undefined;
+  if (!singleMid && !paired) throw new Error(`Manifest run ${index + 1}: provide either file with side=mid, or bidFile and askFile with side=bid-ask.`);
   const symbol = (run.symbol as string).trim().toUpperCase();
   const market = getMarket(symbol);
   if (!market || !market.isActive) throw new Error(`Manifest run ${index + 1}: ${symbol} is not an active instrument in the market registry.`);
@@ -50,7 +56,9 @@ function validateRun(value: unknown, index: number, manifestDirectory: string): 
   const args: Record<string, string> = {
     symbol, timeframe, timezone: (run.timezone as string).trim(),
     start: new Date(start).toISOString(), end: new Date(end).toISOString(),
-    file: resolve(manifestDirectory, run.file as string), side: 'mid',
+    ...(singleMid ? { file: resolve(manifestDirectory, run.file as string), side: 'mid' } : {
+      'bid-file': resolve(manifestDirectory, run.bidFile as string), 'ask-file': resolve(manifestDirectory, run.askFile as string), side: 'bid-ask',
+    }),
     'fee-per-side': rate('feeRatePerSide'),
     'spread-round-trip': rate('spreadRateRoundTrip'),
     'slippage-per-side': rate('slippageRatePerSide'),
