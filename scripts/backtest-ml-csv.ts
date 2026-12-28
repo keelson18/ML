@@ -162,8 +162,8 @@ async function main() {
     dataset: { id: dataset.datasetId, sha256: dataset.dataHash, bars: dataset.coverage.bars, start: dataset.coverage.start, end: dataset.coverage.end, quality: dataset.quality },
     methodology: { horizonBars: 5, featureSchema: 'ohlcv-regime-18-v2', split: '4-fold expanding-window purged walk-forward', folds: foldReports, outOfSampleTestSamples: outOfSample.labels.length, epochs, minimumMoveAtr },
     executionCosts: { ...costs, roundTripRate: costs.feeRatePerSide * 2 + costs.spreadRateRoundTrip + costs.slippageRatePerSide * 2 },
-    ml: { classification, probability: probabilities, majorityComparison, momentumComparison, backtest: mlBacktest },
-    baselines: { majorityClass, majorityBacktest, momentumBacktest },
+    ml: { classification, probability, majorityComparison, momentumComparison, backtest: mlBacktest },
+    baselines: { majorityBacktest, momentumBacktest },
     promotionEligible: false,
     generatedAt: new Date().toISOString(),
   }, null, 2));
