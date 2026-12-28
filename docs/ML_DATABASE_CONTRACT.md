@@ -18,6 +18,7 @@ The current migrations already support the regime-aware MTF contract:
 - `20261228030000_ml_regime_feature_snapshot.sql` requires all 18 base feature keys, numeric snapshot values, and permits 18–50 keys. The current MTF vectors fit this limit: 42 features for 15m/30m/1h (two 12-feature higher-timeframe blocks) and 30 for 4h (one block).
 - `20261228040000_ml_model_deployment_events.sql` creates the append-only deployment audit log with artifact foreign-key lineage and service-role-only access.
 - `20261228050000_ml_model_deployment_rpc.sql` serializes deployment changes per symbol/timeframe and rejects stale active-version updates.
+- `supabase/tests/ml_regime_feature_schema.test.sql` checks the deployed MTF schema identifier, feature snapshot bounds, and deployment-history RLS/access controls.
 
 No additional database migration is required for the offline MTF backtester: it does not insert, update or delete production records. It uses the same shared MTF feature builder and feature-dataset fingerprinting code, but trains temporary research models locally. It does not load active database weights and cannot approve or deploy a model.
 
