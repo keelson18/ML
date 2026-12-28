@@ -46,6 +46,17 @@ describe('leak-safe MTF feature alignment', () => {
     expect(changed.features[3]?.slice(14, 22)).not.toEqual(original.features[3]?.slice(14, 22));
   });
 
+  it('includes the latest completed base candle only for inference tail rows', () => {
+    const base = series(300, 0, 3_600);
+    const fourHour = series(200, -400 * 3_600, 4 * 3_600);
+    const daily = series(80, -40 * 86_400, 86_400);
+    const training = computeMtfFeatures(base, '1h', { '4h': fourHour, '1d': daily });
+    const inference = computeMtfFeatures(base, '1h', { '4h': fourHour, '1d': daily }, { includeUnlabeledTail: true });
+    expect(training.sampleIndices.at(-1)).toBe(294);
+    expect(inference.sampleIndices.at(-1)).toBe(299);
+    expect(inference.labels.at(-1)).toBeNull();
+  });
+
   it('fails closed when a required higher-timeframe history is missing', () => {
     const base = series(240, 0, 3_600);
     expect(() => computeMtfFeatures(base, '1h', { '4h': series(40, -200 * 3_600, 4 * 3_600) }))
