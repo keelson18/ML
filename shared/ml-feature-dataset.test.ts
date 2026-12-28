@@ -45,7 +45,10 @@ describe('fingerprintFeatureDataset', () => {
   it('changes when the feature schema changes', async () => {
     const base = candles(240, 900);
     const first = await fingerprintFeatureDataset('BTCUSD', '15m', base, [], 'ohlcv-indicators-14-v1');
-    const second = await fingerprintFeatureDataset('BTCUSD', '15m', base, [], 'ohlcv-mtf-compact-v1');
+    const second = await fingerprintFeatureDataset('BTCUSD', '15m', base, [
+      { timeframe: '1h', candles: candles(80, 3600) },
+      { timeframe: '4h', candles: candles(80, 14400) },
+    ], 'ohlcv-mtf-compact-v1');
     expect(second).not.toBe(first);
   });
 });
