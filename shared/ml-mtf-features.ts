@@ -15,6 +15,14 @@ const COMPACT_FEATURE_NAMES = [
   'bollingerWidth20', 'volumeChange', 'atr14Pct',
 ] as const;
 
+export function mtfFeatureNames(timeframe: string): string[] {
+  const required = requiredMtfTimeframes(timeframe);
+  return [
+    ...ML_FEATURE_NAMES,
+    ...required.flatMap((higher) => COMPACT_FEATURE_NAMES.map((name) => `${higher}.${name}`)),
+  ];
+}
+
 export function requiredMtfTimeframes(timeframe: string): string[] {
   return [...(MTF_TIMEFRAMES[timeframe] ?? [])];
 }
@@ -104,10 +112,7 @@ export function computeMtfFeatures(
     higherRows.set(higher, { candles, rows: compactHigherFeatures(candles), seconds: validateTimeframe(higher) });
   }
 
-  const featureNames = [
-    ...ML_FEATURE_NAMES,
-    ...required.flatMap((higher) => COMPACT_FEATURE_NAMES.map((name) => `${higher}.${name}`)),
-  ];
+  const featureNames = mtfFeatureNames(timeframe);
   const features: number[][] = [];
   const labels: Array<number | null> = [];
   const sampleIndices: number[] = [];
