@@ -131,7 +131,9 @@ const modelKey = (pair: string, timeframe: string) => `${pair}:${timeframe}`;
 async function ensureModel(supabase: SupabaseClient, pair: string, timeframe: string, accessToken: string): Promise<ModelState> {
   const key = modelKey(pair, timeframe);
   const existing = modelStates.get(key);
-  if (existing && Date.now() - existing.loadedAt < MODEL_CACHE_TTL_MS) return existing;
+  const cacheTtl = existing?.approvalState === 'approved' && !existing.metrics.noEdge
+    ? MODEL_CACHE_TTL_MS : Math.min(MODEL_CACHE_TTL_MS, 15_000);
+  if (existing && Date.now() - existing.loadedAt < cacheTtl) return existing;
   const persisted = await loadPersistedModel(supabase, pair, timeframe);
   if (persisted) {
     modelStates.set(key, persisted);
