@@ -1,6 +1,6 @@
-import { fingerprintCandleDataset, type CandleFingerprintInput } from './candle-dataset';
-import { requiredMtfTimeframes, MTF_FEATURE_SCHEMA_V1 } from './ml-mtf-features';
-import { FEATURE_SCHEMA_OHLCV_V1 } from './ml-multiclass';
+import { fingerprintCandleDataset, type CandleFingerprintInput } from './candle-dataset.ts';
+import { requiredMtfTimeframes, MTF_FEATURE_SCHEMA_V1 } from './ml-mtf-features.ts';
+import { FEATURE_SCHEMA_OHLCV_V1 } from './ml-multiclass.ts';
 
 export interface FeatureDatasetSeries {
   timeframe: string;
