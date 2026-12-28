@@ -517,7 +517,7 @@ Deno.serve(async (req: Request) => {
       let artifact: Record<string, unknown> | null = null;
       if (!modelState) {
         let query = supabase.from('ml_model_artifacts')
-          .select('symbol,timeframe,version,trained_at,data_start,data_end,dataset_id,training_metrics,test_metrics,momentum_baseline_accuracy,no_edge,prediction_schema_version,class_counts,model_family,approval_state,feature_schema_version')
+          .select('symbol,timeframe,version,trained_at,data_start,data_end,dataset_id,training_metrics,test_metrics,momentum_baseline_accuracy,no_edge,prediction_schema_version,class_counts,model_family,approval_state,feature_schema_version,calibrated,cost_assumptions')
           .eq('algorithm', 'softmax-regression-v2').eq('prediction_schema_version', PREDICTION_SCHEMA_VERSION)
           .eq('model_family', 'softmax-regression-v2').eq('prediction_horizon', PRED_HORIZON);
         if (pair && timeframe) {
