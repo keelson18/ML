@@ -195,10 +195,16 @@ function structuralPlan(context: DecisionEngineContext, market: ReturnType<typeo
   const risk = Math.abs(entry - protectiveStop);
   if (!Number.isFinite(risk) || risk <= 0 || protectiveStop <= 0) return undefined;
   const minimumRiskReward = Math.max(context.risk.limits.minRiskReward, context.assumptions.minimumRiskReward);
+  const executionCosts = context.assumptions.executionCosts;
+  const estimatedRoundTripCostRate = executionCosts
+    ? executionCosts.feeRatePerSide * 2 + executionCosts.spreadRateRoundTrip + executionCosts.slippageRatePerSide * 2
+    : 0;
+  const estimatedCostPerUnit = entry * estimatedRoundTripCostRate;
   // Prefer a real opposing swing/liquidity pool. If none exists, use a transparent
-  // R-multiple objective derived from the structural stop distance.
+  // R-multiple objective that leaves enough room to meet the NET R:R after costs.
+  const fallbackReward = risk * minimumRiskReward + estimatedCostPerUnit * (minimumRiskReward + 1);
   const target = liquidityTarget ?? swingTarget
-    ?? (direction === 'buy' ? entry + risk * minimumRiskReward : entry - risk * minimumRiskReward);
+    ?? (direction === 'buy' ? entry + fallbackReward : entry - fallbackReward);
   if (!Number.isFinite(target) || (direction === 'buy' ? target <= entry : target >= entry)) return undefined;
 
   const priorCandles = context.candles.slice(-6, -1);
