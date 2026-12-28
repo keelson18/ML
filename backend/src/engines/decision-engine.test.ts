@@ -218,7 +218,8 @@ describe('master decision staged behavior', () => {
     const result = masterDecisionEngine.analyze(context({ candlesByTimeframe: { '4h': alignedHigher } }));
     expect(result.result.opportunity).toBeDefined();
     expect(result.result.opportunity?.targets.length).toBeGreaterThan(0);
-    expect(result.result.opportunity?.grossRiskReward).toBeGreaterThan(0);
+    expect(result.result.opportunity?.grossRiskReward).toBeGreaterThanOrEqual(2);
+    expect(result.result.opportunity?.netRiskReward).toBeGreaterThanOrEqual(2);
     expect(result.result.decisionTrace.gates.find((gate) => gate.name === 'structural_plan')?.passed).toBe(true);
   });
 
