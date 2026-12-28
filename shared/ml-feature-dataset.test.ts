@@ -42,6 +42,12 @@ describe('fingerprintFeatureDataset', () => {
     expect(second).toBe(first);
   });
 
+  it('rejects incomplete MTF series instead of creating a misleading fingerprint', async () => {
+    await expect(fingerprintFeatureDataset('BTCUSD', '15m', candles(240, 900), [
+      { timeframe: '1h', candles: candles(80, 3600) },
+    ], 'ohlcv-mtf-compact-v1')).rejects.toThrow(/Every required higher-timeframe series/);
+  });
+
   it('changes when the feature schema changes', async () => {
     const base = candles(240, 900);
     const first = await fingerprintFeatureDataset('BTCUSD', '15m', base, [], 'ohlcv-indicators-14-v1');
