@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { getMarket } from './markets';
+import { ALL_MARKET_TYPES, getMarket, getTrackedMarkets } from './markets';
 import {
   contractSize,
   isProviderSupportedMarket,
+  PROVIDER_CAPABILITIES,
+  supportsTimeframe,
   marketSessionModel,
   paperEligibilityReason,
   paperSettlementEligible,
@@ -29,6 +31,22 @@ describe('provider capability resolution', () => {
     expect(providerSupport(market('EURUSD'))).toMatchObject({ supported: true, provider: 'twelvedata', sourceSymbol: 'EUR/USD' });
     expect(providerSupport(market('SPX500'))).toMatchObject({ supported: true, provider: 'massive', sourceSymbol: 'I:SPX' });
     expect(providerSupport(market('AAPL'))).toMatchObject({ supported: true, provider: 'massive', sourceSymbol: 'AAPL' });
+  });
+
+  it('builds scanner candidates across every configured asset class without including unmapped instruments', () => {
+    const tracked = getTrackedMarkets();
+    expect(new Set(tracked.map((instrument) => instrument.marketType))).toEqual(new Set(ALL_MARKET_TYPES));
+    expect(tracked.length).toBeGreaterThan(0);
+    expect(tracked.every((instrument) => instrument.isActive && providerSupport(instrument).supported)).toBe(true);
+    expect(tracked.some((instrument) => instrument.symbol === 'XAUUSD' && instrument.marketType === 'commodity')).toBe(true);
+    expect(tracked.some((instrument) => instrument.symbol === 'JP225')).toBe(false);
+    expect(tracked.every((instrument) => supportsTimeframe(instrument, '1h'))).toBe(true);
+  });
+
+  it('does not advertise quote streaming or bid/ask capabilities that providers do not expose', () => {
+    expect(PROVIDER_CAPABILITIES.massive).toMatchObject({ historicalCandles: true, liveStream: false, latestPrice: false, bestBidAsk: false });
+    expect(PROVIDER_CAPABILITIES.twelvedata).toMatchObject({ historicalCandles: true, liveStream: true, latestPrice: false, bestBidAsk: false });
+    expect(PROVIDER_CAPABILITIES.binanceus).toMatchObject({ historicalCandles: true, liveStream: true, latestPrice: true, bestBidAsk: true });
   });
 
   it('reports instruments without an adapter as unsupported instead of inventing a mapping', () => {
