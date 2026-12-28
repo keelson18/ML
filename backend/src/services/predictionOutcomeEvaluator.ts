@@ -1,11 +1,11 @@
 import type { Candle, Timeframe } from '../../../src/lib/types';
-import { candleIndex } from '../../../src/lib/candle-clock';
 import { getSupabaseClient } from '../db';
 import { classifyMlOutcome, multiclassBrierScore } from '../../../shared/ml-outcomes';
 
 interface PendingPrediction {
   id: string;
-  target_candle_index: number;
+  data_end: number;
+  prediction_horizon_bars: number;
   reference_price: number;
   neutral_threshold_pct: number;
   predicted_class: 'BUY' | 'SELL' | 'NO_TRADE';
@@ -13,41 +13,47 @@ interface PendingPrediction {
 }
 
 /**
- * Evaluates immutable model predictions only when their full forward horizon is available.
- * A missed target candle is recorded as missing data, never silently relabelled using a later bar.
+ * Evaluates immutable predictions against the Nth subsequent observed candle.
+ * Counting actual candles (rather than elapsed clock intervals) handles weekends,
+ * exchange sessions and provider gaps consistently with the training label builder.
  */
 export async function evaluatePredictionOutcomes(input: {
   symbol: string;
   timeframe: Timeframe;
-  candle: Candle;
+  candles: readonly Candle[];
   provider: string;
   datasetId: string;
 }): Promise<{ evaluated: number; missedData: number }> {
+  const orderedCandles = [...input.candles].sort((a, b) => a.time - b.time);
+  if (orderedCandles.length === 0) return { evaluated: 0, missedData: 0 };
   const client = getSupabaseClient();
-  const currentIndex = candleIndex(input.timeframe, input.candle.time);
   const { data: pending, error: pendingError } = await client.from('ml_prediction_observations')
-    .select('id,target_candle_index,reference_price,neutral_threshold_pct,predicted_class,probabilities')
+    .select('id,data_end,prediction_horizon_bars,reference_price,neutral_threshold_pct,predicted_class,probabilities')
     .eq('symbol', input.symbol)
     .eq('timeframe', input.timeframe)
     .eq('status', 'pending')
-    .lte('target_candle_index', currentIndex)
-    .order('target_candle_index', { ascending: true })
-    .limit(250);
+    .order('data_end', { ascending: true })
+    .limit(1000);
   if (pendingError) throw new Error('Pending ML predictions could not be loaded for outcome evaluation.');
 
   let evaluated = 0;
   let missedData = 0;
   for (const raw of pending ?? []) {
     const prediction = raw as unknown as PendingPrediction;
-    const targetIndex = Number(prediction.target_candle_index);
+    const dataEnd = Number(prediction.data_end);
+    const horizon = Number(prediction.prediction_horizon_bars);
     const referencePrice = Number(prediction.reference_price);
     const thresholdPct = Number(prediction.neutral_threshold_pct);
-    if (!prediction.id || !Number.isSafeInteger(targetIndex) || !Number.isFinite(referencePrice)
-      || referencePrice <= 0 || !Number.isFinite(thresholdPct) || thresholdPct < 0) {
+    if (!prediction.id || !Number.isSafeInteger(dataEnd) || dataEnd <= 0
+      || !Number.isInteger(horizon) || horizon < 1
+      || !Number.isFinite(referencePrice) || referencePrice <= 0
+      || !Number.isFinite(thresholdPct) || thresholdPct < 0) {
       throw new Error('A stored ML prediction has invalid outcome lineage.');
     }
 
-    if (targetIndex !== currentIndex) {
+    const originIndex = orderedCandles.findIndex((candle) => candle.time === dataEnd);
+    if (originIndex < 0) {
+      if (dataEnd >= orderedCandles[0]!.time) continue;
       const { error: outcomeError } = await client.from('ml_prediction_outcomes').upsert({
         prediction_id: prediction.id,
         evaluation_status: 'missed_data',
@@ -60,14 +66,15 @@ export async function evaluatePredictionOutcomes(input: {
       continue;
     }
 
-    const actualReturnPct = ((input.candle.close / referencePrice) - 1) * 100;
+    const targetCandle = orderedCandles[originIndex + horizon];
+    if (!targetCandle) continue; // Forward horizon has not matured yet.
+    const actualReturnPct = ((targetCandle.close / referencePrice) - 1) * 100;
     const actualClass = classifyMlOutcome(actualReturnPct, thresholdPct);
-    const probabilities = prediction.probabilities;
-    const brierScore = multiclassBrierScore(probabilities, actualClass);
+    const brierScore = multiclassBrierScore(prediction.probabilities, actualClass);
     const { error: outcomeError } = await client.from('ml_prediction_outcomes').upsert({
       prediction_id: prediction.id,
       evaluation_status: 'evaluated',
-      outcome_candle_time: new Date(input.candle.time * 1000).toISOString(),
+      outcome_candle_time: new Date(targetCandle.time * 1000).toISOString(),
       outcome_dataset_id: input.datasetId,
       outcome_provider: input.provider,
       actual_return_pct: actualReturnPct,
