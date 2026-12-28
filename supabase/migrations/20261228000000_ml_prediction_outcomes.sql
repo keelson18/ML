@@ -73,9 +73,32 @@ CREATE TABLE IF NOT EXISTS public.ml_prediction_outcomes (
 CREATE INDEX IF NOT EXISTS ml_prediction_outcomes_status_idx
   ON public.ml_prediction_outcomes (evaluation_status, evaluated_at DESC);
 
+
+-- Prediction payloads are immutable after insertion; only their terminal evaluation status may change.
+CREATE OR REPLACE FUNCTION public.guard_ml_prediction_observation_update()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $
+BEGIN
+  IF (to_jsonb(NEW) - 'status' - 'created_at') IS DISTINCT FROM (to_jsonb(OLD) - 'status' - 'created_at') THEN
+    RAISE EXCEPTION 'ML prediction observations are immutable' USING ERRCODE = '42501';
+  END IF;
+  IF OLD.status <> 'pending' OR NEW.status NOT IN ('evaluated', 'missed_data') THEN
+    RAISE EXCEPTION 'Invalid ML prediction observation status transition' USING ERRCODE = '22023';
+  END IF;
+  RETURN NEW;
+END;
+$;
+
+DROP TRIGGER IF EXISTS ml_prediction_observations_immutable ON public.ml_prediction_observations;
+CREATE TRIGGER ml_prediction_observations_immutable
+  BEFORE UPDATE ON public.ml_prediction_observations
+  FOR EACH ROW EXECUTE FUNCTION public.guard_ml_prediction_observation_update();
+
 ALTER TABLE public.ml_prediction_observations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ml_prediction_outcomes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.ml_prediction_observations FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON public.ml_prediction_outcomes FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.ml_prediction_observations TO service_role;
-GRANT SELECT, INSERT, UPDATE ON public.ml_prediction_outcomes TO service_role;
+GRANT SELECT, INSERT ON public.ml_prediction_outcomes TO service_role;
