@@ -8,6 +8,7 @@ import { fetchMarketData, MarketDataProviderError } from '../services/marketData
 import { fetchExistingMLPrediction } from '../services/mlPredictionService';
 import { persistMarketAnalysis } from '../services/marketIntelligencePersistence';
 import { evaluateSignalOutcomes } from '../services/signalOutcomeEvaluator';
+import { evaluatePredictionOutcomes } from '../services/predictionOutcomeEvaluator';
 import { hasFreshClosedCandleData } from '../trader/market-data-quality';
 import { candleSeconds, selectClosedCandles } from '../trader/candle-math';
 import { traderConfig } from '../trader/config';
@@ -25,6 +26,8 @@ export interface MarketIntelligenceSnapshot {
   signalsPublished: number;
   outcomesEvaluated: number;
   signalsCompleted: number;
+  predictionsEvaluated: number;
+  predictionsMissingData: number;
   lastCycleAt: string | null;
   lastAnalysisAt: string | null;
   lastError: string | null;
@@ -43,7 +46,7 @@ export class MarketIntelligenceScheduler {
     state: config.marketIntelligenceEnabled ? 'stopped' : 'disabled', cycleInProgress: false,
     registeredMarkets: getCanonicalMarketUniverse().filter((market) => market.isActive).length, verifiedMarkets: 0,
     monitoredTimeframes: config.marketIntelligenceTimeframes, analysesPersisted: 0, signalsPublished: 0,
-    outcomesEvaluated: 0, signalsCompleted: 0,
+    outcomesEvaluated: 0, signalsCompleted: 0, predictionsEvaluated: 0, predictionsMissingData: 0,
     lastCycleAt: null, lastAnalysisAt: null, lastError: null,
   };
 
@@ -126,6 +129,20 @@ export class MarketIntelligenceScheduler {
                 symbol: job.symbol, timeframe: job.timeframe, candle: latest,
                 provider: series.dataset.provider, datasetId: series.dataset.id,
               });
+              // Prediction learning is deliberately independent of signal publication:
+              // BUY, SELL and NO_TRADE model observations all mature on their own horizon.
+              const predictionOutcomes = await evaluatePredictionOutcomes({
+                symbol: job.symbol, timeframe: job.timeframe, candle: latest,
+                provider: series.dataset.provider, datasetId: series.dataset.id,
+              }).catch((error) => {
+                console.error(JSON.stringify({
+                  event: 'ml_prediction_outcome_evaluation_failed',
+                  symbol: job.symbol,
+                  timeframe: job.timeframe,
+                  reason: error instanceof Error ? error.message : 'Unknown prediction outcome error.',
+                }));
+                return { evaluated: 0, missedData: 0 };
+              });
               const higherTimeframes = requiredHigherTimeframes(job.timeframe, config.marketIntelligenceTimeframes);
               const higherSeries = await Promise.all(higherTimeframes.map(async (timeframe) => {
                 try {
@@ -139,7 +156,7 @@ export class MarketIntelligenceScheduler {
                 }
               }));
               const higherInput = Object.fromEntries(higherSeries) as HigherTimeframeCandles;
-              const mlPrediction = await fetchExistingMLPrediction(job.symbol, job.timeframe).catch(() => {
+              const mlPrediction = await fetchExistingMLPrediction(job.symbol, job.timeframe, closed).catch(() => {
                 // ML is supplementary evidence. A model-service outage must not suppress
                 // otherwise valid deterministic market analysis or signal lifecycle updates.
                 return undefined;
@@ -168,6 +185,8 @@ export class MarketIntelligenceScheduler {
                 signalsPublished: this.snapshot.signalsPublished + (persisted.signalId && !persisted.duplicate ? 1 : 0),
                 outcomesEvaluated: this.snapshot.outcomesEvaluated + outcomes.evaluated,
                 signalsCompleted: this.snapshot.signalsCompleted + outcomes.terminal,
+                predictionsEvaluated: this.snapshot.predictionsEvaluated + predictionOutcomes.evaluated,
+                predictionsMissingData: this.snapshot.predictionsMissingData + predictionOutcomes.missedData,
                 lastAnalysisAt: new Date().toISOString(),
               };
             } catch (error) {
