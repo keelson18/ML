@@ -27,6 +27,17 @@ function validateTimeframe(timeframe: string): number {
 
 function compactHigherFeatures(candles: readonly MlCandle[]): Map<number, number[]> {
   if (candles.length < 21) return new Map();
+  for (let index = 0; index < candles.length; index += 1) {
+    const candle = candles[index]!;
+    if (![candle.time, candle.open, candle.high, candle.low, candle.close, candle.volume].every(Number.isFinite)
+      || !Number.isSafeInteger(candle.time) || candle.open <= 0 || candle.high <= 0 || candle.low <= 0
+      || candle.close <= 0 || candle.volume < 0
+      || candle.high < Math.max(candle.open, candle.close, candle.low)
+      || candle.low > Math.min(candle.open, candle.close, candle.high)
+      || (index > 0 && candle.time <= candles[index - 1]!.time)) {
+      throw new Error(`Invalid higher-timeframe candle at index ${index}.`);
+    }
+  }
   const closes = candles.map((candle) => candle.close);
   const rsi = computeRsi(closes, 14);
   const atr = new Array<number>(candles.length).fill(0);
