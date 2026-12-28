@@ -130,7 +130,10 @@ export async function fetchExistingMLPrediction(
     : 'latest';
   const cached = existingPredictionCache.get(modelKey);
   const cacheMatchesDataset = !expectedCandles || cached?.prediction.dataset_id === datasetFingerprint;
-  if (cached && cacheMatchesDataset && cached.expiresAt > Date.now()) return cached.prediction;
+  // A base-chart fingerprint cannot prove that higher-timeframe history is unchanged.
+  // Bypass the prediction cache whenever exact candles are supplied; the Edge
+  // Function must rebuild and fingerprint every timeframe before returning a result.
+  if (cached && !expectedCandles && cacheMatchesDataset && cached.expiresAt > Date.now()) return cached.prediction;
   try {
     const prediction = await requestPrediction(pair, timeframe, undefined, false, expectedCandles);
     existingPredictionCache.set(modelKey, { prediction, expiresAt: Date.now() + EXISTING_PREDICTION_CACHE_MS });
