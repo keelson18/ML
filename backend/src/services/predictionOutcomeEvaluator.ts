@@ -52,9 +52,13 @@ export async function evaluatePredictionOutcomes(input: {
       throw new Error('A stored ML prediction has invalid outcome lineage.');
     }
 
+    // Do not label a prediction with a different provider's prices. Keep it pending
+    // until its original provider is available again, rather than recording a false miss.
+    if (prediction.provider !== input.provider) continue;
+
     const originIndex = orderedCandles.findIndex((candle) => candle.time === dataEnd);
-    if (prediction.provider !== input.provider || originIndex < 0) {
-      if (prediction.provider === input.provider && originIndex < 0 && dataEnd >= orderedCandles[0]!.time) continue;
+    if (originIndex < 0) {
+      if (dataEnd >= orderedCandles[0]!.time) continue;
       const { error: outcomeError } = await client.from('ml_prediction_outcomes').upsert({
         prediction_id: prediction.id,
         evaluation_status: 'missed_data',
