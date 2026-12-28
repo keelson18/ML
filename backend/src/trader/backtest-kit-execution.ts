@@ -60,14 +60,16 @@ function buildResult(input: Input, closedEvents: Array<{ event: ClosedEvent; sig
     const exitSpreadRate = resolveSpreadRate(input.symbol, event.pnl.priceClose).spreadRate;
     const entryHalfSpread = entrySpreadRate / 2;
     const exitHalfSpread = exitSpreadRate / 2;
-    const entryPrice = signal.priceOpen * (1 + entryHalfSpread);
-    const exitPrice = event.pnl.priceClose * (1 - exitHalfSpread);
-    const entrySpread = signal.priceOpen * entryHalfSpread * quantity;
-    const exitSpread = event.pnl.priceClose * exitHalfSpread * quantity;
+    const isLong = signal.position === 'long';
+    const entryPrice = signal.priceOpen * (isLong ? 1 + entryHalfSpread : 1 - entryHalfSpread);
+    const exitPrice = event.pnl.priceClose * (isLong ? 1 - exitHalfSpread : 1 + exitHalfSpread);
+    const entrySpread = Math.abs(entryPrice - signal.priceOpen) * quantity;
+    const exitSpread = Math.abs(event.pnl.priceClose - exitPrice) * quantity;
     const spread = entrySpread + exitSpread;
     const pnl = event.pnl.pnlCost - spread;
-    const adjustedStop = signal.originalPriceStopLoss * (1 - resolveSpreadRate(input.symbol, signal.originalPriceStopLoss).spreadRate / 2);
-    const riskCash = quantity * Math.max(0, entryPrice - adjustedStop);
+    const stopHalfSpread = resolveSpreadRate(input.symbol, signal.originalPriceStopLoss).spreadRate / 2;
+    const adjustedStop = signal.originalPriceStopLoss * (isLong ? 1 - stopHalfSpread : 1 + stopHalfSpread);
+    const riskCash = quantity * Math.abs(entryPrice - adjustedStop);
     const fees = signal.cost * input.feeRate * 2;
     const slippage = signal.cost * input.slippageRate * 2;
     const planId = String(signal.payload?.planId ?? signal.id);
@@ -85,10 +87,14 @@ function buildResult(input: Input, closedEvents: Array<{ event: ClosedEvent; sig
 
   const openPositions = [...opened.values()].map((signal) => ({
     position: { id: signal.id, planId: String(signal.payload?.planId ?? signal.id), symbol: input.symbol,
-      side: signal.position, entryPrice: signal.priceOpen * (1 + resolveSpreadRate(input.symbol, signal.priceOpen).spreadRate / 2), quantity: signal.cost / signal.priceOpen,
+      side: signal.position, entryPrice: signal.priceOpen * (signal.position === 'long'
+        ? 1 + resolveSpreadRate(input.symbol, signal.priceOpen).spreadRate / 2
+        : 1 - resolveSpreadRate(input.symbol, signal.priceOpen).spreadRate / 2), quantity: signal.cost / signal.priceOpen,
       stopLoss: signal.priceStopLoss, takeProfit: signal.priceTakeProfit,
       entryFee: signal.cost * input.feeRate, entrySlippage: signal.cost * input.slippageRate,
-      entrySpread: signal.cost * resolveSpreadRate(input.symbol, signal.priceOpen).spreadRate / 2,
+      entrySpread: Math.abs(signal.cost / signal.priceOpen * (signal.priceOpen * (signal.position === 'long'
+        ? 1 + resolveSpreadRate(input.symbol, signal.priceOpen).spreadRate / 2
+        : 1 - resolveSpreadRate(input.symbol, signal.priceOpen).spreadRate / 2) - signal.priceOpen)),
       openedAt: new Date(signal.pendingAt).toISOString() }, exits: [],
   }));
 
