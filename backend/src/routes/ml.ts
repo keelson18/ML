@@ -85,7 +85,8 @@ export async function mlRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const { symbol, timeframe, version } = request.params;
       const reason = typeof request.body?.reason === 'string' ? request.body.reason.trim() : '';
-      if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !getMarket(symbol) || !isTimeframe(timeframe)
+      const market = getMarket(symbol);
+      if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !market || !isSupportedProductMarket(market) || !isTimeframe(timeframe)
         || !/^[A-Za-z0-9._-]{1,100}$/.test(version) || reason.length < 3 || reason.length > 300) {
         return reply.code(400).send({ error: 'A valid symbol, timeframe, model version and 3–300 character reason are required.' });
       }
@@ -133,7 +134,8 @@ export async function mlRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const { symbol, timeframe } = request.params;
       const reason = typeof request.body?.reason === 'string' ? request.body.reason.trim() : '';
-      if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !getMarket(symbol) || !isTimeframe(timeframe)
+      const market = getMarket(symbol);
+      if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !market || !isSupportedProductMarket(market) || !isTimeframe(timeframe)
         || reason.length < 3 || reason.length > 300) {
         return reply.code(400).send({ error: 'A valid symbol, timeframe and 3–300 character reason are required.' });
       }
@@ -149,8 +151,15 @@ export async function mlRoutes(app: FastifyInstance) {
         const { data: previousArtifact, error: artifactError } = await client.from('ml_model_artifacts').select('*')
           .eq('symbol', symbol).eq('timeframe', timeframe).eq('version', previousVersion).maybeSingle();
         if (artifactError) return reply.code(503).send({ error: 'Previous model artifact could not be loaded.' });
-        if (!previousArtifact || !evaluateModelApproval(previousArtifact).approved) {
-          return reply.code(409).send({ error: 'The previous model no longer satisfies the approval policy.' });
+        const expectedFeatureSchema = requiredMtfTimeframes(timeframe).length
+          ? MTF_FEATURE_SCHEMA_V1 : FEATURE_SCHEMA_OHLCV_V1;
+        if (!previousArtifact || previousArtifact.algorithm !== 'softmax-regression-v2'
+          || previousArtifact.prediction_schema_version !== 'prediction-v2'
+          || previousArtifact.model_family !== 'softmax-regression-v2'
+          || previousArtifact.feature_schema_version !== expectedFeatureSchema || previousArtifact.prediction_horizon !== 5
+          || JSON.stringify(previousArtifact.class_mapping) !== JSON.stringify(['SELL', 'NO_TRADE', 'BUY'])
+          || !evaluateModelApproval(previousArtifact).approved) {
+          return reply.code(409).send({ error: 'The previous model no longer satisfies the current compatibility and approval policy.' });
         }
         const { error: insertError } = await client.rpc('record_ml_model_deployment_event', {
           p_symbol: symbol, p_timeframe: timeframe, p_model_version: previousVersion, p_action: 'rollback',
