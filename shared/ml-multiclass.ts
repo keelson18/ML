@@ -92,6 +92,32 @@ export function predictionMetrics(predictions: number[], labels: number[]) {
     balancedAccuracy: perClass.reduce((sum, metric) => sum + metric.recall, 0) / 3, samples: labels.length };
 }
 
+/** Probability-quality metrics for SELL / NO_TRADE / BUY forecasts. Lower is better. */
+export function probabilityMetrics(probabilities: Array<[number, number, number]>, labels: number[]) {
+  if (!labels.length || probabilities.length !== labels.length) {
+    throw new Error('Matching non-empty probability rows and labels are required.');
+  }
+  let brierTotal = 0;
+  let logLossTotal = 0;
+  probabilities.forEach((row, index) => {
+    const label = labels[index]!;
+    if (!Array.isArray(row) || row.length !== 3
+      || row.some((value) => !Number.isFinite(value) || value < 0 || value > 1)
+      || Math.abs(row.reduce((sum, value) => sum + value, 0) - 1) > 1e-6
+      || !Number.isInteger(label) || label < 0 || label > 2) {
+      throw new Error('Probability metrics require valid three-class probabilities and labels.');
+    }
+    brierTotal += row.reduce((sum, value, classIndex) =>
+      sum + (value - (classIndex === label ? 1 : 0)) ** 2, 0);
+    logLossTotal -= Math.log(Math.max(row[label]!, 1e-12));
+  });
+  return {
+    brierScore: brierTotal / labels.length,
+    logLoss: logLossTotal / labels.length,
+    samples: labels.length,
+  };
+}
+
 export interface TemperatureCalibration {
   temperature: number;
   calibrated: boolean;
