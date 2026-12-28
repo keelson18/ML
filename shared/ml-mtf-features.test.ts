@@ -57,8 +57,9 @@ describe('leak-safe MTF feature alignment', () => {
     const fourHour = series(80, 0, 4 * 3_600);
     const daily = series(30, 0, 86_400);
     const result = computeMtfFeatures(base, '1h', { '4h': fourHour, '1d': daily });
-    expect(result.sampleIndices.every((index) => index >= 200)).toBe(true);
-    expect(result.features.every((row) => row.every(Number.isFinite))).toBe(true);
-    expect(result.features.length).toBeLessThan(result.sampleIndices.length + 1);
+    // The base history spans fewer than 20 daily bars, so the daily feature
+    // warmup cannot be satisfied. Returning no rows is safer than using future data.
+    expect(result.features).toHaveLength(0);
+    expect(result.sampleIndices).toHaveLength(0);
   });
 });
