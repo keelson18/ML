@@ -9,7 +9,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.57.4";
 import { readJsonRequest, readJsonSafe } from "../../../shared/http.ts";
 import { resolveCorsOrigin } from "../../../shared/cors.ts";
-import { computeMlFeatures, ML_ML_FEATURE_NAMES, type MlCandle } from "../../../shared/ml-features.ts";
+import { computeMlFeatures, ML_FEATURE_NAMES, type MlCandle } from "../../../shared/ml-features.ts";
 import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
 import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
 import type { Timeframe } from "../../../src/lib/types.ts";
@@ -293,7 +293,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   const weightsValue = row.weights;
   const weights = Array.isArray(weightsValue)
     && weightsValue.length === 3
-    && weightsValue.every((rowWeights) => Array.isArray(rowWeights) && rowWeights.length === ML_ML_FEATURE_NAMES.length
+    && weightsValue.every((rowWeights) => Array.isArray(rowWeights) && rowWeights.length === ML_FEATURE_NAMES.length
       && rowWeights.every((value) => typeof value === 'number' && Number.isFinite(value)))
     ? weightsValue as number[][] : undefined;
   const mean = numberArray(row.feature_mean);
@@ -313,7 +313,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   if (row.algorithm !== 'softmax-regression-v2' || row.prediction_schema_version !== PREDICTION_SCHEMA_VERSION
     || row.model_family !== 'softmax-regression-v2' || row.feature_schema_version !== FEATURE_SCHEMA_VERSION
     || Number(row.prediction_horizon) !== PRED_HORIZON || typeof row.version !== 'string'
-    || !weights || !bias || !mean || !std || mean.length !== ML_ML_FEATURE_NAMES.length || mean.length !== std.length
+    || !weights || !bias || !mean || !std || mean.length !== ML_FEATURE_NAMES.length || mean.length !== std.length
     || std.some((value) => value <= 0)
     || !train || !test || !baselineComparison || !Number.isFinite(baseline) || baseline < 0 || baseline > 1
     || typeof row.no_edge !== 'boolean' || !calibration
