@@ -291,7 +291,6 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
 
     const hasDirectionalEvidence = aggregateDirection.direction !== 'neutral';
     const hasHighContradiction = contradictionResult.result.blocksDecision;
-    const hasMediumContradiction = contradictionResult.result.contradictions.some((item) => item.severity === 'medium');
     const direction = deterministicDirection;
     const optionalEvidence = [
       ...(ml?.result.usable ? ml.evidence : []),
@@ -365,8 +364,6 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       ? Math.min(...planReward.map((reward) => (reward - estimatedCostPerUnit) / (planRisk + estimatedCostPerUnit))) : undefined;
     const acceptableRiskReward = netRiskReward !== undefined && netRiskReward >= assumptions.minimumRiskReward;
     const entryConfirmed = validPlan && acceptableRiskReward && triggerConfirmed && context.candleClosure === 'verified_closed';
-    const timeframeSupportsHigherContext = ['1m', '3m', '5m', '15m', '30m', '1h', '4h'].includes(context.timeframe);
-    const missingHigherTimeframeContext = timeframeSupportsHigherContext && htfContexts.length === 0 && hasDirectionalEvidence && validPlan && entryConfirmed;
     const setupReason = setupEvaluated ? `Eligible strategies produced ${direction} directional evidence; every eligible contribution is included in the trace.` : 'No trend/regime-eligible strategy produced directional setup evidence.';
     const confirmationReason = !validPlan ? 'A complete entry zone, trigger, thesis invalidation, protective stop, and target plan is required.'
       : !costAssumptionsAvailable ? 'Configured fee, spread, and slippage assumptions are required to evaluate net risk/reward.'
@@ -385,32 +382,33 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       : entryConfirmed && confidence >= assumptions.minimumConfidence && proposalRiskApproved ? directionForAction ?? 'NO_TRADE'
         : 'NO_TRADE';
     const finalReason = decision === 'BUY' || decision === 'SELL'
-      ? `${decision} recommendation: trend/regime-eligible strategy evidence, a completed entry-trigger close, separate thesis invalidation and protective stop, structural targets meeting the configured net risk/reward after estimated costs, risk approval, and confidence threshold passed.`
+      ? `${decision} recommendation: a directional setup, closed-candle trigger, structural invalidation, protective stop, targets, risk checks and confidence threshold passed.`
       : dataQualityBlocked ? 'No trade: market data quality is blocked.'
-          : hasHighContradiction ? 'No trade: a high-severity contradiction blocks the decision.'
-            : !accountRiskApproved || !proposalRiskApproved ? `No trade: risk approval rejected. ${riskApprovalReasons.join(' ')}`
-              : !hasDirectionalEvidence ? (strategyExecutionBlocked
-                  ? `No trade: no detector produced directional evidence; ${market.strategy.result.executionFailures.map((failure) => `${failure.strategy}: ${failure.message}`).join(' ')}`
-                  : (market.context.result.trend.direction === 'neutral' || market.context.result.trend.direction === 'unknown'
-                  ? 'No trade: no directional bias; aggregate strategy confluence and the trend ensemble are neutral.'
-                  : 'No trade: directional confluence did not meet its score and support threshold.')
-                    : !validPlan ? 'No trade: directional evidence lacks a complete plan with separate thesis invalidation and protective stop.'
-                      : !costAssumptionsAvailable ? 'No trade: configured fee, spread, and slippage assumptions are required.'
-                        : !acceptableRiskReward ? `No trade: net risk/reward is below the ${assumptions.minimumRiskReward} minimum.`
-                        : !triggerConfirmed ? 'No trade: the latest candle did not confirm the explicit entry trigger.'
-                          : !entryConfirmed ? 'No trade: the latest candle is not verified closed.'
+        : hasHighContradiction ? 'No trade: a high-severity contradiction blocks the decision.'
+          : !accountRiskApproved || !proposalRiskApproved ? `No trade: risk approval rejected. ${riskApprovalReasons.join(' ')}`
+            : !hasDirectionalEvidence
+              ? strategyExecutionBlocked
+                ? `No trade: no detector produced directional evidence; ${market.strategy.result.executionFailures.map((failure) => `${failure.strategy}: ${failure.message}`).join(' ')}`
+                : (market.context.result.trend.direction === 'neutral' || market.context.result.trend.direction === 'unknown'
+                  ? 'No trade: no directional bias; strategy confluence and the trend ensemble are neutral.'
+                  : 'No trade: directional confluence did not meet its support threshold.')
+              : !validPlan ? 'No trade: directional evidence could not produce a valid entry, invalidation, stop and target plan.'
+                : !triggerConfirmed ? 'Setup identified: waiting for the entry trigger to confirm on a closed candle.'
+                  : !costAssumptionsAvailable ? 'Setup triggered: instrument-specific fee, spread and slippage assumptions are required before publishing an actionable signal.'
+                    : !acceptableRiskReward ? `Setup triggered: net risk/reward is below the ${assumptions.minimumRiskReward} minimum.`
+                      : !entryConfirmed ? 'Setup identified: entry confirmation is incomplete.'
                         : `No trade: confidence score ${confidencePercentage(confidence)}% is below the ${confidencePercentage(assumptions.minimumConfidence)}% action threshold.`;
     const noTradeReasonCode: NoTradeReasonCode | undefined = decision !== 'NO_TRADE' ? undefined
       : dataQualityBlocked ? NO_TRADE_REASONS.DATA_QUALITY_BLOCKED
         : hasHighContradiction ? NO_TRADE_REASONS.HIGH_SEVERITY_CONTRADICTION
-              : !accountRiskApproved || !proposalRiskApproved ? NO_TRADE_REASONS.RISK_REJECTED
-                : !hasDirectionalEvidence ? (strategyExecutionBlocked ? NO_TRADE_REASONS.STRATEGY_DETECTOR_FAILED : NO_TRADE_REASONS.NO_DIRECTIONAL_EVIDENCE)
-                      : !validPlan ? NO_TRADE_REASONS.NO_STRUCTURAL_PLAN
-                        : !costAssumptionsAvailable ? NO_TRADE_REASONS.COST_ASSUMPTIONS_MISSING
-                          : !acceptableRiskReward ? NO_TRADE_REASONS.RISK_REWARD_BELOW_MINIMUM
-                          : !triggerConfirmed ? NO_TRADE_REASONS.ENTRY_TRIGGER_NOT_CONFIRMED
-                            : !entryConfirmed ? NO_TRADE_REASONS.CANDLE_NOT_CONFIRMED
-                          : NO_TRADE_REASONS.CONFIDENCE_BELOW_THRESHOLD;
+          : !accountRiskApproved || !proposalRiskApproved ? NO_TRADE_REASONS.RISK_REJECTED
+            : !hasDirectionalEvidence ? (strategyExecutionBlocked ? NO_TRADE_REASONS.STRATEGY_DETECTOR_FAILED : NO_TRADE_REASONS.NO_DIRECTIONAL_EVIDENCE)
+              : !validPlan ? NO_TRADE_REASONS.NO_STRUCTURAL_PLAN
+                : !triggerConfirmed ? NO_TRADE_REASONS.ENTRY_TRIGGER_NOT_CONFIRMED
+                  : !costAssumptionsAvailable ? NO_TRADE_REASONS.COST_ASSUMPTIONS_MISSING
+                    : !acceptableRiskReward ? NO_TRADE_REASONS.RISK_REWARD_BELOW_MINIMUM
+                      : !entryConfirmed ? NO_TRADE_REASONS.CANDLE_NOT_CONFIRMED
+                        : NO_TRADE_REASONS.CONFIDENCE_BELOW_THRESHOLD;
     const opportunityBlockers = [
       ...(!triggerConfirmed ? ['Wait for a closed candle to confirm the entry trigger.'] : []),
       ...(!costAssumptionsAvailable ? ['Instrument-specific fee, spread and slippage assumptions are not configured.'] : []),
