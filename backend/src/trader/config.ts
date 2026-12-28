@@ -126,9 +126,12 @@ export interface ExecutionCostRates {
 }
 
 /** Per-symbol overrides take precedence; global rates remain explicit fallbacks. */
-export function resolveExecutionCostRates(symbol: string): ExecutionCostRates {
+export function resolveExecutionCostRates(
+  symbol: string,
+  config: Pick<TraderConfig, 'FEE_RATE' | 'SLIPPAGE_RATE' | 'FEE_RATES_JSON' | 'SLIPPAGE_RATES_JSON'> = traderConfig,
+): ExecutionCostRates {
   return {
-    feeRatePerSide: traderConfig.FEE_RATES_JSON[symbol] ?? traderConfig.FEE_RATE,
-    slippageRatePerSide: traderConfig.SLIPPAGE_RATES_JSON[symbol] ?? traderConfig.SLIPPAGE_RATE,
+    feeRatePerSide: config.FEE_RATES_JSON[symbol] ?? config.FEE_RATE,
+    slippageRatePerSide: config.SLIPPAGE_RATES_JSON[symbol] ?? config.SLIPPAGE_RATE,
   };
 }
