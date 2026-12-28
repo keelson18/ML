@@ -30,7 +30,7 @@ function validateRun(value: unknown, index: number, manifestDirectory: string): 
 } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Manifest run ${index + 1} must be an object.`);
   const run = value as Record<string, unknown>;
-  const required = ['symbol', 'timeframe', 'timezone', 'start', 'end', 'file', 'side'];
+  const required = ['symbol', 'timeframe', 'timezone', 'start', 'end', 'side'];
   for (const key of required) if (typeof run[key] !== 'string' || !(run[key] as string).trim()) {
     throw new Error(`Manifest run ${index + 1} is missing ${key}.`);
   }
