@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import type { Candle, Timeframe } from '../../../src/lib/types';
 import { reducePaperPosition, simulatePaperOrder, type PaperAccountState, type PaperPosition } from '../engines/paper-execution';
-import { traderConfig } from './config';
+import { resolveExecutionCostRates, traderConfig } from './config';
 import { advanceTradePlan, type EntryGateResult } from './executor';
 import { managePaperPosition } from './manager';
 import type { TradePlan } from './types';
@@ -107,8 +107,9 @@ export function replayClosedCandles(input: {
     ? 0 : candles.findIndex((candle) => candle.time >= input.replayStartTime!);
   const replayBarCount = replayStartIndex < 0 ? 0 : candles.length - replayStartIndex;
   // Hash the full effective run configuration so changed settings produce a distinct replay identity.
-  const costs = { feeRate: input.config?.feeRate ?? traderConfig.FEE_RATE,
-    slippageRate: input.config?.slippageRate ?? traderConfig.SLIPPAGE_RATE,
+  const configuredCosts = resolveExecutionCostRates(input.symbol);
+  const costs = { feeRate: input.config?.feeRate ?? configuredCosts.feeRatePerSide,
+    slippageRate: input.config?.slippageRate ?? configuredCosts.slippageRatePerSide,
     initialEquity: input.config?.initialEquity ?? traderConfig.TRADER_STARTING_EQUITY,
     riskPercent: input.config?.riskPercent ?? traderConfig.RISK_PER_TRADE_PCT,
     trailingStopEnabled: input.config?.trailingStopEnabled ?? true,
