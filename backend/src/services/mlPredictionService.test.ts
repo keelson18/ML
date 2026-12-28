@@ -111,6 +111,13 @@ describe('ML prediction service', () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))).toMatchObject({
       pair: 'BTCUSD', timeframe: '1h', trainIfMissing: false, expectedCandles: candles,
     });
+
+    const nextCandles = candles.map((candle, index) => index === candles.length - 1
+      ? { ...candle, close: candle.close + 0.25, high: candle.high + 0.25 }
+      : candle);
+    const next = await fetchExistingMLPrediction('BTCUSD', '1h', nextCandles);
+    expect(next?.dataset_id).toBe(await fingerprintCandleDataset('BTCUSD', '1h', nextCandles));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('requires a server-side key for autonomous service inference', async () => {
