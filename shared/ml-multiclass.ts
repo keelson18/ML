@@ -1,5 +1,5 @@
 export const PREDICTION_SCHEMA_VERSION = 'prediction-v2' as const;
-export const FEATURE_SCHEMA_OHLCV_V1 = 'ohlcv-indicators-14-v1' as const;
+export const FEATURE_SCHEMA_OHLCV_V1 = 'ohlcv-regime-18-v2' as const;
 export const PREDICTION_CLASSES = ['SELL', 'NO_TRADE', 'BUY'] as const;
 export type PredictionClass = typeof PREDICTION_CLASSES[number];
 export type ClassId = 0 | 1 | 2;
