@@ -28,6 +28,25 @@ pnpm ml:backtest:csv -- \
 
 All cost values are required fractions, not percentages. For example, `0.001` means 0.1%. Use actual venue/instrument assumptions; do not copy the illustrative command values as verified fees. The full round-trip cost is two per-side fees plus the full round-trip spread plus two per-side slippage assumptions.
 
+### Paired BID/ASK command
+
+```bash
+pnpm ml:backtest:csv -- \
+  --symbol=EURUSD \
+  --timeframe=5m \
+  --timezone=UTC \
+  --start=2025-01-01T00:00:00Z \
+  --end=2025-06-01T00:00:00Z \
+  --bid-file=./data/EURUSD-1m-bid.csv \
+  --ask-file=./data/EURUSD-1m-ask.csv \
+  --side=bid-ask \
+  --fee-per-side=0.00002 \
+  --spread-round-trip=0 \
+  --slippage-per-side=0.00001
+```
+
+The spread argument is required by the CLI for consistent input validation, but paired mode overrides it to zero because spread is realized directly from the bid/ask series. The example rates are placeholders, not verified venue costs.
+
 ## Methodology
 
 1. The CSV loader aggregates complete 1-minute bars into the requested timeframe and rejects partial date coverage.
@@ -42,10 +61,10 @@ All cost values are required fractions, not percentages. For example, `0.001` me
 ## Interpretation and limitations
 
 - A positive test return on one CSV is not proof of a durable edge. Repeat on multiple non-overlapping periods and instruments, then use walk-forward/forward-paper evidence before considering approval.
-- The simulator makes the signal available after its feature candle closes, enters at the next candle open, and exits at the close of the five-candle horizon candle. With MID input it applies configured round-trip spread, fees and slippage. With paired BID/ASK input, BUY trades enter at ASK and exit at BID; SELL trades enter at BID and exit at ASK. In that mode, the configured spread rate is forced to zero so measured spread is not double-counted; fees and slippage remain explicit. and does not model intrabar stop/limit fills, gaps within a candle, partial fills, financing/swap, borrow costs, market impact, latency, or portfolio-level correlated exposure.
+- The simulator makes the signal available after its feature candle closes, enters at the next candle open, and exits at the close of the five-candle horizon candle. With MID input it applies configured round-trip spread, fees and slippage. With paired BID/ASK input, BUY trades enter at ASK and exit at BID; SELL trades enter at BID and exit at ASK. In that mode, the configured spread rate is forced to zero so measured spread is not double-counted; fees and slippage remain explicit. The simulator does not model intrabar stop/limit fills, gaps within a candle, partial fills, financing/swap, borrow costs, market impact, latency, or portfolio-level correlated exposure.
 - Paired quotes are OHLC-bar approximations, not tick-level quotes. Intrabar quote ordering, bid/ask-specific liquidity, and quote changes inside a bar are unavailable; do not interpret this as tick-accurate execution.
 - The baseline comparison uses classification accuracy evidence; the report also includes cost-adjusted returns for each benchmark, but it does not yet backtest the existing deterministic strategy engine.
-- This is the base-feature model only. MTF model backtesting and a multi-instrument manifest runner remain future work.
+- This is the base-feature model only. Higher-timeframe MTF model backtesting remains future work.
 - The report always sets `promotionEligible: false`. This research runner cannot approve or deploy models.
 
 
