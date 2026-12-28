@@ -7,8 +7,6 @@ CREATE TABLE IF NOT EXISTS public.ml_prediction_observations (
   timeframe text NOT NULL CHECK (timeframe IN ('1m','3m','5m','15m','30m','1h','4h','1d','1w','1M')),
   prediction_timestamp timestamptz NOT NULL,
   data_end bigint NOT NULL CHECK (data_end > 0),
-  data_end_index bigint NOT NULL,
-  target_candle_index bigint NOT NULL,
   prediction_horizon_bars integer NOT NULL CHECK (prediction_horizon_bars BETWEEN 1 AND 100),
   reference_price double precision NOT NULL CHECK (reference_price > 0 AND reference_price < 'Infinity'::double precision),
   neutral_threshold_pct double precision NOT NULL CHECK (neutral_threshold_pct >= 0 AND neutral_threshold_pct < 'Infinity'::double precision),
@@ -18,6 +16,10 @@ CREATE TABLE IF NOT EXISTS public.ml_prediction_observations (
     AND jsonb_typeof(probabilities->'buy') = 'number'
     AND jsonb_typeof(probabilities->'sell') = 'number'
     AND jsonb_typeof(probabilities->'no_trade') = 'number'
+    AND (probabilities->>'buy')::numeric BETWEEN 0 AND 1
+    AND (probabilities->>'sell')::numeric BETWEEN 0 AND 1
+    AND (probabilities->>'no_trade')::numeric BETWEEN 0 AND 1
+    AND abs((probabilities->>'buy')::numeric + (probabilities->>'sell')::numeric + (probabilities->>'no_trade')::numeric - 1) <= 0.01
   ),
   feature_snapshot jsonb NOT NULL CHECK (jsonb_typeof(feature_snapshot) = 'object'),
   schema_version text NOT NULL CHECK (schema_version = 'prediction-v2'),
@@ -33,7 +35,7 @@ CREATE TABLE IF NOT EXISTS public.ml_prediction_observations (
 );
 
 CREATE INDEX IF NOT EXISTS ml_prediction_observations_pending_idx
-  ON public.ml_prediction_observations (symbol, timeframe, target_candle_index)
+  ON public.ml_prediction_observations (symbol, timeframe, data_end)
   WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS ml_prediction_observations_model_idx
   ON public.ml_prediction_observations (model_version, prediction_timestamp DESC);
