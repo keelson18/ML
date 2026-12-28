@@ -11,7 +11,7 @@ import { readJsonRequest, readJsonSafe } from "../../../shared/http.ts";
 import { resolveCorsOrigin } from "../../../shared/cors.ts";
 import { computeMlFeatures, ML_FEATURE_NAMES, type MlCandle } from "../../../shared/ml-features.ts";
 import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
-import { candleIndex, selectClosedCandles } from "../../../src/lib/candle-clock.ts";
+import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
 import type { Timeframe } from "../../../src/lib/types.ts";
 import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
 import { calibratedExpectedMove, calibrateExpectedReturns, compareMulticlassWithBaseline, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
@@ -612,7 +612,6 @@ Deno.serve(async (req: Request) => {
         console.error('[ml] prediction observation is missing required outcome lineage.');
         return jsonResponse({ error: 'Prediction outcome lineage is incomplete.' }, 503, headers);
       }
-      const dataEndIndex = candleIndex(timeframe as Timeframe, predictionCandle.time);
       // Match the exact label threshold used during training: minimumMoveAtr ×
       // the prediction candle's true range, divided by its close.
       const predictionTrueRange = Math.max(
@@ -628,8 +627,6 @@ Deno.serve(async (req: Request) => {
         timeframe,
         prediction_timestamp: predictionTime,
         data_end: predictionCandle.time,
-        data_end_index: dataEndIndex,
-        target_candle_index: dataEndIndex + PRED_HORIZON,
         prediction_horizon_bars: PRED_HORIZON,
         reference_price: predictionCandle.close,
         neutral_threshold_pct: neutralThresholdPct,
