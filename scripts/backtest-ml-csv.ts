@@ -74,7 +74,7 @@ async function main() {
   const built = computeMlFeatures(dataset.candles, { predictionHorizon: 5, minimumMoveAtr });
   if (!built.valid || built.features.length !== built.labels.length) throw new Error('Not enough valid history to build the versioned ML feature set.');
   const rows = built.sampleIndices.map((_, index) => index).filter((index) => built.labels[index] !== null);
-  const split = purgedChronologicalSplit(pick(built.sampleIndices, rows), built.sampleIndices.length + 5, 5);
+  const split = purgedChronologicalSplit(pick(built.sampleIndices, rows), dataset.candles.length, 5);
   const trainRows = split.train.map((index) => rows[index]!);
   const validationRows = split.validation.map((index) => rows[index]!);
   const testRows = split.test.map((index) => rows[index]!);
