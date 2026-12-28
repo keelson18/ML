@@ -7,7 +7,7 @@ function candidate(overrides: Record<string, unknown> = {}) {
     no_edge: false,
     cost_assumptions: { status: 'verified', spread: 0.0003, fee: 0.0005, slippage: 0.0002 },
     test_metrics: {
-      expectedNetReturnPct: 0.18,
+      expectedNetReturnPct: 0.18, expectedNetReturnSamples: 40,
       baselineComparison: { beatsBaseline: true, modelWins: 45, baselineWins: 20, discordantPairs: 65, modelWinsLowerBound: 0.58 },
       majorityBaselineComparison: { beatsBaseline: true, modelWins: 50, baselineWins: 18, discordantPairs: 68, modelWinsLowerBound: 0.61 },
     },
@@ -24,7 +24,7 @@ describe('strict ML model approval policy', () => {
     const result = evaluateModelApproval(candidate({
       cost_assumptions: { status: 'unavailable', spread: null, fee: null, slippage: null },
       test_metrics: {
-        expectedNetReturnPct: 0,
+        expectedNetReturnPct: 0, expectedNetReturnSamples: 40,
         baselineComparison: { beatsBaseline: true, modelWins: 45, baselineWins: 20, discordantPairs: 65, modelWinsLowerBound: 0.58 },
         majorityBaselineComparison: { beatsBaseline: true, modelWins: 50, baselineWins: 18, discordantPairs: 68, modelWinsLowerBound: 0.61 },
       },
@@ -37,7 +37,7 @@ describe('strict ML model approval policy', () => {
   it('blocks an artifact that fails either benchmark even when its other metrics look good', () => {
     const result = evaluateModelApproval(candidate({
       test_metrics: {
-        expectedNetReturnPct: 0.5,
+        expectedNetReturnPct: 0.5, expectedNetReturnSamples: 40,
         baselineComparison: { beatsBaseline: true, modelWins: 45, baselineWins: 20, discordantPairs: 65, modelWinsLowerBound: 0.58 },
         majorityBaselineComparison: { beatsBaseline: false, modelWins: 18, baselineWins: 50, discordantPairs: 68, modelWinsLowerBound: 0.2 },
       },
