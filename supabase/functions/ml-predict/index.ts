@@ -1034,7 +1034,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     calibration_start: candles[validationRows[0] === undefined ? 0 : sampleIndices[validationRows[0]]]?.time ?? null,
     calibration_end: candles[sampleIndices[validationRows.at(-1) ?? 0]]?.time ?? null,
     cost_assumptions: executionCosts
-      ? { spread: executionCosts.spreadRateRoundTrip, fee: executionCosts.feeRatePerSide, slippage: executionCosts.slippageRatePerSide, status: 'verified' }
+      ? { spread: executionCosts.spreadRateRoundTrip, fee: executionCosts.feeRatePerSide, slippage: executionCosts.slippageRatePerSide, status: 'verified', source: 'admin-confirmed-per-symbol-server-configuration' }
       : { spread: null, fee: null, slippage: null, status: 'unavailable' },
     prediction_horizon: PRED_HORIZON,
     minimum_move_atr: labelAtrMultiple(),
