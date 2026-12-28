@@ -32,20 +32,10 @@ export default function Sidebar({ activeTab, onTabChange, isAdmin }: Props) {
   return (
     <aside id="app-navigation" className="app-sidebar">
       <div className="sidebar-brand">
-        <div className="flex items-center gap-2 min-w-0">
-  <div className="sidebar-mark">
-    <img 
-      src="/logo.png" 
-      alt=""
-      className="h-6 w-6 object-contain" 
-    />
-  </div>
-  <span className="sidebar-wordmark">
-    Quantum <small>INTELLIGENCE</small>
-  </span>
-</div>
-
-        <p className="mt-2 pl-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">Trading workspace</p>
+        <div className="sidebar-brand-identity">
+          <div className="sidebar-mark"><img src="/logo.png" alt="" /></div>
+          <span className="sidebar-wordmark">Quantum <small>INTELLIGENCE</small></span>
+        </div>
       </div>
 
       <nav className="sidebar-nav" aria-label="Trading workspace navigation">
@@ -64,7 +54,7 @@ export default function Sidebar({ activeTab, onTabChange, isAdmin }: Props) {
 
       {isAdmin && <div className="border-t border-border px-3 py-3">
         <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">Workspaces</p>
-        <Button variant="ghost" size="sm" onClick={() => onTabChange('admin')} className="sidebar-link w-full justify-start text-left">
+        <Button variant="ghost" size="sm" onClick={() => onTabChange('admin')} className={activeTab === 'admin' ? 'sidebar-link is-active w-full justify-start text-left' : 'sidebar-link w-full justify-start text-left'} aria-current={activeTab === 'admin' ? 'page' : undefined}>
           <Shield className="sidebar-link-icon" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate text-left">Admin Control Centre</span>
         </Button>

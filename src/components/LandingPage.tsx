@@ -13,7 +13,7 @@ export default function LandingPage({ onSignIn, onSignUp }: Props) {
   const { theme, toggle } = useTheme();
 
   return (
-    <main className="marketing-page">
+    <main className="marketing-page" data-theme={theme}>
       <a className="marketing-skip-link" href="#main-content">Skip to content</a>
       <LandingNavbar theme={theme} onToggleTheme={toggle} onSignIn={onSignIn} onSignUp={onSignUp} />
       <div id="main-content">

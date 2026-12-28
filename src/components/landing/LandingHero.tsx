@@ -1,6 +1,8 @@
+import { useRef } from 'react';
 import { Activity, ArrowDown, ArrowRight, BrainCircuit, ShieldCheck, Waypoints } from 'lucide-react';
 import { Button } from '../ui';
 import { WaveMesh } from '../ui/wave-mesh';
+import { InteractiveDotGrid } from './InteractiveDotGrid';
 
 interface Props {
   onSignIn: () => void;
@@ -39,15 +41,20 @@ function ProductPreview() {
           </div>
         </div>
       </div>
+      <aside className="marketing-floating-card" aria-label="Research workspace features">
+        <span className="marketing-floating-card-icon"><Waypoints aria-hidden="true" /></span>
+        <span className="marketing-floating-card-copy"><strong>Research workspace</strong><small>Structure · Context · Evidence</small></span>
+      </aside>
       <p className="product-preview-disclosure"><ShieldCheck aria-hidden="true" /> Static product illustration. No live market data or performance figures are shown.</p>
     </div>
   );
 }
 
 export function LandingHero({ onSignIn, onSignUp }: Props) {
+  const heroRef = useRef<HTMLElement>(null);
   return (
-    <section className="marketing-hero" id="top" aria-labelledby="hero-title">
-      <div className="marketing-dot-grid" aria-hidden="true" />
+    <section ref={heroRef} className="marketing-hero" id="top" aria-labelledby="hero-title">
+      <InteractiveDotGrid targetRef={heroRef} className="marketing-dot-grid" />
       <WaveMesh className="marketing-wave" crests />
       <div className="marketing-hero-inner">
         <div className="marketing-hero-copy">
