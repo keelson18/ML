@@ -535,7 +535,7 @@ Deno.serve(async (req: Request) => {
       }
       const cachedModelState = pair && timeframe
         ? modelStates.get(modelKey(pair, timeframe))
-        : Array.from(modelStates.values()).filter((model) => Date.now() - model.loadedAt < MODEL_CACHE_TTL_MS).at(-1);
+        : undefined;
       const modelState = cachedModelState && Date.now() - cachedModelState.loadedAt < MODEL_CACHE_TTL_MS ? cachedModelState : undefined;
       let artifact: Record<string, unknown> | null = null;
       let artifactIsDeployed = false;
