@@ -24,6 +24,7 @@ export interface PaperPosition {
   confidenceAtEntry?: number;
   entryFee: number;
   entrySlippage?: number;
+  entrySpread?: number;
   stopLoss?: number;
   takeProfit?: number;
   initialRisk?: number;
@@ -61,6 +62,9 @@ export interface PaperTrade {
   slippage: number;
   entrySlippage: number;
   exitSlippage: number;
+  spread: number;
+  entrySpread: number;
+  exitSpread: number;
   realizedPnl: number;
   executionVersion: string;
   openedAt: string;
@@ -98,6 +102,8 @@ export interface PaperOrderRequest {
   requestedPrice: number;
   feeRate: number;
   slippageRate: number;
+  /** Full bid/ask spread width as a fraction of the execution reference price. */
+  spreadRate?: number;
   stopLoss?: number;
   takeProfit?: number;
   targets?: { price: number; fractionOfPosition: number }[];
@@ -139,7 +145,8 @@ export function simulatePaperOrder(
     return rejected(account, request.orderId, 'Quantity and requested price must be greater than zero.');
   }
   if (!Number.isFinite(request.feeRate) || request.feeRate < 0 || request.feeRate >= 1
-    || !Number.isFinite(request.slippageRate) || request.slippageRate < 0 || request.slippageRate >= 1) {
+    || !Number.isFinite(request.slippageRate) || request.slippageRate < 0 || request.slippageRate >= 1
+    || !Number.isFinite(request.spreadRate ?? 0) || (request.spreadRate ?? 0) < 0 || (request.spreadRate ?? 0) >= 1) {
     return rejected(account, request.orderId, 'Fee and slippage rates must be finite values in [0, 1).');
   }
   if (!Number.isFinite(account.cash) || account.cash < 0) {
@@ -149,9 +156,13 @@ export function simulatePaperOrder(
     return rejected(account, request.orderId, 'Only one open paper position per symbol is supported by this simulator.');
   }
 
-  const fillPrice = side === 'buy'
+  const afterSlippage = side === 'buy'
     ? request.requestedPrice * (1 + request.slippageRate)
     : request.requestedPrice * (1 - request.slippageRate);
+  const halfSpreadRate = (request.spreadRate ?? 0) / 2;
+  const fillPrice = side === 'buy'
+    ? afterSlippage * (1 + halfSpreadRate)
+    : afterSlippage * (1 - halfSpreadRate);
   const notional = fillPrice * request.quantity;
   const fee = notional * request.feeRate;
   const requiredCash = notional + fee;
@@ -171,7 +182,8 @@ export function simulatePaperOrder(
     requestedEntryPrice: request.requestedPrice,
     confidenceAtEntry: Number.isFinite(request.decision.confidence) ? request.decision.confidence : undefined,
     entryFee: fee,
-    entrySlippage: Math.abs(fillPrice - request.requestedPrice) * request.quantity,
+    entrySlippage: Math.abs(request.requestedPrice * (1 + request.slippageRate) - request.requestedPrice) * request.quantity,
+    entrySpread: Math.abs(fillPrice - request.requestedPrice * (1 + request.slippageRate)) * request.quantity,
     stopLoss: request.stopLoss,
     takeProfit: request.takeProfit,
     initialRisk: request.stopLoss === undefined ? undefined : Math.abs(fillPrice - request.stopLoss),
@@ -213,10 +225,11 @@ export function closePaperPosition(
   timestamp = new Date().toISOString(),
   candle?: Pick<Candle, 'high' | 'low'>,
   slippageRate = 0,
+  spreadRate = 0,
 ): { account: PaperAccountState; trade: PaperTrade } | { account: PaperAccountState; error: string } {
   const position = account.positions.find((candidate) => candidate.status === 'open' && candidate.symbol === symbol);
   if (!position) return { account, error: 'No open paper position exists for this symbol.' };
-  return reducePaperPosition(account, position.id, position.quantity, exitPrice, feeRate, executionVersion, tradeId, timestamp, 'stop-or-target', candle, slippageRate);
+  return reducePaperPosition(account, position.id, position.quantity, exitPrice, feeRate, executionVersion, tradeId, timestamp, 'stop-or-target', candle, slippageRate, spreadRate);
 }
 
 export function reducePaperPosition(
@@ -231,20 +244,25 @@ export function reducePaperPosition(
   exitReason = 'manual-reduction',
   candle?: Pick<Candle, 'high' | 'low'>,
   slippageRate = 0,
+  spreadRate = 0,
 ): { account: PaperAccountState; trade: PaperTrade } | { account: PaperAccountState; error: string } {
   const position = account.positions.find((candidate) => candidate.status === 'open' && candidate.id === positionId);
   if (!position) return { account, error: 'No open paper position exists for this symbol.' };
-  if (!validPositive(requestedQuantity) || !validPositive(exitPrice) || !Number.isFinite(feeRate) || feeRate < 0 || feeRate >= 1 || !Number.isFinite(slippageRate) || slippageRate < 0 || slippageRate >= 1) {
+  if (!validPositive(requestedQuantity) || !validPositive(exitPrice) || !Number.isFinite(feeRate) || feeRate < 0 || feeRate >= 1 || !Number.isFinite(slippageRate) || slippageRate < 0 || slippageRate >= 1 || !Number.isFinite(spreadRate) || spreadRate < 0 || spreadRate >= 1) {
     return { account, error: 'Exit quantity and price must be positive; fee and slippage rates must be finite values in [0, 1).' };
   }
 
   const quantity = Math.min(position.quantity, requestedQuantity);
-  const fillPrice = position.side === 'buy' ? exitPrice * (1 - slippageRate) : exitPrice * (1 + slippageRate);
+  const afterSlippage = position.side === 'buy' ? exitPrice * (1 - slippageRate) : exitPrice * (1 + slippageRate);
+  const halfSpreadRate = spreadRate / 2;
+  const fillPrice = position.side === 'buy' ? afterSlippage * (1 - halfSpreadRate) : afterSlippage * (1 + halfSpreadRate);
   const exitNotional = fillPrice * quantity;
   const exitFee = exitNotional * feeRate;
   const allocatedEntryFee = position.quantity > 0 ? position.entryFee * quantity / position.quantity : 0;
   const allocatedEntrySlippage = position.quantity > 0 ? (position.entrySlippage ?? 0) * quantity / position.quantity : 0;
-  const exitSlippage = Math.abs(exitPrice - fillPrice) * quantity;
+  const exitSlippage = Math.abs(exitPrice - afterSlippage) * quantity;
+  const entrySpread = position.quantity > 0 ? (position.entrySpread ?? 0) * quantity / position.quantity : 0;
+  const exitSpread = Math.abs(afterSlippage - fillPrice) * quantity;
   const pricePnl = position.side === 'buy' ? (fillPrice - position.entryPrice) * quantity : (position.entryPrice - fillPrice) * quantity;
   const realizedPnl = pricePnl - allocatedEntryFee - exitFee;
   const releasedCash = position.side === 'buy' ? exitNotional - exitFee : position.entryPrice * quantity + pricePnl - exitFee;
@@ -272,6 +290,8 @@ export function reducePaperPosition(
     quantity: isClosed ? 0 : remainingQuantity,
     entryFee: Math.max(0, position.entryFee - allocatedEntryFee),
     entrySlippage: Math.max(0, (position.entrySlippage ?? 0) * (position.quantity - quantity) / position.quantity),
+    entrySpread: Math.max(0, (position.entrySpread ?? 0) * (position.quantity - quantity) / position.quantity),
+    entrySpread: Math.max(0, (position.entrySpread ?? 0) * (position.quantity - quantity) / position.quantity),
     status: isClosed ? 'closed' : 'open',
     closedAt: isClosed ? timestamp : undefined,
   };
@@ -292,6 +312,9 @@ export function reducePaperPosition(
     slippage: allocatedEntrySlippage + exitSlippage,
     entrySlippage: allocatedEntrySlippage,
     exitSlippage,
+    spread: entrySpread + exitSpread,
+    entrySpread,
+    exitSpread,
     realizedPnl,
     executionVersion,
     engineVersions: { ...position.engineVersions, execution: executionVersion },
