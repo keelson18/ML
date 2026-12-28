@@ -6,7 +6,7 @@ import { atr } from '../../../src/lib/indicators';
 import { analyzeMarketStructure } from '../../../src/lib/market-structure';
 import { getSupabaseClient } from '../db';
 import { fetchMarketData } from './marketDataService';
-import { resolveExecutionCostRates, traderConfig } from '../trader/config';
+import { resolveExecutionCostRates, resolveSpreadRate, traderConfig } from '../trader/config';
 import { evaluatePaperEntryRiskGate } from '../trader/risk';
 import { managePaperPosition } from '../trader/manager';
 import { advanceTradePlan, type EntryGateResult } from '../trader/executor';
@@ -252,6 +252,7 @@ export async function advanceStoredTradePlans(input: {
             orderId: fill.order.id, positionId: `position-${fill.order.id}`, decisionId: `plan-${plan.id}`,
             assetId: plan.symbol, symbol: plan.symbol, decision, riskApproved: true, portfolioApproved: true,
             quantity: fill.order.quantity, requestedPrice: fill.price, feeRate: executionCosts.feeRatePerSide, slippageRate: executionCosts.slippageRatePerSide,
+            spreadRate: resolveSpreadRate(plan.symbol, input.candle.close).spreadRate,
             stopLoss: plan.invalidation, takeProfit: plan.targets[0]?.price, targets: plan.targets,
             planId: plan.id, datasetId: plan.datasetId, executionVersion: 'paper-simulator-1.0.0', timestamp: decision.timestamp,
           });
