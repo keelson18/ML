@@ -136,6 +136,8 @@ async function ensureModel(supabase: SupabaseClient, pair: string, timeframe: st
     modelStates.set(key, persisted);
     const ageMs = Math.max(0, Date.now() - Date.parse(persisted.trainedAt));
     if (ageMs <= MODEL_MAX_AGE_MS) return persisted;
+    // A stale artifact remains diagnostic only while fresh training is attempted.
+    persisted.metrics.noEdge = true;
     if ((trainingRetryAfter.get(key) ?? 0) > Date.now()) {
       persisted.metrics.noEdge = true;
       return persisted;
@@ -525,10 +527,18 @@ Deno.serve(async (req: Request) => {
           query = query.eq('symbol', pair).eq('timeframe', timeframe)
             .eq('feature_schema_version', featureSchemaForTimeframe(timeframe));
         }
-        query = query.order('trained_at', { ascending: false }).limit(1);
-        const { data, error } = await query.maybeSingle();
-        if (error) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
-        artifact = data as Record<string, unknown> | null;
+        const { data: approvedArtifact, error: approvedError } = await query.clone()
+          .eq('approval_state', 'approved').eq('calibrated', true).eq('no_edge', false)
+          .order('trained_at', { ascending: false }).limit(1).maybeSingle();
+        if (approvedError) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
+        if (approvedArtifact) {
+          artifact = approvedArtifact as Record<string, unknown>;
+        } else {
+          const { data, error } = await query.in('approval_state', ['candidate', 'no_edge'])
+            .order('trained_at', { ascending: false }).limit(1).maybeSingle();
+          if (error) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
+          artifact = data as Record<string, unknown> | null;
+        }
       }
       const artifactTestMetrics = artifact?.test_metrics && typeof artifact.test_metrics === 'object'
         ? artifact.test_metrics as Record<string, unknown> : null;
@@ -980,7 +990,12 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     trained_at: trainedAt,
   });
   if (persistError) throw new Error(`Could not persist trained ML model artifact: ${persistError.message}`);
-  modelStates.set(modelKey(symbol, timeframe), modelState);
+  const activeModel = modelStates.get(modelKey(symbol, timeframe));
+  // Retraining creates a candidate, never an implicit deployment. Preserve a
+  // currently approved model until a separate approval action activates the candidate.
+  if (!activeModel || activeModel.approvalState !== 'approved' || activeModel.metrics.noEdge) {
+    modelStates.set(modelKey(symbol, timeframe), modelState);
+  }
   console.log(`[ml] retrained on ${symbol} ${timeframe}: test_acc=${testMetrics.accuracy.toFixed(3)} test_macro_f1=${testMetrics.macroF1.toFixed(3)} momentum_acc=${baselineAccuracy.toFixed(3)} baseline_discordant=${comparison.discordantPairs} baseline_lcb=${comparison.modelWinsLowerBound.toFixed(3)} no_edge=${noEdge} test_samples=${testMetrics.samples} regime_slices=${Object.keys(regimeMetrics).length}`);
   return { ok: true, metrics: modelState.metrics, version };
 }
