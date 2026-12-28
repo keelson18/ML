@@ -19,12 +19,15 @@ interface PredictionRequest {
 const validTimeframes = new Set<string>(TIMEFRAMES.map(({ value }) => value));
 
 export async function mlRoutes(app: FastifyInstance) {
-  app.post<{ Params: { symbol: string; timeframe: string }; Body: { reason?: unknown } }>(
+  app.post<{ Params: { symbol: string; timeframe: string }; Body: { reason?: unknown; confirmCostAssumptions?: unknown } }>(
     '/api/v1/admin/ml/models/:symbol/:timeframe/retrain',
     { preHandler: app.requireAdmin },
     async (request, reply) => {
       const { symbol, timeframe } = request.params;
       const reason = typeof request.body?.reason === 'string' ? request.body.reason.trim() : '';
+      if (request.body?.confirmCostAssumptions !== true) {
+        return reply.code(400).send({ error: 'Explicitly confirm that the configured per-symbol spread, commission and slippage match the intended execution venue before retraining.' });
+      }
       const market = getMarket(symbol);
       if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !market || !isSupportedProductMarket(market) || !isTimeframe(timeframe)
         || reason.length < 3 || reason.length > 300) {
@@ -66,7 +69,7 @@ export async function mlRoutes(app: FastifyInstance) {
         });
         const { payload } = await readJsonSafe<{ ok?: boolean; version?: string; error?: string; metrics?: unknown }>(response);
         if (!response.ok) return reply.code(response.status).send({ error: payload?.error ?? 'Cost-aware model retraining failed.' });
-        return { ...payload, symbol, timeframe, reason, costEvidence: { feeRatePerSide, spreadRateRoundTrip: spread.spreadRate, slippageRatePerSide, source: 'explicit-per-symbol-server-configuration' } };
+        return { ...payload, symbol, timeframe, reason, costEvidence: { feeRatePerSide, spreadRateRoundTrip: spread.spreadRate, slippageRatePerSide, source: 'admin-confirmed-per-symbol-server-configuration' } };
       } catch (error) {
         request.log.error({ symbol, timeframe, reason: error instanceof Error ? error.message : 'unknown' }, 'admin ML retraining failed');
         return reply.code(502).send({ error: 'Cost-aware ML retraining is unavailable.' });
