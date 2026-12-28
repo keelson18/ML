@@ -50,7 +50,7 @@ function validateRun(value: unknown, index: number, manifestDirectory: string): 
     return String(item);
   };
   const timeframe = run.timeframe as string;
-  if (!['1m', '5m', '1d'].includes(timeframe)) throw new Error(`Manifest run ${index + 1}: timeframe must be 1m, 5m or 1d.`);
+  if (!['1m', '5m', '1d', '15m', '30m', '1h', '4h'].includes(timeframe)) throw new Error(`Manifest run ${index + 1}: timeframe must be 1m, 5m, 1d, 15m, 30m, 1h or 4h.`);
   const start = Date.parse(run.start as string); const end = Date.parse(run.end as string);
   if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) throw new Error(`Manifest run ${index + 1}: start/end must be increasing ISO dates.`);
   const args: Record<string, string> = {
