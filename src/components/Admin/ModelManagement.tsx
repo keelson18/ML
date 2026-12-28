@@ -32,9 +32,9 @@ function EvidenceCard({ title, model, active = false }: { title: string; model: 
     <div className="rounded-lg border border-border bg-surface p-3">
       <div className="text-xs font-semibold">Execution-cost evidence</div>
       {costs ? <div className="mt-2 grid grid-cols-1 gap-1 text-xs text-muted sm:grid-cols-3">
-        <span>Fee / side: {costs.feeRatePerSide === undefined ? '—' : (costs.feeRatePerSide * 100).toFixed(4) + '%'}</span>
-        <span>Full spread: {costs.spreadRateRoundTrip === undefined ? '—' : (costs.spreadRateRoundTrip * 100).toFixed(4) + '%'}</span>
-        <span>Slippage / side: {costs.slippageRatePerSide === undefined ? '—' : (costs.slippageRatePerSide * 100).toFixed(4) + '%'}</span>
+        <span>Fee / side: {costs.fee === undefined ? '—' : (costs.fee * 100).toFixed(4) + '%'}</span>
+        <span>Full spread: {costs.spread === undefined ? '—' : (costs.spread * 100).toFixed(4) + '%'}</span>
+        <span>Slippage / side: {costs.slippage === undefined ? '—' : (costs.slippage * 100).toFixed(4) + '%'}</span>
       </div> : <p className="mt-1 text-xs text-warning">No verified per-symbol cost assumptions stored.</p>}
     </div>
     {regimes.length > 0 && <div><h4 className="text-xs font-semibold">Held-out performance by market regime</h4><div className="mt-2 overflow-x-auto"><table className="w-full min-w-[520px] text-left text-xs"><thead className="text-muted"><tr><th className="py-2 pr-3">Regime</th><th className="py-2 pr-3">Samples</th><th className="py-2 pr-3">Accuracy</th><th className="py-2 pr-3">Balanced accuracy</th><th className="py-2 pr-3">Macro F1</th></tr></thead><tbody>{regimes.map(([name, row]) => <tr key={name} className="border-t border-border/60"><td className="py-2 pr-3">{name}</td><td className="py-2 pr-3">{row.samples}</td><td className="py-2 pr-3">{metric(row.accuracy)}</td><td className="py-2 pr-3">{metric(row.balancedAccuracy)}</td><td className="py-2 pr-3">{metric(row.macroF1)}</td></tr>)}</tbody></table></div></div>}
