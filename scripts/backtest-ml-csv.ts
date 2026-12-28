@@ -49,9 +49,9 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const symbol = args.symbol?.toUpperCase();
   const timeframe = args.timeframe as Timeframe;
-  if (!symbol || !['1m','5m','15m','30m','1h','4h','1d'].includes(timeframe)
+  if (!symbol || !['1m','5m','1d'].includes(timeframe)
     || !args.timezone || !args.start || !args.end || !args.file || args.side !== 'mid') {
-    throw new Error('Specify --symbol, supported --timeframe, --timezone, --start, --end, --file and --side=mid.');
+    throw new Error('Specify --symbol, --timeframe=1m|5m|1d (the base-feature model contract), --timezone, --start, --end, --file and --side=mid.');
   }
   const startMs = Date.parse(args.start);
   const endMs = Date.parse(args.end);
