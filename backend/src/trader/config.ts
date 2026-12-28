@@ -94,9 +94,6 @@ const traderConfigSchema = z.object({
   WATCHLIST_MAX_SIZE: z.coerce.number().int().positive().default(12),
   STALE_DATA_BLOCKS_ENTRIES: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
 }).superRefine((config, context) => {
-  for (const symbol of Object.keys(config.FEE_RATES_JSON)) {
-    if (config.FEE_RATES_JSON[symbol] === undefined) continue;
-  }
   for (const symbol of Object.keys(config.SPREAD_VALUES_JSON)) {
     if (config.SPREAD_RATES_JSON[symbol] !== undefined) {
       context.addIssue({
