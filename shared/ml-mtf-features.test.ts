@@ -46,6 +46,25 @@ describe('leak-safe MTF feature alignment', () => {
     expect(changed.features[3]?.slice(14, 22)).not.toEqual(original.features[3]?.slice(14, 22));
   });
 
+  it('uses the same SMA20-versus-SMA50 trend definition in higher-timeframe features', () => {
+    const base = series(300, 0, 3_600);
+    const originalFourHour = series(200, -400 * 3_600, 4 * 3_600);
+    const pullbackIndex = 99;
+    const priorNineteen = originalFourHour.slice(pullbackIndex - 19, pullbackIndex)
+      .reduce((sum, candle) => sum + candle.close, 0) / 19;
+    const pullbackClose = priorNineteen - 0.5;
+    const fourHour = originalFourHour.map((candle, index) => index === pullbackIndex
+      ? { ...candle, open: pullbackClose + 0.05, high: pullbackClose + 0.2, low: pullbackClose - 0.2, close: pullbackClose }
+      : candle);
+    const daily = series(80, -40 * 86_400, 86_400);
+
+    const result = computeMtfFeatures(base, '1h', { '4h': fourHour, '1d': daily });
+    // The pullback closes below its 20-bar average, but the 20-bar average
+    // remains above the 50-bar average: the regime trend must stay positive.
+    expect(result.features[0]?.[26]).toBe(1);
+    expect(result.features[0]?.[27]).toBeGreaterThan(0);
+  });
+
   it('includes the latest completed base candle only for inference tail rows', () => {
     const base = series(300, 0, 3_600);
     const fourHour = series(200, -400 * 3_600, 4 * 3_600);
