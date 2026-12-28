@@ -524,6 +524,8 @@ Deno.serve(async (req: Request) => {
         accuracy: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).accuracy,
         f1: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).f1,
         samples: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).samples,
+        brierScore: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).brierScore,
+        logLoss: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).logLoss,
         trainAccuracy: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).accuracy,
         trainF1: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).f1,
         trainSamples: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).samples,
