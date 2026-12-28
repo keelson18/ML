@@ -78,7 +78,7 @@ export class CsvHistoricalDataSource implements HistoricalDataSource {
     }
     const parsed = await (this.parsed ??= this.parseInput());
     const { market } = parsed;
-    const base = parsed.bid?.candles ?? parsed.single!.candles;
+    const base = parsed.bid && parsed.ask ? midpointCandles(parsed.bid.candles, parsed.ask.candles) : parsed.single!.candles;
     const bid = parsed.bid?.candles;
     const ask = parsed.ask?.candles;
     const oneMinute = filterClosedSessionCandles(market, '1m', base);
@@ -336,11 +336,28 @@ function hasMissingDailySession(previous: number, next: number, market: Market):
 }
 function candleSecondsFor(timeframe: Timeframe, candle: Candle): number { return candle.closeTime ? candle.closeTime - candle.time : timeframe === '1M' ? 30 * 86_400 : ({ '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14_400, '1d': 86_400, '1w': 604_800 }[timeframe]); }
 function closeTime(timeframe: Timeframe, candle: Candle): number { return candle.closeTime ?? candle.time + candleSecondsFor(timeframe, candle); }
+function midpointCandles(bid: Candle[], ask: Candle[]): Candle[] {
+  assertAlignedQuotes(bid, ask);
+  return bid.map((bar, index) => {
+    const quote = ask[index]!;
+    return {
+      time: bar.time,
+      ...(bar.closeTime !== undefined && quote.closeTime === bar.closeTime ? { closeTime: bar.closeTime } : {}),
+      open: (bar.open + quote.open) / 2,
+      high: (bar.high + quote.high) / 2,
+      low: (bar.low + quote.low) / 2,
+      close: (bar.close + quote.close) / 2,
+      volume: bar.volume,
+    };
+  });
+}
+
 function assertAlignedQuotes(bid: Candle[], ask: Candle[]): void {
   if (bid.length !== ask.length || bid.some((bar, index) => bar.time !== ask[index]?.time)) throw new Error('Bid and ask imports must contain aligned timestamps.');
   if (bid.some((bar, index) => {
     const askBar = ask[index]!;
-    return askBar.open < bar.open || askBar.high < bar.high || askBar.low < bar.low || askBar.close < bar.close;
+    return askBar.open < bar.open || askBar.high < bar.high || askBar.low < bar.low || askBar.close < bar.close
+      || (askBar.closeTime !== undefined && bar.closeTime !== undefined && askBar.closeTime !== bar.closeTime);
   })) throw new Error('Ask prices cannot be below corresponding bid prices.');
 }
 
