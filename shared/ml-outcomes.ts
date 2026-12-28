@@ -32,3 +32,25 @@ export function multiclassBrierScore(
   }[actualClass];
   return values.reduce((score, value, index) => score + (value - actual[index]!) ** 2, 0);
 }
+
+export type MlPredictionErrorCategory =
+  | 'correct_prediction'
+  | 'bullish_direction_error'
+  | 'bearish_direction_error'
+  | 'false_bullish_signal'
+  | 'false_bearish_signal'
+  | 'missed_bullish_move'
+  | 'missed_bearish_move';
+
+export function classifyMlPredictionError(
+  predictedClass: MlOutcomeClass,
+  actualClass: MlOutcomeClass,
+): MlPredictionErrorCategory {
+  if (predictedClass === actualClass) return 'correct_prediction';
+  if (predictedClass === 'BUY' && actualClass === 'SELL') return 'bullish_direction_error';
+  if (predictedClass === 'SELL' && actualClass === 'BUY') return 'bearish_direction_error';
+  if (predictedClass === 'BUY' && actualClass === 'NO_TRADE') return 'false_bullish_signal';
+  if (predictedClass === 'SELL' && actualClass === 'NO_TRADE') return 'false_bearish_signal';
+  if (predictedClass === 'NO_TRADE' && actualClass === 'BUY') return 'missed_bullish_move';
+  return 'missed_bearish_move';
+}
