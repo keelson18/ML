@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
-import { getMarket } from '../../../src/lib/markets';
+import { getMarket, isSupportedProductMarket } from '../../../src/lib/markets';
 import { isMarketAccessBlocked } from '../services/marketRestrictions';
 import { fetchMarketData, isTimeframe, MarketDataProviderError } from '../services/marketDataService';
 import { TIMEFRAMES, type MLPrediction } from '../../../src/lib/types';
@@ -8,6 +8,8 @@ import { config } from '../config.js';
 import { fetchMLPrediction, MLPredictionServiceError } from '../services/mlPredictionService';
 import { getSupabaseClient } from '../db';
 import { evaluateModelApproval } from '../../../shared/ml-approval.js';
+import { readJsonSafe } from '../../../shared/http.js';
+import { resolveSpreadRate, traderConfig } from '../trader/config';
 
 interface PredictionRequest {
   pair?: unknown;
@@ -17,6 +19,60 @@ interface PredictionRequest {
 const validTimeframes = new Set<string>(TIMEFRAMES.map(({ value }) => value));
 
 export async function mlRoutes(app: FastifyInstance) {
+  app.post<{ Params: { symbol: string; timeframe: string }; Body: { reason?: unknown } }>(
+    '/api/v1/admin/ml/models/:symbol/:timeframe/retrain',
+    { preHandler: app.requireAdmin },
+    async (request, reply) => {
+      const { symbol, timeframe } = request.params;
+      const reason = typeof request.body?.reason === 'string' ? request.body.reason.trim() : '';
+      const market = getMarket(symbol);
+      if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !market || !isSupportedProductMarket(market) || !isTimeframe(timeframe)
+        || reason.length < 3 || reason.length > 300) {
+        return reply.code(400).send({ error: 'A supported symbol, timeframe and 3–300 character retraining reason are required.' });
+      }
+      const feeRatePerSide = traderConfig.FEE_RATES_JSON[symbol];
+      const slippageRatePerSide = traderConfig.SLIPPAGE_RATES_JSON[symbol];
+      if (feeRatePerSide === undefined || slippageRatePerSide === undefined) {
+        return reply.code(422).send({ error: 'Configure explicit per-symbol commission and slippage rates before cost-aware retraining.' });
+      }
+      try {
+        const series = await fetchMarketData(symbol, timeframe, 2);
+        const latestClose = series.candles.at(-1)?.close;
+        if (series.stale || !Number.isFinite(latestClose) || !latestClose || latestClose <= 0) {
+          return reply.code(503).send({ error: 'A fresh positive market reference price is required to resolve the configured spread.' });
+        }
+        const spread = resolveSpreadRate(symbol, latestClose);
+        if (!spread.configured) {
+          return reply.code(422).send({ error: 'Configure an explicit per-symbol full bid/ask spread before cost-aware retraining.' });
+        }
+        if (!config.supabaseUrl || !config.supabaseAnonKey || config.mlServiceApiKey.trim().length < 32) {
+          return reply.code(503).send({ error: 'Protected ML retraining is not configured on the server.' });
+        }
+        const response = await fetch(config.supabaseUrl.replace(/\/$/, '') + '/functions/v1/ml-predict/retrain', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: config.supabaseAnonKey,
+            Authorization: 'Bearer ' + config.supabaseAnonKey,
+            'x-api-key': config.mlServiceApiKey.trim(),
+          },
+          body: JSON.stringify({
+            pair: symbol,
+            timeframe,
+            executionCosts: { feeRatePerSide, spreadRateRoundTrip: spread.spreadRate, slippageRatePerSide },
+          }),
+          signal: AbortSignal.timeout(120_000),
+        });
+        const { payload } = await readJsonSafe<{ ok?: boolean; version?: string; error?: string; metrics?: unknown }>(response);
+        if (!response.ok) return reply.code(response.status).send({ error: payload?.error ?? 'Cost-aware model retraining failed.' });
+        return { ...payload, symbol, timeframe, reason, costEvidence: { feeRatePerSide, spreadRateRoundTrip: spread.spreadRate, slippageRatePerSide, source: 'explicit-per-symbol-server-configuration' } };
+      } catch (error) {
+        request.log.error({ symbol, timeframe, reason: error instanceof Error ? error.message : 'unknown' }, 'admin ML retraining failed');
+        return reply.code(502).send({ error: 'Cost-aware ML retraining is unavailable.' });
+      }
+    },
+  );
+
   app.post<{ Params: { symbol: string; timeframe: string; version: string }; Body: { reason?: unknown } }>(
     '/api/v1/admin/ml/models/:symbol/:timeframe/:version/approve',
     { preHandler: app.requireAdmin },
