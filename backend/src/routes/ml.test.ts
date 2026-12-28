@@ -46,10 +46,32 @@ async function createApp() {
     request.authenticatedUserId = 'test-user';
     request.accessToken = token;
   });
+  app.decorate('requireAdmin', async (request, reply) => {
+    await app.requireAuth(request, reply);
+    if (reply.sent) return;
+    if (request.headers['x-test-admin'] !== 'true') reply.code(403).send({ error: 'Admin access required' });
+  });
   await app.register(mlRoutes);
   await app.ready();
   return app;
 }
+
+describe('admin ML model lifecycle routes', () => {
+  it('requires an admin session before model approval or rollback actions', async () => {
+    const app = await createApp();
+    const unauthorized = await app.inject({
+      method: 'POST', url: '/api/v1/admin/ml/models/BTCUSD/1h/test-model/approve',
+      payload: { reason: 'Review candidate model' },
+    });
+    const forbidden = await app.inject({
+      method: 'POST', url: '/api/v1/admin/ml/models/BTCUSD/1h/rollback',
+      headers: { authorization: 'Bearer user-token' }, payload: { reason: 'Revert unstable model' },
+    });
+    expect(unauthorized.statusCode).toBe(401);
+    expect(forbidden.statusCode).toBe(403);
+    await app.close();
+  });
+});
 
 describe('authenticated ML prediction route', () => {
   it('requires authentication and validates the prediction input', async () => {
