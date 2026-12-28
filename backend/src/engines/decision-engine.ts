@@ -416,6 +416,8 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       ...(confidence < assumptions.minimumConfidence ? [`Confidence ${confidencePercentage(confidence)}% is below the ${confidencePercentage(assumptions.minimumConfidence)}% action threshold.`] : []),
       ...(hasHighContradiction ? ['A high-severity contradiction blocks publication.'] : []),
       ...(hasMediumContradiction ? ['Conflicting contextual evidence reduces confidence; it does not automatically veto this setup.'] : []),
+      ...(hasHigherTimeframeConflict ? ['Higher-timeframe direction opposes this setup; confidence has been reduced.'] : []),
+      ...(htfContexts.length === 0 ? ['Higher-timeframe context is unavailable; this setup is based on the analyzed timeframe only.'] : []),
       ...(dataQualityBlocked ? ['Market data quality is not verified.'] : []),
       ...(!accountRiskApproved || !proposalRiskApproved ? ['Risk approval failed.'] : []),
     ];
@@ -485,7 +487,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       conflicts: contradictions,
       gates: [
         { name: 'directional_confluence', passed: hasDirectionalEvidence, reason: `${aggregateDirection.direction} score ${aggregateDirection.score.toFixed(3)}; supporting strategies: ${aggregateDirection.supporting.join(', ') || 'none'}; opposing strategies: ${aggregateDirection.opposing.join(', ') || 'none'}; trend carry: ${aggregateDirection.trendCarry}.` },
-        { name: 'higher_timeframe_context', passed: !hasHigherTimeframeConflict, reason: htfContexts.length
+        { name: 'higher_timeframe_context', passed: true, reason: htfContexts.length
           ? hasHigherTimeframeConflict ? `Higher-timeframe opposition (${htfContexts.filter((item) => item.alignmentWithPrimary === 'opposed').map((item) => item.timeframe).join(', ')}) reduces confidence; it is not an automatic veto.`
             : `${htfContexts.map((item) => `${item.timeframe}:${item.alignmentWithPrimary}`).join(', ')}; HTF alignment adjusts confidence by ${htfAdjustment > 0 ? '+' : ''}${htfAdjustment.toFixed(1)}.`
           : 'No completed higher-timeframe series supplied; the setup is evaluated from available closed-candle evidence with no HTF bonus.' },
