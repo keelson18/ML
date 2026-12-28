@@ -11,6 +11,9 @@
 import { createReadStream } from 'node:fs';
 import { CsvHistoricalDataSource, type CsvSideFile } from '../backend/src/trader/historical-data-source';
 import { computeMlFeatures, labelThreeClass } from '../shared/ml-features';
+import { computeMtfFeatures, requiredMtfTimeframes, MTF_FEATURE_SCHEMA_V1 } from '../shared/ml-mtf-features';
+import { ML_FEATURE_NAMES } from '../shared/ml-features';
+import { fingerprintFeatureDataset } from '../shared/ml-feature-dataset';
 import { applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, trainSoftmax } from '../shared/ml-multiclass';
 import { compareMulticlassWithBaseline, majorityClassPrediction, rollingPurgedWalkForwardSplits } from '../shared/ml-baseline';
 import { runHistoricalBacktest } from '../shared/ml-backtest';
@@ -51,9 +54,10 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
   const timeframe = args.timeframe as Timeframe;
   const paired = args.side === 'bid-ask' && Boolean(args['bid-file']) && Boolean(args['ask-file']) && !args.file;
   const singleMid = args.side === 'mid' && Boolean(args.file) && !args['bid-file'] && !args['ask-file'];
-  if (!symbol || !['1m','5m','1d'].includes(timeframe)
+  const supportedTimeframes = ['1m','5m','1d','15m','30m','1h','4h'];
+  if (!symbol || !supportedTimeframes.includes(timeframe)
     || !args.timezone || !args.start || !args.end || (!paired && !singleMid)) {
-    throw new Error('Specify symbol, timeframe, timezone, start/end and either --file with --side=mid or --bid-file/--ask-file with --side=bid-ask.');
+    throw new Error('Specify symbol, timeframe=1m|5m|1d|15m|30m|1h|4h, timezone, start/end and either --file with --side=mid or --bid-file/--ask-file with --side=bid-ask.');
   }
   const startMs = Date.parse(args.start);
   const endMs = Date.parse(args.end);
@@ -76,10 +80,24 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
     ? { symbol, timeframe: '1m', timezone: args.timezone, bid: bidFile, ask: askFile }
     : { symbol, timeframe: '1m', timezone: args.timezone, single: file, singleSide: 'mid' });
   const dataset = await source.load({ symbol, timeframe, startMs, endMs });
+  const requiredHigher = requiredMtfTimeframes(timeframe);
+  const higherDatasets: Record<string, Awaited<ReturnType<typeof source.load>>> = {};
+  for (const higherTimeframe of requiredHigher) {
+    higherDatasets[higherTimeframe] = await source.load({ symbol, timeframe: higherTimeframe as Timeframe, startMs, endMs });
+  }
+  const higherCandles = Object.fromEntries(Object.entries(higherDatasets).map(([higherTimeframe, higher]) => [higherTimeframe, higher.candles]));
+  const featureSchema = requiredHigher.length ? MTF_FEATURE_SCHEMA_V1 : 'ohlcv-regime-18-v2';
+  const featureDatasetId = await fingerprintFeatureDataset(
+    symbol, timeframe, dataset.candles, requiredHigher.map((higherTimeframe) => ({
+      timeframe: higherTimeframe, candles: higherDatasets[higherTimeframe]!.candles,
+    })), featureSchema,
+  );
   if (dataset.priceSide !== 'mid' && dataset.priceSide !== 'bid-ask') throw new Error('Backtest requires explicitly declared MID or paired BID/ASK prices.');
   if (paired && (!dataset.bidCandles || !dataset.askCandles)) throw new Error('Paired BID/ASK source did not return both executable quote series.');
   const executionCosts = paired ? { ...costs, spreadRateRoundTrip: 0 } : costs;
-  const built = computeMlFeatures(dataset.candles, { predictionHorizon: 5, minimumMoveAtr });
+  const built = requiredHigher.length
+    ? computeMtfFeatures(dataset.candles, timeframe, higherCandles, { predictionHorizon: 5, minimumMoveAtr })
+    : computeMlFeatures(dataset.candles, { predictionHorizon: 5, minimumMoveAtr });
   if (!built.valid || built.features.length !== built.labels.length) throw new Error('Not enough valid history to build the versioned ML feature set.');
   const rows = built.sampleIndices.map((_, index) => index).filter((index) => built.labels[index] !== null);
   const labels = built.labels.map((label) => {
@@ -107,7 +125,7 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
     const testRows = fold.test.map((index) => rows[index]!);
     const trainLabels = pick(labels, trainRows);
     const model = trainSoftmax(
-      pick(built.features, trainRows), trainLabels, epochs, 0.1, 'ohlcv-regime-18-v2',
+      pick(built.features, trainRows), trainLabels, epochs, 0.1, featureSchema,
       pick(built.features, trainRows).map(regime),
     );
     const validationProbabilities = pick(built.features, validationRows).map((row) => predictSoftmax(model, row));
@@ -191,8 +209,8 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
     status: 'offline-historical-backtest-complete',
     warning: 'Research result only. Not a live-trading recommendation, model approval, or guarantee of future performance.',
     instrument: { symbol, timeframe, provider: dataset.provider, priceSide: dataset.priceSide, spreadMode: dataset.spreadMode },
-    dataset: { id: dataset.datasetId, sha256: dataset.dataHash, bars: dataset.coverage.bars, start: dataset.coverage.start, end: dataset.coverage.end, quality: dataset.quality },
-    methodology: { horizonBars: 5, execution: paired ? 'signal after midpoint feature candle close; BUY enters ask next open/exits bid horizon close; SELL enters bid next open/exits ask horizon close' : 'signal after candle close; enter next candle open; exit horizon candle close', featureSchema: 'ohlcv-regime-18-v2', split: '4-fold expanding-window purged walk-forward', folds: foldReports, outOfSampleTestSamples: outOfSample.labels.length, epochs, minimumMoveAtr },
+    dataset: { id: dataset.datasetId, featureDatasetId, sha256: dataset.dataHash, bars: dataset.coverage.bars, start: dataset.coverage.start, end: dataset.coverage.end, quality: dataset.quality, higherTimeframes: Object.fromEntries(Object.entries(higherDatasets).map(([key, value]) => [key, { id: value.datasetId, sha256: value.dataHash, bars: value.coverage.bars, start: value.coverage.start, end: value.coverage.end }])) },
+    methodology: { horizonBars: 5, execution: paired ? 'signal after midpoint feature candle close; BUY enters ask next open/exits bid horizon close; SELL enters bid next open/exits ask horizon close' : 'signal after candle close; enter next candle open; exit horizon candle close', featureSchema, featureNames: built.featureNames ?? [...ML_FEATURE_NAMES], requiredHigherTimeframes: requiredHigher, split: '4-fold expanding-window purged walk-forward', folds: foldReports, outOfSampleTestSamples: outOfSample.labels.length, epochs, minimumMoveAtr },
     executionCosts: { ...executionCosts, spreadTreatment: paired ? 'measured-from-paired-bid-ask; spreadRateRoundTrip forced to zero to prevent double counting' : 'explicit-assumption', roundTripRate: executionCosts.feeRatePerSide * 2 + executionCosts.spreadRateRoundTrip + executionCosts.slippageRatePerSide * 2 },
     ml: { classification, probability, majorityComparison, momentumComparison, backtest: mlBacktest },
     baselines: { majorityBacktest, momentumBacktest },
