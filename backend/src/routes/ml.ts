@@ -113,7 +113,7 @@ export async function mlRoutes(app: FastifyInstance) {
         if (current?.model_version === version) return reply.code(409).send({ error: 'This model version is already active.' });
         const { error: insertError } = await client.rpc('record_ml_model_deployment_event', {
           p_symbol: symbol, p_timeframe: timeframe, p_model_version: version, p_action: 'approve',
-          p_reason: reason, p_actor_id: request.authenticatedUserId,
+          p_reason: reason, p_actor_id: request.authenticatedUserId!,
           p_expected_active_version: current?.model_version ?? null,
         });
         if (insertError) {
@@ -163,7 +163,7 @@ export async function mlRoutes(app: FastifyInstance) {
         }
         const { error: insertError } = await client.rpc('record_ml_model_deployment_event', {
           p_symbol: symbol, p_timeframe: timeframe, p_model_version: previousVersion, p_action: 'rollback',
-          p_reason: reason, p_actor_id: request.authenticatedUserId,
+          p_reason: reason, p_actor_id: request.authenticatedUserId!,
           p_expected_active_version: currentVersion,
         });
         if (insertError) {
