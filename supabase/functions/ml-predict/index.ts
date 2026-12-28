@@ -15,7 +15,7 @@ import { fingerprintFeatureDataset } from "../../../shared/ml-feature-dataset.ts
 import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
 import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
 import type { Timeframe } from "../../../src/lib/types.ts";
-import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
+import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
 import { calibratedExpectedMove, calibrateExpectedReturns, compareMulticlassWithBaseline, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
 
 function corsHeaders(origin: string | undefined): Record<string, string> {
@@ -802,8 +802,13 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
   const returnCalibration = calibrateExpectedReturns(validationDirectional, validation.returns, 10);
   // The test period is untouched by training and calibration.
   const testProbabilities = test.x.map((features) => predictSoftmax(model, features));
-  const testPredictions = testProbabilities.map((probabilities) => probabilities.indexOf(Math.max(...probabilities)));
+  // Apply the validation-fitted temperature to the untouched test probabilities;
+  // no test labels are used to fit or select calibration.
+  const calibratedTestProbabilities = testProbabilities.map((probabilities) => probabilityCalibration.calibrated
+    ? applyTemperatureScaling(probabilities, probabilityCalibration.temperature) : probabilities);
+  const testPredictions = calibratedTestProbabilities.map((probabilities) => probabilities.indexOf(Math.max(...probabilities)));
   const testMetrics = predictionMetrics(testPredictions, test.y);
+  const testProbabilityMetrics = probabilityMetrics(calibratedTestProbabilities, test.y);
   const baselinePredictions = test.x.map((features) => features[0]! > 0 ? 2 : features[0]! < 0 ? 0 : 1);
   const baselineAccuracy = baselinePredictions.filter((prediction, index) => prediction === test.y[index]).length / testPredictions.length;
   const comparison = compareMulticlassWithBaseline(testPredictions, baselinePredictions, test.y, 100, 20);
@@ -815,6 +820,8 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     f1: Number(testMetrics.macroF1.toFixed(3)),
     macroF1: Number(testMetrics.macroF1.toFixed(3)),
     balancedAccuracy: Number(testMetrics.balancedAccuracy.toFixed(3)),
+    brierScore: Number(testProbabilityMetrics.brierScore.toFixed(6)),
+    logLoss: Number(testProbabilityMetrics.logLoss.toFixed(6)),
     confusion: testMetrics.confusion,
     perClass: testMetrics.perClass,
     classCounts: model.classCounts,
