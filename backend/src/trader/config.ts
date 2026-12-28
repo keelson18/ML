@@ -139,6 +139,8 @@ export function resolveExecutionCostRates(
 export interface ResolvedSpreadRate {
   /** Full bid/ask width as a fraction of the verified reference price. */
   spreadRate: number;
+  /** False when the symbol has no explicit spread assumption; zero is not a free-spread assertion. */
+  configured: boolean;
 }
 
 /** Resolve full spread width. Absolute quote-price values require a verified positive execution-time reference price. */
@@ -156,7 +158,8 @@ export function resolveSpreadRate(
     if (!Number.isFinite(spreadRate) || spreadRate < 0 || spreadRate >= 1) {
       throw new Error(`The configured absolute spread for ${symbol} is outside the supported range at the reference price.`);
     }
-    return { spreadRate };
+    return { spreadRate, configured: true };
   }
-  return { spreadRate: config.SPREAD_RATES_JSON[symbol] ?? 0 };
+  const fractionalSpread = config.SPREAD_RATES_JSON[symbol];
+  return fractionalSpread === undefined ? { spreadRate: 0, configured: false } : { spreadRate: fractionalSpread, configured: true };
 }
