@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeMtfFeatures, requiredMtfTimeframes } from './ml-mtf-features';
+import { computeMtfFeatures, mtfFeatureNames, requiredMtfTimeframes } from './ml-mtf-features';
 import type { MlCandle } from './ml-features';
 
 function series(count: number, start: number, step: number): MlCandle[] {
@@ -25,6 +25,13 @@ describe('leak-safe MTF feature alignment', () => {
     expect(requiredMtfTimeframes('1d')).toEqual([]);
   });
 
+  it('matches the persisted feature-vector dimensions for every MTF timeframe', () => {
+    expect(mtfFeatureNames('15m')).toHaveLength(42);
+    expect(mtfFeatureNames('30m')).toHaveLength(42);
+    expect(mtfFeatureNames('1h')).toHaveLength(42);
+    expect(mtfFeatureNames('4h')).toHaveLength(30);
+  });
+
   it('aligns only completed higher-timeframe candles and never reads a future bar', () => {
     const base = series(300, 0, 3_600);
     const fourHour = series(200, -400 * 3_600, 4 * 3_600);
@@ -37,8 +44,8 @@ describe('leak-safe MTF feature alignment', () => {
     const changed = computeMtfFeatures(base, '1h', { '4h': changedFourHour, '1d': daily });
 
     expect(original.valid).toBe(true);
-    expect(original.featureNames).toHaveLength(30);
-    expect(original.features[0]).toHaveLength(30);
+    expect(original.featureNames).toHaveLength(42);
+    expect(original.features[0]).toHaveLength(42);
     // Base candle 200 closes at hour 201; the 4h candle opening at hour 200
     // is still forming and must not influence its feature row.
     expect(changed.features[0]).toEqual(original.features[0]);
