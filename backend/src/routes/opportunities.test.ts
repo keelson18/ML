@@ -89,7 +89,7 @@ describe('market-wide opportunity feed', () => {
     const now = Math.floor(Date.now() / 1000);
     dbState.rows = [
       row('fresh-watch', new Date((now - 60) * 1000).toISOString(), 'WATCHING'),
-      row('fresh-trigger', new Date((now - 120) * 1000).toISOString(), 'TRIGGERED'),
+      { ...row('fresh-trigger', new Date((now - 120) * 1000).toISOString(), 'TRIGGERED'), symbol: 'BTCUSD', asset_class: 'crypto', timeframe: '1h' },
       row('older-opposite-candidate', new Date((now - 300) * 1000).toISOString(), 'WATCHING'),
       row('expired', new Date((now - 10 * 60 * 60) * 1000).toISOString(), 'WATCHING'),
       { ...row('malformed', new Date((now - 60) * 1000).toISOString()), decision: { opportunity: { direction: 'BUY' } } },
