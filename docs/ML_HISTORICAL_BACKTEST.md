@@ -42,7 +42,7 @@ All cost values are required fractions, not percentages. For example, `0.001` me
 ## Interpretation and limitations
 
 - A positive test return on one CSV is not proof of a durable edge. Repeat on multiple non-overlapping periods and instruments, then use walk-forward/forward-paper evidence before considering approval.
-- The simulator assumes close-to-close entry/exit returns and a fixed-horizon exit. It does not model intrabar stop/limit fills, gaps within a candle, partial fills, financing/swap, borrow costs, market impact, latency, or portfolio-level correlated exposure.
+- The simulator makes the signal available after its feature candle closes, enters at the next candle open, and exits at the close of the five-candle horizon candle. It applies configured round-trip costs to that mid-price return. It does not yet use paired bid/ask execution prices and does not model intrabar stop/limit fills, gaps within a candle, partial fills, financing/swap, borrow costs, market impact, latency, or portfolio-level correlated exposure.
 - It currently uses a single MID-price CSV plus explicit cost assumptions. Paired bid/ask execution simulation is not yet implemented in this runner.
 - The baseline comparison uses classification accuracy evidence; the report also includes cost-adjusted returns for each benchmark, but it does not yet backtest the existing deterministic strategy engine.
 - This is the base-feature model only. MTF model backtesting and a multi-instrument manifest runner remain future work.
