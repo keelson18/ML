@@ -15,6 +15,7 @@ import { applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predict
 import { compareMulticlassWithBaseline, majorityClassPrediction, rollingPurgedWalkForwardSplits } from '../shared/ml-baseline';
 import { runHistoricalBacktest } from '../shared/ml-backtest';
 import type { Timeframe } from '../src/lib/types';
+import { pathToFileURL } from 'node:url';
 
 function parseArgs(values: string[]): Record<string, string> {
   const result: Record<string, string> = {};
@@ -45,8 +46,7 @@ function argmax(values: readonly number[]): 0 | 1 | 2 {
 }
 function pick<T>(values: T[], indices: number[]): T[] { return indices.map((index) => values[index]!); }
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2));
+export async function runHistoricalCsvBacktest(args: Record<string, string>) {
   const symbol = args.symbol?.toUpperCase();
   const timeframe = args.timeframe as Timeframe;
   if (!symbol || !['1m','5m','1d'].includes(timeframe)
@@ -155,7 +155,7 @@ async function main() {
   const majorityBacktest = runHistoricalBacktest({ predictions: outOfSample.majorityPredictions, forwardReturns: outOfSample.forwardReturns, regimes: outOfSample.regimes, sampleIndices: outOfSample.indices, horizonBars: 5, costs });
   const momentumBacktest = runHistoricalBacktest({ predictions: outOfSample.momentumPredictions, forwardReturns: outOfSample.forwardReturns, regimes: outOfSample.regimes, sampleIndices: outOfSample.indices, horizonBars: 5, costs });
 
-  console.log(JSON.stringify({
+  return {
     status: 'offline-historical-backtest-complete',
     warning: 'Research result only. Not a live-trading recommendation, model approval, or guarantee of future performance.',
     instrument: { symbol, timeframe, provider: dataset.provider, priceSide: dataset.priceSide, spreadMode: dataset.spreadMode },
@@ -166,9 +166,17 @@ async function main() {
     baselines: { majorityBacktest, momentumBacktest },
     promotionEligible: false,
     generatedAt: new Date().toISOString(),
-  }, null, 2));
+  };
 }
-main().catch((error: unknown) => {
+
+async function main() {
+  const report = await runHistoricalCsvBacktest(parseArgs(process.argv.slice(2)));
+  console.log(JSON.stringify(report, null, 2));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : 'Historical ML backtest failed.');
-  process.exitCode = 1;
-});
+    process.exitCode = 1;
+  });
+}
