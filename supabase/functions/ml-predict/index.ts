@@ -309,7 +309,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   // The latest append-only deployment event is the authoritative active version.
   const { data: deployment, error: deploymentError } = await supabase.from('ml_model_deployment_events')
     .select('model_version').eq('symbol', pair).eq('timeframe', timeframe)
-    .order('created_at', { ascending: false }).limit(1).maybeSingle();
+    .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle();
   if (deploymentError) throw new Error(`Could not load ML deployment history: ${deploymentError.message}`);
   const deployedVersion = typeof deployment?.model_version === 'string' ? deployment.model_version : undefined;
   let deployedArtifact: Record<string, unknown> | null = null;
@@ -550,7 +550,7 @@ Deno.serve(async (req: Request) => {
         if (pair && timeframe) {
           const { data: deployment, error: deploymentError } = await supabase.from('ml_model_deployment_events')
             .select('model_version').eq('symbol', pair).eq('timeframe', timeframe)
-            .order('created_at', { ascending: false }).limit(1).maybeSingle();
+            .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle();
           if (deploymentError) return jsonResponse({ error: 'Model deployment status is temporarily unavailable.' }, 503, headers);
           if (typeof deployment?.model_version === 'string') {
             const { data, error } = await applyArtifactScope(selectArtifact()).eq('version', deployment.model_version).maybeSingle();
