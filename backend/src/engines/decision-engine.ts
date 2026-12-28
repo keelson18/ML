@@ -291,6 +291,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
 
     const hasDirectionalEvidence = aggregateDirection.direction !== 'neutral';
     const hasHighContradiction = contradictionResult.result.blocksDecision;
+    const hasMediumContradiction = contradictionResult.result.contradictions.some((item) => item.severity === 'medium');
     const direction = deterministicDirection;
     const optionalEvidence = [
       ...(ml?.result.usable ? ml.evidence : []),
@@ -320,8 +321,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
     });
     const htfAlignment = market.context.result.trend.higherTimeframe.status === 'available' ? market.context.result.trend.higherTimeframe.alignmentWithPrimary : undefined;
     const htfContexts = (market.context.result.trend.multiTimeframe ?? []).filter((item) => item.status === 'available');
-    // Use the dominant available higher timeframe (1D, then 4H, then 1H) for the hard alignment gate.
-    // A single counter-trend intermediate frame must not veto a setup when the dominant frame agrees.
+    // Higher-timeframe context adjusts confidence; it is not a universal hard gate.
     const hasHigherTimeframeConflict = htfAlignment === 'opposed';
     const hardConfidenceFloor = confidenceResult.result.riskBlocked || confidenceResult.result.dataQualityBlocked || confidenceResult.result.contradictionBlocked;
     const htfAdjustment = hardConfidenceFloor ? 0 : htfAlignment === 'aligned' ? 0.1 : htfAlignment === 'opposed' ? -0.1 : 0;
@@ -415,6 +415,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
       ...(costAssumptionsAvailable && !acceptableRiskReward ? [`Net risk/reward is below ${assumptions.minimumRiskReward} after estimated costs.`] : []),
       ...(confidence < assumptions.minimumConfidence ? [`Confidence ${confidencePercentage(confidence)}% is below the ${confidencePercentage(assumptions.minimumConfidence)}% action threshold.`] : []),
       ...(hasHighContradiction ? ['A high-severity contradiction blocks publication.'] : []),
+      ...(hasMediumContradiction ? ['Conflicting contextual evidence reduces confidence; it does not automatically veto this setup.'] : []),
       ...(dataQualityBlocked ? ['Market data quality is not verified.'] : []),
       ...(!accountRiskApproved || !proposalRiskApproved ? ['Risk approval failed.'] : []),
     ];
@@ -489,7 +490,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
             : `${htfContexts.map((item) => `${item.timeframe}:${item.alignmentWithPrimary}`).join(', ')}; HTF alignment adjusts confidence by ${htfAdjustment > 0 ? '+' : ''}${htfAdjustment.toFixed(1)}.`
           : 'No completed higher-timeframe series supplied; the setup is evaluated from available closed-candle evidence with no HTF bonus.' },
         { name: 'data_quality', passed: !dataQualityBlocked, reason: dataQualityBlocked ? market.dataQuality.result.anomalies.join(' ') || 'Data quality requirements failed.' : 'Closed-candle data quality checks passed.' },
-        { name: 'strategy_execution', passed: !strategyExecutionBlocked, reason: strategyExecutionBlocked ? `${market.strategy.result.executionFailures.length} detector failure(s) were reported.` : 'Strategy detectors completed without errors.' },
+        { name: 'strategy_execution', passed: !strategyExecutionBlocked || hasDirectionalEvidence, reason: strategyExecutionBlocked ? `${market.strategy.result.executionFailures.length} detector failure(s) were skipped; valid evidence from remaining strategies is still evaluated.` : 'Strategy detectors completed without errors.' },
         { name: 'structural_plan', passed: validPlan, reason: !validPlan
           ? 'A complete entry zone, trigger, thesis invalidation, protective stop and target plan could not be derived.'
           : !costAssumptionsAvailable ? 'A complete setup plan exists; verified fee, spread and slippage assumptions are still needed before publishing an actionable signal.'
