@@ -7,7 +7,7 @@ describe('historical ML backtest simulator', () => {
   it('simulates BUY and SELL entries with compounded equity and separate regime metrics', () => {
     const result = runHistoricalBacktest({
       predictions: [2, 0, 1, 2, 0],
-      forwardReturns: [0.02, -0.01, 0, -0.03, 0.01],
+      forwardReturns: [0.02, -0.01, 0, -0.03, -0.01],
       regimes: ['trend', 'range', 'range', 'trend', 'high-vol'],
       horizonBars: 1,
       costs: zeroCosts,
