@@ -6,7 +6,7 @@ import { atr } from '../../../src/lib/indicators';
 import { analyzeMarketStructure } from '../../../src/lib/market-structure';
 import { getSupabaseClient } from '../db';
 import { fetchMarketData } from './marketDataService';
-import { traderConfig } from '../trader/config';
+import { resolveExecutionCostRates, traderConfig } from '../trader/config';
 import { evaluatePaperEntryRiskGate } from '../trader/risk';
 import { managePaperPosition } from '../trader/manager';
 import { advanceTradePlan, type EntryGateResult } from '../trader/executor';
@@ -247,10 +247,11 @@ export async function advanceStoredTradePlans(input: {
         if (step.fill) {
           const fill = step.fill;
           const decision = { decision: 'BUY' as const, entry: fill.price, invalidation: plan.invalidation, targets: plan.targets.map(({ price }) => ({ price })), timestamp: new Date(input.candle.time * 1000).toISOString() };
+          const executionCosts = resolveExecutionCostRates(plan.symbol);
           const result = simulatePaperOrder(account, {
             orderId: fill.order.id, positionId: `position-${fill.order.id}`, decisionId: `plan-${plan.id}`,
             assetId: plan.symbol, symbol: plan.symbol, decision, riskApproved: true, portfolioApproved: true,
-            quantity: fill.order.quantity, requestedPrice: fill.price, feeRate: traderConfig.FEE_RATE, slippageRate: traderConfig.SLIPPAGE_RATE,
+            quantity: fill.order.quantity, requestedPrice: fill.price, feeRate: executionCosts.feeRatePerSide, slippageRate: executionCosts.slippageRatePerSide,
             stopLoss: plan.invalidation, takeProfit: plan.targets[0]?.price, targets: plan.targets,
             planId: plan.id, datasetId: plan.datasetId, executionVersion: 'paper-simulator-1.0.0', timestamp: decision.timestamp,
           });
@@ -368,7 +369,8 @@ export async function closeOpenPaperPosition(accountId: string, symbol: string):
   const exitPrice = candle?.close;
   if (!candle || !exitPrice) throw new Error('A fresh, closed market price is unavailable; the paper position was not changed.');
   return updateAccount(accountId, (account) => {
-    const result = closePaperPosition(account, symbol, exitPrice, traderConfig.FEE_RATE, 'paper-simulator-1.0.0', `trade-${Date.now()}`, undefined, candle, traderConfig.SLIPPAGE_RATE);
+    const executionCosts = resolveExecutionCostRates(symbol);
+    const result = closePaperPosition(account, symbol, exitPrice, executionCosts.feeRatePerSide, 'paper-simulator-1.0.0', `trade-${Date.now()}`, undefined, candle, executionCosts.slippageRatePerSide);
     if ('error' in result) throw new Error(result.error);
     return { account: recordPaperTrade(result.account, result.trade, '1m', candle), result: result.trade };
   });
@@ -381,6 +383,7 @@ export async function manageOpenPositions(accountId: string, symbol: string, can
     if (processedTime !== undefined && candle.time <= processedTime) return { account: startingAccount, result: [] };
     let account = startingAccount;
     const closedTrades: PaperTrade[] = [];
+    const executionCosts = resolveExecutionCostRates(symbol);
     const openPositions = account.positions.filter((position) => position.status === 'open' && position.symbol === symbol);
     const atrSeries = atr(history, 14);
     const currentAtr = atrSeries.at(-1);
@@ -425,8 +428,8 @@ export async function manageOpenPositions(accountId: string, symbol: string, can
           }
         : candidate) };
       for (const exit of managed.exits) {
-        const result = reducePaperPosition(account, position.id, exit.quantity, exit.price, traderConfig.FEE_RATE,
-          'paper-simulator-1.0.0', `trade-${Date.now()}-${closedTrades.length}`, new Date(candle.time * 1000).toISOString(), exit.reason, candle, traderConfig.SLIPPAGE_RATE);
+        const result = reducePaperPosition(account, position.id, exit.quantity, exit.price, executionCosts.feeRatePerSide,
+          'paper-simulator-1.0.0', `trade-${Date.now()}-${closedTrades.length}`, new Date(candle.time * 1000).toISOString(), exit.reason, candle, executionCosts.slippageRatePerSide);
         if ('trade' in result) {
           account = recordPaperTrade(result.account, result.trade, timeframe, candle);
           closedTrades.push(result.trade);
