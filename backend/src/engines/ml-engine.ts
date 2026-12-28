@@ -24,7 +24,8 @@ export interface MLPredictionAnalysis {
 }
 
 const ENGINE_NAME = 'ml-intelligence';
-const ENGINE_VERSION = '1.0.0';
+const ENGINE_VERSION = '1.1.0';
+const SUPPORTED_FEATURE_SCHEMAS = new Set(['ohlcv-indicators-14-v1', 'ohlcv-mtf-compact-v1']);
 
 export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
   analyze(context: MLEngineContext): EngineResult<MLPredictionAnalysis>;
@@ -42,7 +43,14 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
           ? (prediction?.probabilities?.no_trade ?? 0.5)
           : (prediction?.probabilities?.buy ?? prediction?.probability ?? 0.5));
     const featureCount = context.featureSnapshot ? Object.keys(context.featureSnapshot).length : 0;
-    const lineageComplete = Boolean(prediction?.model_version && prediction.training_dataset_id && context.datasetId && featureCount > 0);
+    const featureSchemaSupported = Boolean(prediction?.feature_schema_version
+      && SUPPORTED_FEATURE_SCHEMAS.has(prediction.feature_schema_version));
+    // MTF features depend on higher-timeframe candles in addition to the base
+    // chart series. Require their independent fingerprint before trusting lineage.
+    const featureDatasetLineageComplete = prediction?.feature_schema_version !== 'ohlcv-mtf-compact-v1'
+      || Boolean(prediction.feature_dataset_id);
+    const lineageComplete = Boolean(prediction?.model_version && prediction.training_dataset_id
+      && context.datasetId && featureCount > 0 && featureDatasetLineageComplete);
     const lineageMatches = Boolean(
       prediction
       && prediction.pair === context.symbol
@@ -62,7 +70,7 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
       && ((prediction.calibration_method ?? '').length > 0));
     const usable = Boolean(prediction
       && prediction.schema_version === 'prediction-v2'
-      && prediction.feature_schema_version === 'ohlcv-indicators-14-v1'
+      && featureSchemaSupported
       && prediction.calibrated === true
       && prediction.probabilities
       && prediction.probabilities.buy >= 0
@@ -85,7 +93,7 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
     };
     const warnings: string[] = [];
     if (!prediction) warnings.push('No ML prediction was supplied.');
-    else if (prediction.schema_version !== 'prediction-v2' || prediction.feature_schema_version !== 'ohlcv-indicators-14-v1') warnings.push('Legacy binary ML prediction is rejected; prediction-v2 contract is required.');
+    else if (prediction.schema_version !== 'prediction-v2' || !featureSchemaSupported) warnings.push('Unsupported ML prediction or feature schema; prediction-v2 with a registered feature schema is required.');
     else if (prediction.calibrated !== true) warnings.push('ML probabilities are uncalibrated; prediction remains informational only.');
     else if (!lineageComplete || !lineageMatches) warnings.push('ML prediction lineage is incomplete or mismatched; prediction is informational only.');
     else if (!dataFresh || !Number.isFinite(predictionAgeMs) || predictionAgeMs < 0) warnings.push('ML prediction is stale or has an invalid timestamp; prediction is informational only.');
