@@ -115,7 +115,7 @@ export function computeMtfFeatures(
   for (const higher of required) {
     validateTimeframe(higher);
     const series = higherCandles[higher];
-    if (!series || series.length < 21) throw new Error(`At least 21 closed ${higher} candles are required for MTF features.`);
+    if (!series || series.length < 51) throw new Error(`At least 51 closed ${higher} candles are required for regime-aware MTF features.`);
   }
 
   const base = computeMlFeatures(baseCandles, options);
@@ -142,7 +142,7 @@ export function computeMtfFeatures(
       let selected: number[] | undefined;
       // Search backward so only a higher candle that has fully closed by this
       // base candle's close can contribute to the feature vector.
-      for (let index = source.candles.length - 1; index >= 20; index -= 1) {
+      for (let index = source.candles.length - 1; index >= 50; index -= 1) {
         if (source.candles[index]!.time + source.seconds <= baseCloseTime) {
           selected = source.rows.get(index);
           break;
