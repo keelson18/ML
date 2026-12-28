@@ -1,4 +1,4 @@
-import { computeMlFeatures, computeRsi, ML_FEATURE_NAMES, type MlCandle } from './ml-features';
+import { computeMlFeatures, computeRsi, ML_FEATURE_NAMES, type MlCandle } from './ml-features.ts';
 
 export const MTF_FEATURE_SCHEMA_V1 = 'ohlcv-mtf-compact-v1' as const;
 const TIMEFRAME_SECONDS: Record<string, number> = {
@@ -14,6 +14,14 @@ const COMPACT_FEATURE_NAMES = [
   'return1', 'return5', 'return20', 'rsi14', 'sma20Distance',
   'bollingerWidth20', 'volumeChange', 'atr14Pct',
 ] as const;
+
+export function mtfFeatureNames(timeframe: string): string[] {
+  const required = requiredMtfTimeframes(timeframe);
+  return [
+    ...ML_FEATURE_NAMES,
+    ...required.flatMap((higher) => COMPACT_FEATURE_NAMES.map((name) => `${higher}.${name}`)),
+  ];
+}
 
 export function requiredMtfTimeframes(timeframe: string): string[] {
   return [...(MTF_TIMEFRAMES[timeframe] ?? [])];
@@ -86,7 +94,7 @@ export function computeMtfFeatures(
   baseCandles: MlCandle[],
   timeframe: string,
   higherCandles: Readonly<Record<string, readonly MlCandle[] | undefined>>,
-  options: { predictionHorizon?: number; minimumMoveAtr?: number } = {},
+  options: { predictionHorizon?: number; minimumMoveAtr?: number; includeUnlabeledTail?: boolean } = {},
 ): MtfFeatureSet {
   const baseSeconds = validateTimeframe(timeframe);
   const required = requiredMtfTimeframes(timeframe);
@@ -104,10 +112,7 @@ export function computeMtfFeatures(
     higherRows.set(higher, { candles, rows: compactHigherFeatures(candles), seconds: validateTimeframe(higher) });
   }
 
-  const featureNames = [
-    ...ML_FEATURE_NAMES,
-    ...required.flatMap((higher) => COMPACT_FEATURE_NAMES.map((name) => `${higher}.${name}`)),
-  ];
+  const featureNames = mtfFeatureNames(timeframe);
   const features: number[][] = [];
   const labels: Array<number | null> = [];
   const sampleIndices: number[] = [];

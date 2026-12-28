@@ -21,7 +21,10 @@ function isFeatureSnapshot(value: unknown): value is Record<string, number> {
 function isValidPrediction(value: unknown, pair: string, timeframe: Timeframe): value is MLPrediction {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const item = value as Record<string, unknown>;
-  if (item.schema_version !== 'prediction-v2' || item.feature_schema_version !== 'ohlcv-indicators-14-v1') return false;
+  if (item.schema_version !== 'prediction-v2'
+    || !['ohlcv-indicators-14-v1', 'ohlcv-mtf-compact-v1'].includes(String(item.feature_schema_version))) return false;
+  if (item.feature_schema_version === 'ohlcv-mtf-compact-v1'
+    && (typeof item.feature_dataset_id !== 'string' || item.feature_dataset_id.length === 0)) return false;
   if (!item.probabilities || typeof item.probabilities !== 'object') return false;
   const probabilities = item.probabilities as Record<string, unknown>;
   if (!['buy', 'sell', 'no_trade'].every((key) => typeof probabilities[key] === 'number'
@@ -127,7 +130,10 @@ export async function fetchExistingMLPrediction(
     : 'latest';
   const cached = existingPredictionCache.get(modelKey);
   const cacheMatchesDataset = !expectedCandles || cached?.prediction.dataset_id === datasetFingerprint;
-  if (cached && cacheMatchesDataset && cached.expiresAt > Date.now()) return cached.prediction;
+  // A base-chart fingerprint cannot prove that higher-timeframe history is unchanged.
+  // Bypass the prediction cache whenever exact candles are supplied; the Edge
+  // Function must rebuild and fingerprint every timeframe before returning a result.
+  if (cached && !expectedCandles && cacheMatchesDataset && cached.expiresAt > Date.now()) return cached.prediction;
   try {
     const prediction = await requestPrediction(pair, timeframe, undefined, false, expectedCandles);
     existingPredictionCache.set(modelKey, { prediction, expiresAt: Date.now() + EXISTING_PREDICTION_CACHE_MS });

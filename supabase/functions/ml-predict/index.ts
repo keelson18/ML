@@ -10,6 +10,8 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.5
 import { readJsonRequest, readJsonSafe } from "../../../shared/http.ts";
 import { resolveCorsOrigin } from "../../../shared/cors.ts";
 import { computeMlFeatures, ML_FEATURE_NAMES, type MlCandle } from "../../../shared/ml-features.ts";
+import { computeMtfFeatures, mtfFeatureNames, requiredMtfTimeframes, MTF_FEATURE_SCHEMA_V1 } from "../../../shared/ml-mtf-features.ts";
+import { fingerprintFeatureDataset } from "../../../shared/ml-feature-dataset.ts";
 import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
 import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
 import type { Timeframe } from "../../../src/lib/types.ts";
@@ -90,7 +92,12 @@ function labelAtrMultiple(): number {
   if (!Number.isFinite(value) || value < 0) throw new Error("ML_LABEL_ATR_MULTIPLE must be a finite non-negative number.");
   return value;
 }
-const FEATURE_SCHEMA_VERSION = FEATURE_SCHEMA_OHLCV_V1;
+function featureSchemaForTimeframe(timeframe: string): string {
+  return requiredMtfTimeframes(timeframe).length ? MTF_FEATURE_SCHEMA_V1 : FEATURE_SCHEMA_OHLCV_V1;
+}
+function featureNamesForTimeframe(timeframe: string): string[] {
+  return requiredMtfTimeframes(timeframe).length ? mtfFeatureNames(timeframe) : [...ML_FEATURE_NAMES];
+}
 
 // In-memory model state. NOTE: edge functions may reset between requests, so this is
 // best-effort. Model weights are loaded from immutable `ml_model_artifacts` rows.
@@ -106,6 +113,8 @@ interface ModelState {
   pair: string;
   timeframe: string;
   trainingDatasetId: string;
+  featureSchemaVersion: string;
+  featureNames: string[];
   returnCalibration: ReturnCalibrationBucket[];
   probabilityTemperature: number;
   calibrated: boolean;
@@ -161,15 +170,19 @@ async function ensureModel(supabase: SupabaseClient, pair: string, timeframe: st
 }
 
 // ---- Feature engineering ----
-// This model currently uses a single-timeframe OHLCV feature set. Regime and
-// higher-timeframe context are supplied by separate intelligence engines; they are
-// not encoded in this ML feature schema.
-function computeFeatures(candles: Candle[], includeUnlabeledTail = false): { features: number[][]; labels: Array<number | null>; sampleIndices: number[]; forwardReturns: number[]; valid: boolean } {
-  return computeMlFeatures(candles as MlCandle[], {
-    predictionHorizon: PRED_HORIZON,
-    minimumMoveAtr: labelAtrMultiple(),
-    includeUnlabeledTail,
-  });
+// The same feature builder is used by training and inference. Intraday models
+// consume completed higher-timeframe candles; other supported frames retain v1.
+function computeFeatures(
+  candles: Candle[],
+  timeframe: string,
+  higherCandles: Record<string, Candle[]>,
+  includeUnlabeledTail = false,
+): { features: number[][]; labels: Array<number | null>; sampleIndices: number[]; forwardReturns: number[]; featureNames: string[]; valid: boolean } {
+  const options = { predictionHorizon: PRED_HORIZON, minimumMoveAtr: labelAtrMultiple(), includeUnlabeledTail };
+  if (requiredMtfTimeframes(timeframe).length) {
+    return computeMtfFeatures(candles as MlCandle[], timeframe, higherCandles as Record<string, readonly MlCandle[]>, options);
+  }
+  return { ...computeMlFeatures(candles as MlCandle[], options), featureNames: [...ML_FEATURE_NAMES] };
 }
 
 interface ModelMetrics {
@@ -217,6 +230,7 @@ interface StoredModelArtifact {
   calibration_nll_before: unknown;
   calibration_nll_after: unknown;
   cost_assumptions: unknown;
+  feature_names: unknown;
 }
 
 function numberArray(value: unknown): number[] | undefined {
@@ -279,7 +293,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     .eq('symbol', pair).eq('timeframe', timeframe).eq('algorithm', 'softmax-regression-v2')
     .eq('prediction_schema_version', PREDICTION_SCHEMA_VERSION)
     .eq('model_family', 'softmax-regression-v2')
-    .eq('feature_schema_version', FEATURE_SCHEMA_VERSION).eq('prediction_horizon', PRED_HORIZON);
+    .eq('feature_schema_version', featureSchemaForTimeframe(timeframe)).eq('prediction_horizon', PRED_HORIZON);
   // Prefer a previously approved artifact even when a newer candidate exists.
   const approved = await baseQuery().eq('approval_state', 'approved').eq('calibrated', true).eq('no_edge', false)
     .order('trained_at', { ascending: false }).limit(1).maybeSingle();
@@ -291,9 +305,12 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   if (!data) return undefined;
   const row = data as unknown as StoredModelArtifact;
   const weightsValue = row.weights;
+  const featureNames = featureNamesForTimeframe(timeframe);
+  const storedFeatureNames = Array.isArray(row.feature_names) && row.feature_names.every((name) => typeof name === 'string')
+    ? row.feature_names as string[] : undefined;
   const weights = Array.isArray(weightsValue)
     && weightsValue.length === 3
-    && weightsValue.every((rowWeights) => Array.isArray(rowWeights) && rowWeights.length === ML_FEATURE_NAMES.length
+    && weightsValue.every((rowWeights) => Array.isArray(rowWeights) && rowWeights.length === featureNames.length
       && rowWeights.every((value) => typeof value === 'number' && Number.isFinite(value)))
     ? weightsValue as number[][] : undefined;
   const mean = numberArray(row.feature_mean);
@@ -311,9 +328,10 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   const dataEnd = Number(row.data_end);
   const trainingDatasetId = typeof row.dataset_id === 'string' ? row.dataset_id : '';
   if (row.algorithm !== 'softmax-regression-v2' || row.prediction_schema_version !== PREDICTION_SCHEMA_VERSION
-    || row.model_family !== 'softmax-regression-v2' || row.feature_schema_version !== FEATURE_SCHEMA_VERSION
+    || row.model_family !== 'softmax-regression-v2' || row.feature_schema_version !== featureSchemaForTimeframe(timeframe)
+    || !storedFeatureNames || JSON.stringify(storedFeatureNames) !== JSON.stringify(featureNames)
     || Number(row.prediction_horizon) !== PRED_HORIZON || typeof row.version !== 'string'
-    || !weights || !bias || !mean || !std || mean.length !== ML_FEATURE_NAMES.length || mean.length !== std.length
+    || !weights || !bias || !mean || !std || mean.length !== featureNames.length || mean.length !== std.length
     || std.some((value) => value <= 0)
     || !train || !test || !baselineComparison || !Number.isFinite(baseline) || baseline < 0 || baseline > 1
     || typeof row.no_edge !== 'boolean' || !calibration
@@ -333,7 +351,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   return {
     weights, mean, std, bias, metrics, returnCalibration: calibration,
     trainedAt: row.trained_at, dataRange: { start: dataStart, end: dataEnd },
-    version: row.version, pair, timeframe, trainingDatasetId,
+    version: row.version, pair, timeframe, trainingDatasetId, featureSchemaVersion: featureSchemaForTimeframe(timeframe), featureNames,
     probabilityTemperature: row.probability_temperature, calibrated: row.calibrated,
     calibrationMethod: typeof row.calibration_method === 'string' ? row.calibration_method : null,
     approvalState: row.approval_state, loadedAt: Date.now(),
@@ -375,6 +393,40 @@ async function fetchCandles(symbol: string, timeframe: string, limit: number, ac
     quoteCurrency: payload.dataset.quoteCurrency,
     sourceInstrument: payload.dataset.sourceInstrument,
     datasetId: payload.dataset.id,
+  };
+}
+
+interface FeatureDataset {
+  candles: Candle[];
+  higherCandles: Record<string, Candle[]>;
+  provider: string;
+  quoteCurrency: string;
+  sourceInstrument: string;
+  providerDatasetId: string;
+  featureDatasetId: string;
+}
+
+async function fetchFeatureDataset(symbol: string, timeframe: string, limit: number, accessToken: string): Promise<FeatureDataset> {
+  const base = await fetchCandles(symbol, timeframe, limit, accessToken);
+  const candles = selectClosedCandles(base.candles, timeframe as Timeframe, Date.now());
+  const higherCandles: Record<string, Candle[]> = {};
+  const higherSeries: Array<{ timeframe: string; candles: Candle[] }> = [];
+  for (const higherTimeframe of requiredMtfTimeframes(timeframe)) {
+    const higher = await fetchCandles(symbol, higherTimeframe, 1000, accessToken);
+    if (higher.provider !== base.provider || higher.sourceInstrument !== base.sourceInstrument
+      || higher.quoteCurrency !== base.quoteCurrency) {
+      throw new Error('Multi-timeframe datasets must use the same provider and instrument mapping.');
+    }
+    const closed = selectClosedCandles(higher.candles, higherTimeframe as Timeframe, Date.now());
+    if (closed.length < 60) throw new Error(`Insufficient completed ${higherTimeframe} history for MTF features.`);
+    higherCandles[higherTimeframe] = closed;
+    higherSeries.push({ timeframe: higherTimeframe, candles: closed });
+  }
+  const featureSchemaVersion = featureSchemaForTimeframe(timeframe);
+  const featureDatasetId = await fingerprintFeatureDataset(symbol, timeframe, candles, higherSeries, featureSchemaVersion);
+  return {
+    candles, higherCandles, provider: base.provider, quoteCurrency: base.quoteCurrency,
+    sourceInstrument: base.sourceInstrument, providerDatasetId: base.datasetId, featureDatasetId,
   };
 }
 
@@ -444,11 +496,14 @@ Deno.serve(async (req: Request) => {
       let artifact: Record<string, unknown> | null = null;
       if (!modelState) {
         let query = supabase.from('ml_model_artifacts')
-          .select('symbol,timeframe,version,trained_at,data_start,data_end,dataset_id,training_metrics,test_metrics,momentum_baseline_accuracy,no_edge,prediction_schema_version,class_counts,model_family,approval_state')
+          .select('symbol,timeframe,version,trained_at,data_start,data_end,dataset_id,training_metrics,test_metrics,momentum_baseline_accuracy,no_edge,prediction_schema_version,class_counts,model_family,approval_state,feature_schema_version')
           .eq('algorithm', 'softmax-regression-v2').eq('prediction_schema_version', PREDICTION_SCHEMA_VERSION)
-          .eq('model_family', 'softmax-regression-v2').eq('feature_schema_version', FEATURE_SCHEMA_VERSION)
-          .eq('prediction_horizon', PRED_HORIZON).order('trained_at', { ascending: false }).limit(1);
-        if (pair && timeframe) query = query.eq('symbol', pair).eq('timeframe', timeframe);
+          .eq('model_family', 'softmax-regression-v2').eq('prediction_horizon', PRED_HORIZON);
+        if (pair && timeframe) {
+          query = query.eq('symbol', pair).eq('timeframe', timeframe)
+            .eq('feature_schema_version', featureSchemaForTimeframe(timeframe));
+        }
+        query = query.order('trained_at', { ascending: false }).limit(1);
         const { data, error } = await query.maybeSingle();
         if (error) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
         artifact = data as Record<string, unknown> | null;
@@ -506,8 +561,8 @@ Deno.serve(async (req: Request) => {
       }
       const authHeader = req.headers.get('Authorization') ?? '';
       const token = userId ? authHeader.slice('Bearer '.length) : '';
-      const { candles: providerCandles, provider, quoteCurrency, datasetId: providerDatasetId } = await fetchCandles(pair, timeframe, Array.isArray(expectedCandles) ? expectedCandles.length : 1000, token);
-      const candles = selectClosedCandles(providerCandles, timeframe as Timeframe, Date.now());
+      const featureDataset = await fetchFeatureDataset(pair, timeframe, Array.isArray(expectedCandles) ? expectedCandles.length : 1000, token);
+      const { candles, higherCandles, provider, quoteCurrency, providerDatasetId, featureDatasetId } = featureDataset;
       const datasetId = await fingerprintCandleDataset(pair, timeframe, candles);
       if (expectedCandles !== undefined) {
         let requestedDatasetId: string;
@@ -530,12 +585,15 @@ Deno.serve(async (req: Request) => {
         modelStates.set(modelKey(pair, timeframe), modelState);
       }
       if (!modelState) return jsonResponse({ error: 'A trained model is unavailable.' }, 503, headers);
-      const { features, valid } = computeFeatures(candles, true);
+      const { features, featureNames, valid } = computeFeatures(candles, timeframe, higherCandles, true);
       if (!valid || features.length === 0) return jsonResponse({ error: 'Insufficient data' }, 422, headers);
+      if (JSON.stringify(featureNames) !== JSON.stringify(modelState.featureNames)) {
+        return jsonResponse({ error: 'Model and inference feature contracts do not match.' }, 409, headers);
+      }
       const last = features[features.length - 1];
       const rawProbabilities = predictSoftmax({
         schemaVersion: PREDICTION_SCHEMA_VERSION,
-        featureSchemaVersion: FEATURE_SCHEMA_OHLCV_V1,
+        featureSchemaVersion: modelState.featureSchemaVersion,
         classMapping: ['SELL', 'NO_TRADE', 'BUY'],
         weights: modelState.weights,
         bias: modelState.bias,
@@ -558,7 +616,7 @@ Deno.serve(async (req: Request) => {
         timeframe,
         prediction,
         schema_version: PREDICTION_SCHEMA_VERSION,
-        feature_schema_version: FEATURE_SCHEMA_OHLCV_V1,
+        feature_schema_version: modelState.featureSchemaVersion,
         probabilities: { sell: Number(probabilities[0]!.toFixed(6)), no_trade: Number(probabilities[1]!.toFixed(6)), buy: Number(probabilities[2]!.toFixed(6)) },
         probability: Number(probability.toFixed(6)),
         directional_probability: Number((prediction === 'SELL' ? probabilities[0]! : prediction === 'BUY' ? probabilities[2]! : probabilities[1]! ).toFixed(6)),
@@ -576,7 +634,8 @@ Deno.serve(async (req: Request) => {
         quoteCurrency,
         dataset_id: datasetId,
         provider_dataset_id: providerDatasetId,
-        feature_snapshot: Object.fromEntries(ML_FEATURE_NAMES.map((name, index) => [name, last[index]!])),
+        feature_dataset_id: featureDatasetId,
+        feature_snapshot: Object.fromEntries(featureNames.map((name, index) => [name, last[index]!])),
         data_end: candles.at(-1)?.time,
         data_fetched_at: Date.now(),
         prediction_timestamp: new Date().toISOString(),
@@ -619,7 +678,7 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: 'Prediction ATR threshold is unavailable.' }, 503, headers);
       }
       const neutralThresholdPct = atr14Pct * labelAtrMultiple() * 100;
-      const observationKey = [pair, timeframe, predictionCandle.time, modelState.version, datasetId].join(':');
+      const observationKey = [pair, timeframe, predictionCandle.time, modelState.version, featureDatasetId].join(':');
       const { error: observationError } = await supabase.from('ml_prediction_observations').upsert({
         observation_key: observationKey,
         symbol: pair,
@@ -633,7 +692,8 @@ Deno.serve(async (req: Request) => {
         probabilities: probabilitiesSnapshot,
         feature_snapshot: featureSnapshot,
         schema_version: PREDICTION_SCHEMA_VERSION,
-        feature_schema_version: FEATURE_SCHEMA_OHLCV_V1,
+        feature_schema_version: modelState.featureSchemaVersion,
+        feature_dataset_id: featureDatasetId,
         model_version: modelState.version,
         training_dataset_id: modelState.trainingDatasetId,
         dataset_id: datasetId,
@@ -706,8 +766,9 @@ interface ModelMetrics {
 }
 
 async function retrainInternal(supabase: SupabaseClient, symbol: string, timeframe: string, accessToken?: string): Promise<{ ok: boolean; metrics: ModelMetrics; version: string }> {
-  const { candles, provider, quoteCurrency, sourceInstrument, datasetId } = await fetchCandles(symbol, timeframe, 1000, accessToken ?? '');
-  const { features, labels, sampleIndices, forwardReturns, valid } = computeFeatures(candles);
+  const featureDataset = await fetchFeatureDataset(symbol, timeframe, 1000, accessToken ?? '');
+  const { candles, higherCandles, provider, quoteCurrency, sourceInstrument, featureDatasetId } = featureDataset;
+  const { features, labels, sampleIndices, forwardReturns, featureNames, valid } = computeFeatures(candles, timeframe, higherCandles);
   if (!valid) throw new Error('Insufficient data for training');
 
   // Split by candle time and purge forward-label windows across every boundary.
@@ -729,7 +790,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     throw new Error('Insufficient purged chronological train, validation, or test samples.');
   }
 
-  const model = trainSoftmax(training.x, training.y, TRAINING_EPOCHS, TRAINING_LEARNING_RATE);
+  const model = trainSoftmax(training.x, training.y, TRAINING_EPOCHS, TRAINING_LEARNING_RATE, featureSchemaForTimeframe(timeframe));
   const trainPredictions = training.x.map((features) => predictSoftmax(model, features).indexOf(Math.max(...predictSoftmax(model, features))));
   const trainMetrics = predictionMetrics(trainPredictions, training.y);
   const validationProbabilities = validation.x.map((features) => predictSoftmax(model, features));
@@ -785,12 +846,14 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     std: model.std,
     pair: symbol,
     timeframe,
-    trainingDatasetId: datasetId,
+    trainingDatasetId: featureDatasetId,
     returnCalibration,
     probabilityTemperature: probabilityCalibration.temperature,
     calibrated: probabilityCalibration.calibrated,
     calibrationMethod: probabilityCalibration.method,
     approvalState: 'candidate',
+    featureSchemaVersion: featureSchemaForTimeframe(timeframe),
+    featureNames,
     loadedAt: Date.now(),
   };
   const { error: persistError } = await supabase.from('ml_model_artifacts').insert({
@@ -798,13 +861,13 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     timeframe,
     version,
     algorithm: 'softmax-regression-v2',
-    feature_schema_version: FEATURE_SCHEMA_VERSION,
+    feature_schema_version: featureSchemaForTimeframe(timeframe),
     prediction_schema_version: PREDICTION_SCHEMA_VERSION,
     class_mapping: ['SELL', 'NO_TRADE', 'BUY'],
     class_counts: model.classCounts,
     model_family: 'softmax-regression-v2',
     bias_jsonb: model.bias,
-    feature_names: [...ML_FEATURE_NAMES],
+    feature_names: [...featureNames],
     approval_state: noEdge ? 'no_edge' : 'candidate',
     calibrated: probabilityCalibration.calibrated,
     calibration_method: probabilityCalibration.method,
@@ -818,7 +881,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     prediction_horizon: PRED_HORIZON,
     minimum_move_atr: labelAtrMultiple(),
     training_parameters: { epochs: TRAINING_EPOCHS, learningRate: TRAINING_LEARNING_RATE, trainFraction: 0.7, validationFraction: 0.15, testFraction: 0.15 },
-    dataset_id: datasetId,
+    dataset_id: featureDatasetId,
     provider,
     source_instrument: sourceInstrument,
     quote_currency: quoteCurrency,
