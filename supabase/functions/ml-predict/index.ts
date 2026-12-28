@@ -859,6 +859,8 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
       momentumBaselineAccuracy: Number(baselineAccuracy.toFixed(3)),
       noEdge,
       baselineComparison: comparison,
+      brierScore: Number(testProbabilityMetrics.brierScore.toFixed(6)),
+      logLoss: Number(testProbabilityMetrics.logLoss.toFixed(6)),
     },
     trainedAt,
     dataRange: { start: candles[0].time, end: candles[candles.length - 1].time },
