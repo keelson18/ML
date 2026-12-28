@@ -365,7 +365,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   const metrics: ModelMetrics = {
     accuracy: test.accuracy, f1: test.f1, samples: test.samples,
     trainAccuracy: train.accuracy, trainF1: train.f1, trainSamples: train.samples,
-    momentumBaselineAccuracy: baseline, noEdge: row.no_edge || missingMajorityBenchmark, baselineComparison, majorityBaselineComparison: safeMajorityBaselineComparison,
+    momentumBaselineAccuracy: baseline, noEdge: row.no_edge || !baselineComparison.beatsBaseline || !safeMajorityBaselineComparison.beatsBaseline, baselineComparison, majorityBaselineComparison: safeMajorityBaselineComparison,
     ...(test.brierScore !== undefined ? { brierScore: test.brierScore } : {}),
     ...(test.logLoss !== undefined ? { logLoss: test.logLoss } : {}),
   };
