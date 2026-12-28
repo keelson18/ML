@@ -147,7 +147,7 @@ export function simulatePaperOrder(
   if (!Number.isFinite(request.feeRate) || request.feeRate < 0 || request.feeRate >= 1
     || !Number.isFinite(request.slippageRate) || request.slippageRate < 0 || request.slippageRate >= 1
     || !Number.isFinite(request.spreadRate ?? 0) || (request.spreadRate ?? 0) < 0 || (request.spreadRate ?? 0) >= 1) {
-    return rejected(account, request.orderId, 'Fee and slippage rates must be finite values in [0, 1).');
+    return rejected(account, request.orderId, 'Fee, slippage, and spread rates must be finite values in [0, 1).');
   }
   if (!Number.isFinite(account.cash) || account.cash < 0) {
     return rejected(account, request.orderId, 'Paper account cash must be finite and non-negative.');
@@ -249,7 +249,7 @@ export function reducePaperPosition(
   const position = account.positions.find((candidate) => candidate.status === 'open' && candidate.id === positionId);
   if (!position) return { account, error: 'No open paper position exists for this symbol.' };
   if (!validPositive(requestedQuantity) || !validPositive(exitPrice) || !Number.isFinite(feeRate) || feeRate < 0 || feeRate >= 1 || !Number.isFinite(slippageRate) || slippageRate < 0 || slippageRate >= 1 || !Number.isFinite(spreadRate) || spreadRate < 0 || spreadRate >= 1) {
-    return { account, error: 'Exit quantity and price must be positive; fee and slippage rates must be finite values in [0, 1).' };
+    return { account, error: 'Exit quantity and price must be positive; fee, slippage, and spread rates must be finite values in [0, 1).' };
   }
 
   const quantity = Math.min(position.quantity, requestedQuantity);
