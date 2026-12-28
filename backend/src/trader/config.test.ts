@@ -67,3 +67,5 @@ describe('trader configuration', () => {
     expect(() => parseTraderConfig({ SPREAD_VALUES_JSON: '{"BTCUSD":"20"}' })).toThrow('SPREAD_VALUES_JSON has an invalid trader configuration value.');
     expect(() => parseTraderConfig({ SPREAD_RATES_JSON: '{"BTCUSD":0.0005}', SPREAD_VALUES_JSON: '{"BTCUSD":20}' }))
       .toThrow('trader configuration has an invalid trader configuration value.');
+  });
+});
