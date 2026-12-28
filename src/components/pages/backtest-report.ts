@@ -57,7 +57,7 @@ export function buildBacktestReport(result: BacktestResult, request: BacktestReq
   const firstPrice = candles[0]?.close; const firstTime = candles[0]?.time;
   const feeFactor = (1 + request.slippageRate) * (1 + request.feeRate);
   const exitFactor = (1 - request.slippageRate) * (1 - request.feeRate);
-  const spreadAssumption = result.assumptions.spread;
+  const spreadAssumption = result.assumptions?.spread;
   const spreadRateAt = (price: number) => spreadAssumption?.type === 'absolute'
     ? spreadAssumption.value / price : spreadAssumption?.value ?? 0;
   const buyHoldEntryPrice = firstPrice ? firstPrice * (1 + spreadRateAt(firstPrice) / 2) : 0;
