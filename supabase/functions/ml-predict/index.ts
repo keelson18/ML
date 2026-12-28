@@ -17,6 +17,7 @@ import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
 import type { Timeframe } from "../../../src/lib/types.ts";
 import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, groupedPredictionMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
 import { calibratedExpectedMove, calibrateExpectedReturns, compareMulticlassWithBaseline, majorityClassPrediction, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
+import { evaluateModelApproval } from "../../../shared/ml-approval.ts";
 
 function corsHeaders(origin: string | undefined): Record<string, string> {
   return {
@@ -290,16 +291,9 @@ function storedCalibration(value: unknown): ReturnCalibrationBucket[] | undefine
 }
 
 function hasVerifiedApprovalEvidence(row: StoredModelArtifact, baselineComparison: PairedBaselineComparison | undefined, majorityBaselineComparison: PairedBaselineComparison | undefined): boolean {
-  const costs = row.cost_assumptions && typeof row.cost_assumptions === 'object'
-    ? row.cost_assumptions as Record<string, unknown> : null;
-  const netReturn = (row.test_metrics as Record<string, unknown> | null)?.expectedNetReturnPct;
-  const validCosts = Boolean(costs && costs.status === 'verified'
-    && ['spread', 'fee', 'slippage'].every((key) => {
-      const value = costs[key];
-      return typeof value === 'number' && Number.isFinite(value) && value >= 0;
-    }));
-  return row.calibrated === true && row.no_edge === false && baselineComparison?.beatsBaseline === true
-    && majorityBaselineComparison?.beatsBaseline === true && validCosts && typeof netReturn === 'number' && Number.isFinite(netReturn) && netReturn > 0;
+  return baselineComparison?.beatsBaseline === true
+    && majorityBaselineComparison?.beatsBaseline === true
+    && evaluateModelApproval(row).approved;
 }
 
 async function loadPersistedModel(supabase: SupabaseClient, pair: string, timeframe: string): Promise<ModelState | undefined> {
