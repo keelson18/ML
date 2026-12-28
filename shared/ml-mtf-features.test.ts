@@ -60,7 +60,7 @@ describe('leak-safe MTF feature alignment', () => {
   it('fails closed when a required higher-timeframe history is missing', () => {
     const base = series(240, 0, 3_600);
     expect(() => computeMtfFeatures(base, '1h', { '4h': series(40, -200 * 3_600, 4 * 3_600) }))
-      .toThrow(/51 closed 1d candles/);
+      .toThrow(/51 closed 4h candles/);
   });
 
   it('rejects higher-timeframe history shorter than the 50-bar regime warmup', () => {
