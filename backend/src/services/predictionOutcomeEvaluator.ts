@@ -5,6 +5,7 @@ import { classifyMlOutcome, multiclassBrierScore } from '../../../shared/ml-outc
 interface PendingPrediction {
   id: string;
   data_end: number;
+  provider: string;
   prediction_horizon_bars: number;
   reference_price: number;
   neutral_threshold_pct: number;
@@ -28,7 +29,7 @@ export async function evaluatePredictionOutcomes(input: {
   if (orderedCandles.length === 0) return { evaluated: 0, missedData: 0 };
   const client = getSupabaseClient();
   const { data: pending, error: pendingError } = await client.from('ml_prediction_observations')
-    .select('id,data_end,prediction_horizon_bars,reference_price,neutral_threshold_pct,predicted_class,probabilities')
+    .select('id,data_end,provider,prediction_horizon_bars,reference_price,neutral_threshold_pct,predicted_class,probabilities')
     .eq('symbol', input.symbol)
     .eq('timeframe', input.timeframe)
     .eq('status', 'pending')
@@ -53,7 +54,7 @@ export async function evaluatePredictionOutcomes(input: {
 
     const originIndex = orderedCandles.findIndex((candle) => candle.time === dataEnd);
     if (originIndex < 0) {
-      if (dataEnd >= orderedCandles[0]!.time) continue;
+      if (prediction.provider === input.provider && dataEnd >= orderedCandles[0]!.time) continue;
       const { error: outcomeError } = await client.from('ml_prediction_outcomes').upsert({
         prediction_id: prediction.id,
         evaluation_status: 'missed_data',
