@@ -21,6 +21,90 @@ interface PredictionRequest {
 const validTimeframes = new Set<string>(TIMEFRAMES.map(({ value }) => value));
 
 export async function mlRoutes(app: FastifyInstance) {
+  app.get<{ Params: { symbol: string; timeframe: string } }>(
+    '/api/v1/admin/ml/models/:symbol/:timeframe/status',
+    { preHandler: app.requireAdmin },
+    async (request, reply) => {
+      const { symbol, timeframe } = request.params;
+      const market = getMarket(symbol);
+      if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !market || !isSupportedProductMarket(market) || !isTimeframe(timeframe)) {
+        return reply.code(400).send({ error: 'A supported symbol and timeframe are required.' });
+      }
+      try {
+        const client = getSupabaseClient();
+        const { data: history, error: historyError } = await client.from('ml_model_deployment_events')
+          .select('id,model_version,action,reason,actor_id,created_at')
+          .eq('symbol', symbol).eq('timeframe', timeframe)
+          .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20);
+        if (historyError) return reply.code(503).send({ error: 'Model deployment history is unavailable.' });
+        const activeEvent = history?.[0] ?? null;
+        const expectedFeatureSchema = requiredMtfTimeframes(timeframe).length
+          ? MTF_FEATURE_SCHEMA_V1 : FEATURE_SCHEMA_OHLCV_V1;
+        const artifactFields = 'symbol,timeframe,version,trained_at,data_start,data_end,dataset_id,training_metrics,test_metrics,momentum_baseline_accuracy,no_edge,prediction_schema_version,feature_schema_version,class_mapping,prediction_horizon,algorithm,model_family,approval_state,calibrated,calibration_method,calibration_sample_count,cost_assumptions';
+        const loadArtifact = async (version: string) => client.from('ml_model_artifacts')
+          .select(artifactFields).eq('symbol', symbol).eq('timeframe', timeframe).eq('version', version).maybeSingle();
+        let activeArtifact: Record<string, unknown> | null = null;
+        if (activeEvent?.model_version) {
+          const { data, error } = await loadArtifact(activeEvent.model_version);
+          if (error || !data) return reply.code(503).send({ error: 'The active model artifact is unavailable.' });
+          activeArtifact = data as Record<string, unknown>;
+        }
+        const { data: candidateRows, error: candidateError } = await client.from('ml_model_artifacts')
+          .select(artifactFields).eq('symbol', symbol).eq('timeframe', timeframe)
+          .eq('feature_schema_version', expectedFeatureSchema).eq('prediction_schema_version', 'prediction-v2')
+          .eq('model_family', 'softmax-regression-v2').in('approval_state', ['candidate', 'no_edge'])
+          .order('trained_at', { ascending: false }).limit(5);
+        if (candidateError) return reply.code(503).send({ error: 'Candidate model evidence is unavailable.' });
+        const compactArtifact = (artifact: Record<string, unknown> | null) => {
+          if (!artifact) return null;
+          const test = artifact.test_metrics && typeof artifact.test_metrics === 'object'
+            ? artifact.test_metrics as Record<string, unknown> : {};
+          const approval = evaluateModelApproval(artifact);
+          return {
+            version: artifact.version,
+            trainedAt: artifact.trained_at,
+            dataRange: { start: artifact.data_start, end: artifact.data_end },
+            trainingDatasetId: artifact.dataset_id,
+            edgeStatus: artifact.no_edge === true ? 'no-edge' : artifact.approval_state,
+            calibrated: artifact.calibrated === true,
+            calibrationMethod: artifact.calibration_method ?? null,
+            calibrationSamples: artifact.calibration_sample_count ?? null,
+            testMetrics: {
+              accuracy: test.accuracy ?? null, macroF1: test.macroF1 ?? null, samples: test.samples ?? null,
+              brierScore: test.brierScore ?? null, logLoss: test.logLoss ?? null,
+              expectedNetReturnPct: test.expectedNetReturnPct ?? null,
+              expectedNetReturnSamples: test.expectedNetReturnSamples ?? null,
+              regimeMetrics: test.regimeMetrics ?? {},
+              baselineComparison: test.baselineComparison ?? null,
+              majorityBaselineComparison: test.majorityBaselineComparison ?? null,
+            },
+            costAssumptions: artifact.cost_assumptions ?? null,
+            approval: { approved: approval.approved, blockers: approval.blockers },
+          };
+        };
+        const candidates = (candidateRows ?? []).map((row) => compactArtifact(row as Record<string, unknown>));
+        const active = compactArtifact(activeArtifact);
+        return {
+          symbol, timeframe, horizon: 5,
+          activeDeployment: activeEvent ? {
+            version: activeEvent.model_version, action: activeEvent.action,
+            deployedAt: activeEvent.created_at, reason: activeEvent.reason,
+          } : null,
+          activeModel: active,
+          latestCandidate: candidates.find((candidate) => candidate?.version !== activeEvent?.model_version) ?? null,
+          candidates,
+          history: (history ?? []).map((event) => ({
+            id: event.id, version: event.model_version, action: event.action,
+            reason: event.reason, actorId: event.actor_id, occurredAt: event.created_at,
+          })),
+          generatedAt: new Date().toISOString(),
+        };
+      } catch (error) {
+        request.log.error({ symbol, timeframe, reason: error instanceof Error ? error.message : 'unknown' }, 'admin ML status failed');
+        return reply.code(503).send({ error: 'Model status is temporarily unavailable.' });
+      }
+    },
+  );
   app.post<{ Params: { symbol: string; timeframe: string }; Body: { reason?: unknown; confirmCostAssumptions?: unknown } }>(
     '/api/v1/admin/ml/models/:symbol/:timeframe/retrain',
     { preHandler: app.requireAdmin },
