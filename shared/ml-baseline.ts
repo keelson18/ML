@@ -142,6 +142,18 @@ export function calibratedExpectedMove(probability: number, buckets: ReturnCalib
   return bucket?.expectedReturnPct ?? null;
 }
 
+/** Majority-class benchmark learned only from the training partition. */
+export function majorityClassPrediction(trainingLabels: number[]): 0 | 1 | 2 {
+  if (!trainingLabels.length || trainingLabels.some((label) => !Number.isInteger(label) || label < 0 || label > 2)) {
+    throw new Error('Majority-class baseline requires non-empty SELL/NO_TRADE/BUY training labels.');
+  }
+  const counts: [number, number, number] = [0, 0, 0];
+  for (const label of trainingLabels) counts[label as 0 | 1 | 2] += 1;
+  // Deterministic tie-break: prefer NO_TRADE, then SELL, then BUY.
+  return ([1, 0, 2] as const).reduce((best, candidate) =>
+    counts[candidate] > counts[best] ? candidate : best, 1);
+}
+
 /** Three-class paired comparison for SELL / NO_TRADE / BUY model outputs. */
 export function compareMulticlassWithBaseline(
   modelPredictions: number[],
