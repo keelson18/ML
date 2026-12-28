@@ -3,6 +3,8 @@ name: Quantum Intelligence validation
 on:
   push:
     branches:
+      - main
+      - feat/ml-feature-schema-integrity
       - feature/quantum-intelligence-reliability-upgrade
   pull_request:
     branches:

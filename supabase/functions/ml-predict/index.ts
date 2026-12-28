@@ -9,11 +9,11 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.57.4";
 import { readJsonRequest, readJsonSafe } from "../../../shared/http.ts";
 import { resolveCorsOrigin } from "../../../shared/cors.ts";
-import { computeMlFeatures, type MlCandle } from "../../../shared/ml-features.ts";
+import { computeMlFeatures, ML_FEATURE_NAMES, type MlCandle } from "../../../shared/ml-features.ts";
 import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
 import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
 import type { Timeframe } from "../../../src/lib/types.ts";
-import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_V4, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
+import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
 import { calibratedExpectedMove, calibrateExpectedReturns, compareMulticlassWithBaseline, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
 
 function corsHeaders(origin: string | undefined): Record<string, string> {
@@ -90,8 +90,7 @@ function labelAtrMultiple(): number {
   if (!Number.isFinite(value) || value < 0) throw new Error("ML_LABEL_ATR_MULTIPLE must be a finite non-negative number.");
   return value;
 }
-const FEATURE_SCHEMA_VERSION = FEATURE_SCHEMA_V4;
-const FEATURE_NAMES = ['return1', 'return3', 'return5', 'return10', 'return20', 'rsi14', 'macd', 'macdSignal', 'sma20Distance', 'sma50Distance', 'sma200Distance', 'bollingerWidth', 'volumeChange', 'atr14Pct'] as const;
+const FEATURE_SCHEMA_VERSION = FEATURE_SCHEMA_OHLCV_V1;
 
 // In-memory model state. NOTE: edge functions may reset between requests, so this is
 // best-effort. Model weights are loaded from immutable `ml_model_artifacts` rows.
@@ -162,8 +161,9 @@ async function ensureModel(supabase: SupabaseClient, pair: string, timeframe: st
 }
 
 // ---- Feature engineering ----
-// Computes the same feature set as the Python spec: multi-window returns, RSI, MACD,
-// MAs (20/50/200), volatility width, volume change, ATR.
+// This model currently uses a single-timeframe OHLCV feature set. Regime and
+// higher-timeframe context are supplied by separate intelligence engines; they are
+// not encoded in this ML feature schema.
 function computeFeatures(candles: Candle[], includeUnlabeledTail = false): { features: number[][]; labels: Array<number | null>; sampleIndices: number[]; forwardReturns: number[]; valid: boolean } {
   return computeMlFeatures(candles as MlCandle[], {
     predictionHorizon: PRED_HORIZON,
@@ -293,7 +293,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   const weightsValue = row.weights;
   const weights = Array.isArray(weightsValue)
     && weightsValue.length === 3
-    && weightsValue.every((rowWeights) => Array.isArray(rowWeights) && rowWeights.length === 14
+    && weightsValue.every((rowWeights) => Array.isArray(rowWeights) && rowWeights.length === ML_FEATURE_NAMES.length
       && rowWeights.every((value) => typeof value === 'number' && Number.isFinite(value)))
     ? weightsValue as number[][] : undefined;
   const mean = numberArray(row.feature_mean);
@@ -313,7 +313,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   if (row.algorithm !== 'softmax-regression-v2' || row.prediction_schema_version !== PREDICTION_SCHEMA_VERSION
     || row.model_family !== 'softmax-regression-v2' || row.feature_schema_version !== FEATURE_SCHEMA_VERSION
     || Number(row.prediction_horizon) !== PRED_HORIZON || typeof row.version !== 'string'
-    || !weights || !bias || !mean || !std || mean.length !== 14 || mean.length !== std.length
+    || !weights || !bias || !mean || !std || mean.length !== ML_FEATURE_NAMES.length || mean.length !== std.length
     || std.some((value) => value <= 0)
     || !train || !test || !baselineComparison || !Number.isFinite(baseline) || baseline < 0 || baseline > 1
     || typeof row.no_edge !== 'boolean' || !calibration
@@ -535,7 +535,7 @@ Deno.serve(async (req: Request) => {
       const last = features[features.length - 1];
       const rawProbabilities = predictSoftmax({
         schemaVersion: PREDICTION_SCHEMA_VERSION,
-        featureSchemaVersion: FEATURE_SCHEMA_V4,
+        featureSchemaVersion: FEATURE_SCHEMA_OHLCV_V1,
         classMapping: ['SELL', 'NO_TRADE', 'BUY'],
         weights: modelState.weights,
         bias: modelState.bias,
@@ -558,7 +558,7 @@ Deno.serve(async (req: Request) => {
         timeframe,
         prediction,
         schema_version: PREDICTION_SCHEMA_VERSION,
-        feature_schema_version: FEATURE_SCHEMA_V4,
+        feature_schema_version: FEATURE_SCHEMA_OHLCV_V1,
         probabilities: { sell: Number(probabilities[0]!.toFixed(6)), no_trade: Number(probabilities[1]!.toFixed(6)), buy: Number(probabilities[2]!.toFixed(6)) },
         probability: Number(probability.toFixed(6)),
         directional_probability: Number((prediction === 'SELL' ? probabilities[0]! : prediction === 'BUY' ? probabilities[2]! : probabilities[1]! ).toFixed(6)),
@@ -576,7 +576,7 @@ Deno.serve(async (req: Request) => {
         quoteCurrency,
         dataset_id: datasetId,
         provider_dataset_id: providerDatasetId,
-        feature_snapshot: Object.fromEntries(FEATURE_NAMES.map((name, index) => [name, last[index]!])),
+        feature_snapshot: Object.fromEntries(ML_FEATURE_NAMES.map((name, index) => [name, last[index]!])),
         data_end: candles.at(-1)?.time,
         data_fetched_at: Date.now(),
         prediction_timestamp: new Date().toISOString(),
@@ -599,6 +599,50 @@ Deno.serve(async (req: Request) => {
       if (predictionCacheError) {
         console.error('[ml] prediction cache persistence failed:', predictionCacheError.message);
         return jsonResponse({ error: 'Prediction could not be persisted.' }, 503, headers);
+      }
+
+      // Keep an immutable observation for every distinct model/data/candle prediction.
+      // The latest-value ml_predictions table remains a cache; it is not the learning ledger.
+      const predictionCandle = candles.at(-1);
+      const predictionTime = typeof out.prediction_timestamp === 'string' ? out.prediction_timestamp : null;
+      const featureSnapshot = out.feature_snapshot as Record<string, number> | undefined;
+      const probabilitiesSnapshot = out.probabilities as { buy?: number; sell?: number; no_trade?: number } | undefined;
+      if (!predictionCandle || !predictionTime || !featureSnapshot || !probabilitiesSnapshot
+        || !Number.isFinite(predictionCandle.close) || predictionCandle.close <= 0) {
+        console.error('[ml] prediction observation is missing required outcome lineage.');
+        return jsonResponse({ error: 'Prediction outcome lineage is incomplete.' }, 503, headers);
+      }
+      // Match computeMlFeatures exactly: the label threshold is the model's
+      // Wilder ATR(14) feature multiplied by minimumMoveAtr.
+      const atr14Pct = Number(featureSnapshot.atr14Pct);
+      if (!Number.isFinite(atr14Pct) || atr14Pct < 0) {
+        return jsonResponse({ error: 'Prediction ATR threshold is unavailable.' }, 503, headers);
+      }
+      const neutralThresholdPct = atr14Pct * labelAtrMultiple() * 100;
+      const observationKey = [pair, timeframe, predictionCandle.time, modelState.version, datasetId].join(':');
+      const { error: observationError } = await supabase.from('ml_prediction_observations').upsert({
+        observation_key: observationKey,
+        symbol: pair,
+        timeframe,
+        prediction_timestamp: predictionTime,
+        data_end: predictionCandle.time,
+        prediction_horizon_bars: PRED_HORIZON,
+        reference_price: predictionCandle.close,
+        neutral_threshold_pct: neutralThresholdPct,
+        predicted_class: out.prediction,
+        probabilities: probabilitiesSnapshot,
+        feature_snapshot: featureSnapshot,
+        schema_version: PREDICTION_SCHEMA_VERSION,
+        feature_schema_version: FEATURE_SCHEMA_OHLCV_V1,
+        model_version: modelState.version,
+        training_dataset_id: modelState.trainingDatasetId,
+        dataset_id: datasetId,
+        provider,
+        data_fetched_at: new Date(Number(out.data_fetched_at)).toISOString(),
+      }, { onConflict: 'observation_key', ignoreDuplicates: true });
+      if (observationError) {
+        console.error('[ml] immutable prediction observation persistence failed:', observationError.message);
+        return jsonResponse({ error: 'Prediction learning record could not be persisted.' }, 503, headers);
       }
       return jsonResponse(out, 200, headers);
     }
@@ -760,7 +804,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     class_counts: model.classCounts,
     model_family: 'softmax-regression-v2',
     bias_jsonb: model.bias,
-    feature_names: [...FEATURE_NAMES],
+    feature_names: [...ML_FEATURE_NAMES],
     approval_state: noEdge ? 'no_edge' : 'candidate',
     calibrated: probabilityCalibration.calibrated,
     calibration_method: probabilityCalibration.method,

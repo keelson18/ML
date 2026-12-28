@@ -21,7 +21,7 @@ function isFeatureSnapshot(value: unknown): value is Record<string, number> {
 function isValidPrediction(value: unknown, pair: string, timeframe: Timeframe): value is MLPrediction {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const item = value as Record<string, unknown>;
-  if (item.schema_version !== 'prediction-v2' || item.feature_schema_version !== 'market-mtf-regime-v4') return false;
+  if (item.schema_version !== 'prediction-v2' || item.feature_schema_version !== 'ohlcv-indicators-14-v1') return false;
   if (!item.probabilities || typeof item.probabilities !== 'object') return false;
   const probabilities = item.probabilities as Record<string, unknown>;
   if (!['buy', 'sell', 'no_trade'].every((key) => typeof probabilities[key] === 'number'
@@ -113,19 +113,28 @@ export async function fetchMLPrediction(
 
 // Autonomous scanner inference is read-only: it can use an already trained, fresh model,
 // but it must never fan out first-time model training across the whole market universe.
-export async function fetchExistingMLPrediction(pair: string, timeframe: Timeframe): Promise<MLPrediction | undefined> {
+export async function fetchExistingMLPrediction(
+  pair: string,
+  timeframe: Timeframe,
+  expectedCandles?: readonly Candle[],
+): Promise<MLPrediction | undefined> {
   if (config.mlServiceApiKey.trim().length < 32) return undefined;
-  const key = `${pair}:${timeframe}`;
-  if ((missingModelUntil.get(key) ?? 0) > Date.now()) return undefined;
-  const cached = existingPredictionCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.prediction;
+  if (expectedCandles && (expectedCandles.length < 210 || expectedCandles.length > 1000)) return undefined;
+  const modelKey = `${pair}:${timeframe}`;
+  if ((missingModelUntil.get(modelKey) ?? 0) > Date.now()) return undefined;
+  const datasetFingerprint = expectedCandles
+    ? await fingerprintCandleDataset(pair, timeframe, expectedCandles)
+    : 'latest';
+  const cached = existingPredictionCache.get(modelKey);
+  const cacheMatchesDataset = !expectedCandles || cached?.prediction.dataset_id === datasetFingerprint;
+  if (cached && cacheMatchesDataset && cached.expiresAt > Date.now()) return cached.prediction;
   try {
-    const prediction = await requestPrediction(pair, timeframe, undefined, false);
-    existingPredictionCache.set(key, { prediction, expiresAt: Date.now() + EXISTING_PREDICTION_CACHE_MS });
+    const prediction = await requestPrediction(pair, timeframe, undefined, false, expectedCandles);
+    existingPredictionCache.set(modelKey, { prediction, expiresAt: Date.now() + EXISTING_PREDICTION_CACHE_MS });
     return prediction;
   } catch (error) {
     if (error instanceof MLPredictionServiceError && error.status === 404) {
-      missingModelUntil.set(key, Date.now() + MISSING_MODEL_CACHE_MS);
+      missingModelUntil.set(modelKey, Date.now() + MISSING_MODEL_CACHE_MS);
       return undefined;
     }
     throw error;

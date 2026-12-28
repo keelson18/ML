@@ -1,5 +1,13 @@
 export interface MlCandle { time: number; open: number; high: number; low: number; close: number; volume: number }
 
+/** Ordered feature contract for the current single-timeframe OHLCV model. */
+export const ML_FEATURE_NAMES = [
+  'return1', 'return3', 'return5', 'return10', 'return20', 'rsi14', 'macd', 'macdSignal',
+  'sma20Distance', 'sma50Distance', 'sma200Distance', 'bollingerWidth', 'volumeChange', 'atr14Pct',
+] as const;
+
+export type MlFeatureName = typeof ML_FEATURE_NAMES[number];
+
 export type MlClassId = 0 | 1 | 2; // SELL, NO_TRADE, BUY
 
 /** Versioned three-class labels. Unlike the legacy binary labels, neutral rows are retained. */
@@ -20,15 +28,28 @@ export function computeThreeClassLabels(
   if (!Number.isInteger(horizon) || horizon < 1 || !Number.isFinite(minimumMoveAtr) || minimumMoveAtr < 0) {
     throw new Error('A positive horizon and non-negative finite ATR threshold are required.');
   }
+  const atr = new Array<number>(candles.length).fill(0);
+  for (let index = 1; index < candles.length; index += 1) {
+    const candle = candles[index]!;
+    const previousClose = candles[index - 1]!.close;
+    const trueRange = Math.max(
+      candle.high - candle.low,
+      Math.abs(candle.high - previousClose),
+      Math.abs(candle.low - previousClose),
+    );
+    // Match computeMlFeatures exactly: seed with observed true range, then use
+    // Wilder's recursive smoothing from bar 14 onward.
+    atr[index] = index < 14 ? trueRange : (atr[index - 1]! * 13 + trueRange) / 14;
+  }
+
   const labels: MlClassId[] = [];
   const forwardReturns: number[] = [];
   for (const index of sampleIndices) {
     if (!Number.isInteger(index) || index < 0 || index + horizon >= candles.length) throw new Error('Each class label requires a valid forward window.');
     const candle = candles[index]!;
     const future = candles[index + horizon]!;
-    const trueRange = Math.max(candle.high - candle.low, Math.abs(candle.high - candle.close), Math.abs(candle.low - candle.close));
     const forwardReturn = (future.close - candle.close) / candle.close;
-    labels.push(labelThreeClass(forwardReturn, minimumMoveAtr * trueRange / candle.close));
+    labels.push(labelThreeClass(forwardReturn, minimumMoveAtr * atr[index]! / candle.close));
     forwardReturns.push(forwardReturn);
   }
   return { labels, forwardReturns };

@@ -15,7 +15,7 @@ async function prediction(pair: string, timeframe: string) {
   return {
     pair, timeframe,
     schema_version: 'prediction-v2',
-    feature_schema_version: 'market-mtf-regime-v4',
+    feature_schema_version: 'ohlcv-indicators-14-v1',
     prediction: 'SELL',
     probabilities: { buy: 0.1, sell: 0.7, no_trade: 0.2 },
     probability: 0.7, directional_probability: 0.7,
@@ -92,6 +92,32 @@ describe('ML prediction service', () => {
     const request = fetchMock.mock.calls[0]![1] as RequestInit;
     expect(request.headers).toMatchObject({ 'x-api-key': 'm'.repeat(40), apikey: 'test-anon-key', Authorization: 'Bearer test-anon-key' });
     expect(JSON.parse(String(request.body))).toMatchObject({ pair: 'UNTRAINEDX', timeframe: '4h', trainIfMissing: false });
+  });
+
+  it('binds autonomous scanner inference to the exact closed-candle dataset', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({
+        ...(await prediction('BTCUSD', '1h')),
+        dataset_id: await fingerprintCandleDataset('BTCUSD', '1h', body.expectedCandles),
+      }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const first = await fetchExistingMLPrediction('BTCUSD', '1h', candles);
+    const second = await fetchExistingMLPrediction('BTCUSD', '1h', candles);
+    expect(first?.dataset_id).toBe(await fingerprintCandleDataset('BTCUSD', '1h', candles));
+    expect(second?.dataset_id).toBe(first?.dataset_id);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))).toMatchObject({
+      pair: 'BTCUSD', timeframe: '1h', trainIfMissing: false, expectedCandles: candles,
+    });
+
+    const nextCandles = candles.map((candle, index) => index === candles.length - 1
+      ? { ...candle, close: candle.close + 0.25, high: candle.high + 0.25 }
+      : candle);
+    const next = await fetchExistingMLPrediction('BTCUSD', '1h', nextCandles);
+    expect(next?.dataset_id).toBe(await fingerprintCandleDataset('BTCUSD', '1h', nextCandles));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('requires a server-side key for autonomous service inference', async () => {

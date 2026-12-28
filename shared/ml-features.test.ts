@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeMlFeatures, computeRsi, type MlCandle } from './ml-features';
+import { computeMlFeatures, computeRsi, computeThreeClassLabels, ML_FEATURE_NAMES, type MlCandle } from './ml-features';
 
 function flatCandles(count: number): MlCandle[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -13,6 +13,10 @@ function flatCandles(count: number): MlCandle[] {
 }
 
 describe('ML feature engineering', () => {
+  it('exposes a stable, unique ordered feature contract for the current OHLCV model', () => {
+    expect(ML_FEATURE_NAMES).toHaveLength(14);
+    expect(new Set(ML_FEATURE_NAMES).size).toBe(ML_FEATURE_NAMES.length);
+  });
   it('uses neutral RSI when the warmup window has no gains or losses', () => {
     expect(computeRsi(Array(20).fill(100))[14]).toBe(50);
     expect(computeRsi(Array(20).fill(100)).every(Number.isFinite)).toBe(true);
@@ -27,6 +31,7 @@ describe('ML feature engineering', () => {
     const strict = computeMlFeatures(candles, { minimumMoveAtr: 5 });
 
     expect(permissive.features.length).toBeGreaterThan(50);
+    expect(permissive.features.every((row) => row.length === ML_FEATURE_NAMES.length)).toBe(true);
     expect(permissive.labels).toHaveLength(permissive.features.length);
     expect(permissive.sampleIndices).toHaveLength(permissive.features.length);
     expect(permissive.forwardReturns).toHaveLength(permissive.features.length);
@@ -34,6 +39,27 @@ describe('ML feature engineering', () => {
     expect(strict.labels).toHaveLength(strict.features.length);
     expect(strict.labels.filter((label) => label !== null).length).toBe(strict.features.length);
     expect(strict.labels.filter((label) => label === 1).length).toBeGreaterThan(0);
+  });
+
+  it('uses the same Wilder ATR labels as the production feature pipeline', () => {
+    const candles = Array.from({ length: 320 }, (_, index) => {
+      const close = 100 + Math.sin(index / 4) * 2 + index * 0.02;
+      const previousClose = index === 0 ? close : 100 + Math.sin((index - 1) / 4) * 2 + (index - 1) * 0.02;
+      const open = previousClose;
+      return {
+        time: index,
+        open,
+        close,
+        high: Math.max(open, close) + 0.15 + (index % 5) * 0.02,
+        low: Math.min(open, close) - 0.12 - (index % 3) * 0.03,
+        volume: 10 + index % 7,
+      };
+    });
+    const production = computeMlFeatures(candles, { minimumMoveAtr: 0.4 });
+    const helper = computeThreeClassLabels(candles, production.sampleIndices, 5, 0.4);
+
+    expect(helper.labels).toEqual(production.labels);
+    expect(helper.forwardReturns).toEqual(production.forwardReturns);
   });
 
   it('can include the current candle for inference without inventing a forward label', () => {
