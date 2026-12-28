@@ -12,7 +12,8 @@ const MTF_TIMEFRAMES: Record<string, readonly string[]> = {
 };
 const COMPACT_FEATURE_NAMES = [
   'return1', 'return5', 'return20', 'rsi14', 'sma20Distance',
-  'bollingerWidth20', 'volumeChange', 'atr14Pct',
+  'bollingerWidth20', 'volumeChange', 'atr14Pct', 'regimeTrendDirection',
+  'regimeTrendStrength', 'regimeVolatilityRatio', 'regimeRangePosition',
 ] as const;
 
 export function mtfFeatureNames(timeframe: string): string[] {
@@ -55,8 +56,15 @@ function compactHigherFeatures(candles: readonly MlCandle[]): Map<number, number
     const range = Math.max(candle.high - candle.low, Math.abs(candle.high - previousClose), Math.abs(candle.low - previousClose));
     atr[i] = i < 14 ? range : (atr[i - 1]! * 13 + range) / 14;
   }
+  const trueRanges = candles.map((candle, index) => index === 0 ? 0 : Math.max(
+    candle.high - candle.low,
+    Math.abs(candle.high - closes[index - 1]!),
+    Math.abs(candle.low - closes[index - 1]!),
+  ));
+  const meanTrueRange50 = trueRanges.map((_, index) => index < 49 ? Number.NaN
+    : trueRanges.slice(index - 49, index + 1).reduce((sum, value) => sum + value, 0) / 50);
   const result = new Map<number, number[]>();
-  for (let i = 20; i < candles.length; i += 1) {
+  for (let i = 50; i < candles.length; i += 1) {
     const price = closes[i]!;
     const window = closes.slice(i - 19, i + 1);
     const mean = window.reduce((sum, value) => sum + value, 0) / 20;
@@ -71,6 +79,11 @@ function compactHigherFeatures(candles: readonly MlCandle[]): Map<number, number
       (4 * Math.sqrt(variance)) / mean,
       candles[i]!.volume / (previousVolume || 1) - 1,
       atr[i]! / price,
+      Math.sign(price - mean),
+      Math.abs(price - mean) / (atr[i]! || price * 1e-8),
+      atr[i]! / (meanTrueRange50[i]! || atr[i]! || price * 1e-8),
+      (price - Math.min(...candles.slice(i - 19, i + 1).map((item) => item.low))) /
+        (Math.max(...candles.slice(i - 19, i + 1).map((item) => item.high)) - Math.min(...candles.slice(i - 19, i + 1).map((item) => item.low)) || price * 1e-8),
     ]);
   }
   return result;
