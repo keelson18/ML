@@ -787,7 +787,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     throw new Error('Insufficient purged chronological train, validation, or test samples.');
   }
 
-  const model = trainSoftmax(training.x, training.y, TRAINING_EPOCHS, TRAINING_LEARNING_RATE);
+  const model = trainSoftmax(training.x, training.y, TRAINING_EPOCHS, TRAINING_LEARNING_RATE, featureSchemaForTimeframe(timeframe));
   const trainPredictions = training.x.map((features) => predictSoftmax(model, features).indexOf(Math.max(...predictSoftmax(model, features))));
   const trainMetrics = predictionMetrics(trainPredictions, training.y);
   const validationProbabilities = validation.x.map((features) => predictSoftmax(model, features));
