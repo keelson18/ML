@@ -102,7 +102,7 @@ LANGUAGE plpgsql
 SET search_path = public, pg_temp
 AS $function$
 BEGIN
-  IF (to_jsonb(NEW) - 'status' - 'created_at') IS DISTINCT FROM (to_jsonb(OLD) - 'status' - 'created_at') THEN
+  IF (to_jsonb(NEW) - 'status') IS DISTINCT FROM (to_jsonb(OLD) - 'status') THEN
     RAISE EXCEPTION 'ML prediction observations are immutable' USING ERRCODE = '42501';
   END IF;
   IF OLD.status <> 'pending' OR NEW.status NOT IN ('evaluated', 'missed_data') THEN
