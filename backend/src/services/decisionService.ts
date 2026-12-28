@@ -6,6 +6,7 @@ import type { MarketType } from '../../../src/lib/types';
 import type { MLPrediction } from '../../../src/lib/types';
 import type { TradePlan } from '../trader/types';
 import { resolveExecutionCostRates, traderConfig } from '../trader/config';
+import { fetchBinanceUsTicker } from './marketDataService';
 import { getMarket } from '../../../src/lib/markets';
 
 export function resolveSymbolSpreadRate(input: { absoluteSpread?: number; fractionalSpread?: number; referencePrice?: number }): number | undefined {
@@ -15,6 +16,32 @@ export function resolveSymbolSpreadRate(input: { absoluteSpread?: number; fracti
   }
   if (input.fractionalSpread !== undefined && Number.isFinite(input.fractionalSpread) && input.fractionalSpread >= 0 && input.fractionalSpread <= 1) return input.fractionalSpread;
   return undefined;
+}
+
+export function resolveBidAskSpreadRate(bidPrice: number | string, askPrice: number | string): number | undefined {
+  const bid = Number(bidPrice);
+  const ask = Number(askPrice);
+  if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid) return undefined;
+  const midpoint = (bid + ask) / 2;
+  return resolveSymbolSpreadRate({ absoluteSpread: ask - bid, referencePrice: midpoint });
+}
+
+const liveSpreadCache = new Map<string, { spreadRate: number; expiresAt: number }>();
+const liveSpreadFlights = new Map<string, Promise<number | undefined>>();
+const LIVE_SPREAD_CACHE_MS = 3_000;
+
+async function fetchLiveSpreadRate(symbol: string): Promise<number | undefined> {
+  const cached = liveSpreadCache.get(symbol);
+  if (cached && cached.expiresAt > Date.now()) return cached.spreadRate;
+  const pending = liveSpreadFlights.get(symbol);
+  if (pending) return pending;
+  const request = fetchBinanceUsTicker(symbol).then((ticker) => {
+    const spreadRate = resolveBidAskSpreadRate(ticker.bidPrice, ticker.askPrice);
+    if (spreadRate !== undefined) liveSpreadCache.set(symbol, { spreadRate, expiresAt: Date.now() + LIVE_SPREAD_CACHE_MS });
+    return spreadRate;
+  }).catch(() => undefined).finally(() => liveSpreadFlights.delete(symbol));
+  liveSpreadFlights.set(symbol, request);
+  return request;
 }
 
 export interface SymbolExecutionCosts {
@@ -60,7 +87,20 @@ async function buildContext(input: AnalyzeInput): Promise<DecisionEngineContext>
   const latest = input.candles[input.candles.length - 1];
   const supportedTrigger = input.plan && (input.plan.trigger.kind === 'close_above_level' || input.plan.trigger.kind === 'close_below_level')
     ? { kind: input.plan.trigger.kind, level: input.plan.trigger.level } as const : undefined;
-  const spreadRateRoundTrip = resolveSymbolSpreadRate({ absoluteSpread: traderConfig.SPREAD_VALUES_JSON[input.symbol], fractionalSpread: traderConfig.SPREAD_RATES_JSON[input.symbol], referencePrice: latest?.close });
+  const configuredSpreadRate = resolveSymbolSpreadRate({
+    absoluteSpread: traderConfig.SPREAD_VALUES_JSON[input.symbol],
+    fractionalSpread: traderConfig.SPREAD_RATES_JSON[input.symbol],
+    referencePrice: latest?.close,
+  });
+  // Binance.US exposes a live best bid/ask. Use the observed full book width when
+  // the analyzed candles came from that same provider; retain an explicit configured
+  // spread as a conservative floor. Other providers must use a configured spread.
+  const sourceProvider = input.dataSource?.provider.toLowerCase().replace(/[^a-z]/g, '');
+  const liveSpreadRate = inputMarket.provider === 'binanceus' && sourceProvider === 'binanceus'
+    ? await fetchLiveSpreadRate(input.symbol) : undefined;
+  const spreadRateRoundTrip = liveSpreadRate !== undefined && configuredSpreadRate !== undefined
+    ? Math.max(liveSpreadRate, configuredSpreadRate)
+    : liveSpreadRate ?? configuredSpreadRate;
   const executionCosts = resolveSymbolExecutionCosts({
     symbol: input.symbol,
     spreadRateRoundTrip,
