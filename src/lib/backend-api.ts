@@ -687,3 +687,52 @@ export async function rollbackAdminMLModel(symbol: string, timeframe: Timeframe,
     method: 'POST', body: JSON.stringify({ reason }),
   });
 }
+
+export interface AdminMLModelEvidence {
+  version: string;
+  trainedAt: string;
+  dataRange: { start: number; end: number };
+  trainingDatasetId: string;
+  edgeStatus: string;
+  calibrated: boolean;
+  calibrationMethod: string | null;
+  calibrationSamples: number | null;
+  testMetrics: {
+    accuracy: number | null;
+    macroF1: number | null;
+    samples: number | null;
+    brierScore: number | null;
+    logLoss: number | null;
+    expectedNetReturnPct: number | null;
+    expectedNetReturnSamples: number | null;
+    regimeMetrics: Record<string, { samples: number; accuracy: number; macroF1: number; balancedAccuracy: number; brierScore: number; logLoss: number }>;
+    baselineComparison: unknown;
+    majorityBaselineComparison: unknown;
+  };
+  costAssumptions: {
+    feeRatePerSide?: number;
+    spreadRateRoundTrip?: number;
+    slippageRatePerSide?: number;
+    source?: string;
+    status?: string;
+  } | null;
+  approval: { approved: boolean; blockers: string[] };
+}
+
+export interface AdminMLModelStatus {
+  symbol: string;
+  timeframe: Timeframe;
+  horizon: number;
+  activeDeployment: { version: string; action: 'approve' | 'rollback'; deployedAt: string; reason: string } | null;
+  activeModel: AdminMLModelEvidence | null;
+  latestCandidate: AdminMLModelEvidence | null;
+  candidates: AdminMLModelEvidence[];
+  history: Array<{ id: number; version: string; action: 'approve' | 'rollback'; reason: string; actorId: string; occurredAt: string }>;
+  generatedAt: string;
+}
+
+export async function fetchAdminMLModelStatus(symbol: string, timeframe: Timeframe): Promise<AdminMLModelStatus> {
+  return authenticatedBackendRequest<AdminMLModelStatus>(
+    '/api/v1/admin/ml/models/' + encodeURIComponent(symbol) + '/' + encodeURIComponent(timeframe) + '/status',
+  );
+}
