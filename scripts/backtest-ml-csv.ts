@@ -12,7 +12,7 @@ import { createReadStream } from 'node:fs';
 import { CsvHistoricalDataSource, type CsvSideFile } from '../backend/src/trader/historical-data-source';
 import { computeMlFeatures, labelThreeClass } from '../shared/ml-features';
 import { applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, trainSoftmax } from '../shared/ml-multiclass';
-import { compareMulticlassWithBaseline, majorityClassPrediction, purgedChronologicalSplit } from '../shared/ml-baseline';
+import { compareMulticlassWithBaseline, majorityClassPrediction, rollingPurgedWalkForwardSplits } from '../shared/ml-baseline';
 import { runHistoricalBacktest } from '../shared/ml-backtest';
 import type { Timeframe } from '../src/lib/types';
 
@@ -74,51 +74,93 @@ async function main() {
   const built = computeMlFeatures(dataset.candles, { predictionHorizon: 5, minimumMoveAtr });
   if (!built.valid || built.features.length !== built.labels.length) throw new Error('Not enough valid history to build the versioned ML feature set.');
   const rows = built.sampleIndices.map((_, index) => index).filter((index) => built.labels[index] !== null);
-  const split = purgedChronologicalSplit(pick(built.sampleIndices, rows), dataset.candles.length, 5);
-  const trainRows = split.train.map((index) => rows[index]!);
-  const validationRows = split.validation.map((index) => rows[index]!);
-  const testRows = split.test.map((index) => rows[index]!);
-  if (!trainRows.length || !validationRows.length || !testRows.length) throw new Error('Chronological split produced an empty train, validation or test partition.');
-  const trainLabels = pick(built.labels as number[], trainRows);
-  const model = trainSoftmax(
-    pick(built.features, trainRows), trainLabels, epochs, 0.1, 'ohlcv-regime-18-v2',
-    pick(built.features, trainRows).map(regime),
-  );
-  const validationProbabilities = pick(built.features, validationRows).map((row) => predictSoftmax(model, row));
-  const validationLabels = pick(built.labels as number[], validationRows);
-  const calibration = fitTemperatureScaling(validationProbabilities, validationLabels);
-  const testProbabilities = pick(built.features, testRows).map((row) => {
-    const raw = predictSoftmax(model, row);
-    return applyTemperatureScaling(raw, calibration.temperature);
+  const labels = built.labels.map((label) => {
+    if (label === null) throw new Error('An unlabeled row appeared before the historical test tail.');
+    return label;
   });
-  const testLabels = pick(built.labels as number[], testRows);
-  const predictions = testProbabilities.map(argmax);
-  const majorityClass = majorityClassPrediction(trainLabels);
-  const majorityPredictions = Array<number>(testRows.length).fill(majorityClass);
-  const momentumPredictions = testRows.map((row) => {
-    const candleIndex = built.sampleIndices[row]!;
-    const candle = dataset.candles[candleIndex]!;
-    const previous = dataset.candles[candleIndex - 1]!;
-    const threshold = minimumMoveAtr * built.features[row]![13]!;
-    return labelThreeClass((candle.close - previous.close) / previous.close, threshold);
-  });
-  const testIndices = pick(built.sampleIndices, testRows);
-  const testReturns = pick(built.forwardReturns, testRows);
-  const testRegimes = pick(built.features, testRows).map(regime);
-  const classification = predictionMetrics(predictions, testLabels);
-  const probabilities = probabilityMetrics(testProbabilities, testLabels);
-  const majorityComparison = compareMulticlassWithBaseline(predictions, majorityPredictions, testLabels);
-  const momentumComparison = compareMulticlassWithBaseline(predictions, momentumPredictions, testLabels);
-  const mlBacktest = runHistoricalBacktest({ predictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs });
-  const majorityBacktest = runHistoricalBacktest({ predictions: majorityPredictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs });
-  const momentumBacktest = runHistoricalBacktest({ predictions: momentumPredictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs });
+  const folds = rollingPurgedWalkForwardSplits(pick(built.sampleIndices, rows), dataset.candles.length, 5);
+  const outOfSample = {
+    indices: [] as number[],
+    predictions: [] as number[],
+    labels: [] as number[],
+    probabilities: [] as Array<[number, number, number]>,
+    forwardReturns: [] as number[],
+    regimes: [] as string[],
+    majorityPredictions: [] as number[],
+    momentumPredictions: [] as number[],
+  };
+  const foldReports: Array<Record<string, unknown>> = [];
+
+  for (const fold of folds) {
+    const trainRows = fold.train.map((index) => rows[index]!);
+    const validationRows = fold.validation.map((index) => rows[index]!);
+    const testRows = fold.test.map((index) => rows[index]!);
+    const trainLabels = pick(labels, trainRows);
+    const model = trainSoftmax(
+      pick(built.features, trainRows), trainLabels, epochs, 0.1, 'ohlcv-regime-18-v2',
+      pick(built.features, trainRows).map(regime),
+    );
+    const validationProbabilities = pick(built.features, validationRows).map((row) => predictSoftmax(model, row));
+    const validationLabels = pick(labels, validationRows);
+    const calibration = fitTemperatureScaling(validationProbabilities, validationLabels);
+    const testProbabilities = pick(built.features, testRows).map((row) => {
+      const raw = predictSoftmax(model, row);
+      return applyTemperatureScaling(raw, calibration.temperature);
+    });
+    const testLabels = pick(labels, testRows);
+    const predictions = testProbabilities.map(argmax);
+    const majorityClass = majorityClassPrediction(trainLabels);
+    const majorityPredictions = Array<number>(testRows.length).fill(majorityClass);
+    const momentumPredictions = testRows.map((row) => {
+      const candleIndex = built.sampleIndices[row]!;
+      const candle = dataset.candles[candleIndex]!;
+      const previous = dataset.candles[candleIndex - 1]!;
+      const threshold = minimumMoveAtr * built.features[row]![13]!;
+      return labelThreeClass((candle.close - previous.close) / previous.close, threshold);
+    });
+    const testIndices = pick(built.sampleIndices, testRows);
+    const testReturns = pick(built.forwardReturns, testRows);
+    const testRegimes = pick(built.features, testRows).map(regime);
+    const classification = predictionMetrics(predictions, testLabels);
+    const probability = probabilityMetrics(testProbabilities, testLabels);
+    const mlBacktest = runHistoricalBacktest({ predictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs });
+    const majorityBacktest = runHistoricalBacktest({ predictions: majorityPredictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs });
+    const momentumBacktest = runHistoricalBacktest({ predictions: momentumPredictions, forwardReturns: testReturns, regimes: testRegimes, sampleIndices: testIndices, horizonBars: 5, costs });
+
+    outOfSample.indices.push(...testIndices);
+    outOfSample.predictions.push(...predictions);
+    outOfSample.labels.push(...testLabels);
+    outOfSample.probabilities.push(...testProbabilities);
+    outOfSample.forwardReturns.push(...testReturns);
+    outOfSample.regimes.push(...testRegimes);
+    outOfSample.majorityPredictions.push(...majorityPredictions);
+    outOfSample.momentumPredictions.push(...momentumPredictions);
+    foldReports.push({
+      fold: fold.fold,
+      boundaries: { trainEndCandle: fold.trainEnd, validationEndCandle: fold.validationEnd, testEndCandle: fold.testEnd },
+      samples: { train: trainRows.length, validation: validationRows.length, test: testRows.length },
+      calibration: { calibrated: calibration.calibrated, method: calibration.method, samples: calibration.samples, temperature: calibration.temperature },
+      classification,
+      probability,
+      backtest: mlBacktest,
+      baselines: { majorityClass, majorityBacktest, momentumBacktest },
+    });
+  }
+
+  const classification = predictionMetrics(outOfSample.predictions, outOfSample.labels);
+  const probability = probabilityMetrics(outOfSample.probabilities, outOfSample.labels);
+  const majorityComparison = compareMulticlassWithBaseline(outOfSample.predictions, outOfSample.majorityPredictions, outOfSample.labels);
+  const momentumComparison = compareMulticlassWithBaseline(outOfSample.predictions, outOfSample.momentumPredictions, outOfSample.labels);
+  const mlBacktest = runHistoricalBacktest({ predictions: outOfSample.predictions, forwardReturns: outOfSample.forwardReturns, regimes: outOfSample.regimes, sampleIndices: outOfSample.indices, horizonBars: 5, costs });
+  const majorityBacktest = runHistoricalBacktest({ predictions: outOfSample.majorityPredictions, forwardReturns: outOfSample.forwardReturns, regimes: outOfSample.regimes, sampleIndices: outOfSample.indices, horizonBars: 5, costs });
+  const momentumBacktest = runHistoricalBacktest({ predictions: outOfSample.momentumPredictions, forwardReturns: outOfSample.forwardReturns, regimes: outOfSample.regimes, sampleIndices: outOfSample.indices, horizonBars: 5, costs });
 
   console.log(JSON.stringify({
     status: 'offline-historical-backtest-complete',
     warning: 'Research result only. Not a live-trading recommendation, model approval, or guarantee of future performance.',
     instrument: { symbol, timeframe, provider: dataset.provider, priceSide: dataset.priceSide, spreadMode: dataset.spreadMode },
     dataset: { id: dataset.datasetId, sha256: dataset.dataHash, bars: dataset.coverage.bars, start: dataset.coverage.start, end: dataset.coverage.end, quality: dataset.quality },
-    methodology: { horizonBars: 5, featureSchema: 'ohlcv-regime-18-v2', split: '70/15/15 purged chronological', trainSamples: trainRows.length, validationSamples: validationRows.length, testSamples: testRows.length, epochs, minimumMoveAtr, calibration: { calibrated: calibration.calibrated, method: calibration.method, samples: calibration.samples, temperature: calibration.temperature } },
+    methodology: { horizonBars: 5, featureSchema: 'ohlcv-regime-18-v2', split: '4-fold expanding-window purged walk-forward', folds: foldReports, outOfSampleTestSamples: outOfSample.labels.length, epochs, minimumMoveAtr },
     executionCosts: { ...costs, roundTripRate: costs.feeRatePerSide * 2 + costs.spreadRateRoundTrip + costs.slippageRatePerSide * 2 },
     ml: { classification, probability: probabilities, majorityComparison, momentumComparison, backtest: mlBacktest },
     baselines: { majorityClass, majorityBacktest, momentumBacktest },
