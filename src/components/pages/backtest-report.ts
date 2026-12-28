@@ -57,13 +57,17 @@ export function buildBacktestReport(result: BacktestResult, request: BacktestReq
   const firstPrice = candles[0]?.close; const firstTime = candles[0]?.time;
   const feeFactor = (1 + request.slippageRate) * (1 + request.feeRate);
   const exitFactor = (1 - request.slippageRate) * (1 - request.feeRate);
-  const buyHoldQuantity = firstPrice && firstTime !== undefined ? initial / (firstPrice * feeFactor) : 0;
+  const spreadAssumption = result.assumptions.spread;
+  const spreadRateAt = (price: number) => spreadAssumption?.type === 'absolute'
+    ? spreadAssumption.value / price : spreadAssumption?.value ?? 0;
+  const buyHoldEntryPrice = firstPrice ? firstPrice * (1 + spreadRateAt(firstPrice) / 2) : 0;
+  const buyHoldQuantity = firstPrice && firstTime !== undefined ? initial / (buyHoldEntryPrice * feeFactor) : 0;
   let equityPeak = initial;
   let priceIndex = 0;
   const equity = result.equityCurve.map((point) => {
     while (priceIndex + 1 < candles.length && candles[priceIndex + 1]!.time <= point.time) priceIndex += 1;
     const close = candles[priceIndex]?.time <= point.time ? candles[priceIndex]!.close : undefined;
-    const buyHold = close === undefined ? null : buyHoldQuantity * close * exitFactor;
+    const buyHold = close === undefined ? null : buyHoldQuantity * close * (1 - spreadRateAt(close) / 2) * exitFactor;
     if (point.equity !== null) equityPeak = Math.max(equityPeak, point.equity);
     return { time: point.time, balance: point.balance, equity: point.equity, buyHold,
       drawdown: point.equity === null || equityPeak <= 0 ? null : (equityPeak - point.equity) / equityPeak };
