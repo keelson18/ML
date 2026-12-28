@@ -6,7 +6,7 @@ export type ClassId = 0 | 1 | 2;
 
 export interface MulticlassModel {
   schemaVersion: typeof PREDICTION_SCHEMA_VERSION;
-  featureSchemaVersion: typeof FEATURE_SCHEMA_OHLCV_V1;
+  featureSchemaVersion: string;
   classMapping: typeof PREDICTION_CLASSES;
   weights: number[][];
   bias: number[];
@@ -60,7 +60,7 @@ export function trainSoftmax(features: number[][], labels: number[], epochs = 30
 }
 
 export function predictSoftmax(model: MulticlassModel, features: number[]): [number, number, number] {
-  if (model.schemaVersion !== PREDICTION_SCHEMA_VERSION || model.featureSchemaVersion !== FEATURE_SCHEMA_OHLCV_V1
+  if (model.schemaVersion !== PREDICTION_SCHEMA_VERSION || typeof model.featureSchemaVersion !== 'string' || !model.featureSchemaVersion
     || JSON.stringify(model.classMapping) !== JSON.stringify(PREDICTION_CLASSES)) throw new Error('Unsupported prediction artifact schema.');
   if (features.length !== model.mean.length || features.some((value) => !Number.isFinite(value))) throw new Error('Inference feature schema mismatch.');
   return softmax(model.weights.map((weights, c) => model.bias[c]! + features.reduce((sum, value, j) => sum + ((value - model.mean[j]!) / model.std[j]!) * weights[j]!, 0)));
