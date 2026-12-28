@@ -62,9 +62,9 @@ export interface PaperTrade {
   slippage: number;
   entrySlippage: number;
   exitSlippage: number;
-  spread: number;
-  entrySpread: number;
-  exitSpread: number;
+  spread?: number;
+  entrySpread?: number;
+  exitSpread?: number;
   realizedPnl: number;
   executionVersion: string;
   openedAt: string;
