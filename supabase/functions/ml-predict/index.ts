@@ -334,6 +334,13 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   const test = storedMetrics(row.test_metrics);
   const baselineComparison = storedBaselineComparison((row.test_metrics as Record<string, unknown> | null)?.baselineComparison);
   const majorityBaselineComparison = storedBaselineComparison((row.test_metrics as Record<string, unknown> | null)?.majorityBaselineComparison);
+  // Older artifacts may predate the majority-class benchmark. They remain usable
+  // for diagnostics, but cannot retain an approved/no-edge-clear state.
+  const missingMajorityBenchmark = majorityBaselineComparison === undefined;
+  const safeMajorityBaselineComparison: PairedBaselineComparison = majorityBaselineComparison ?? {
+    modelWins: 0, baselineWins: 0, discordantPairs: 0, modelAccuracy: 0, baselineAccuracy: 0,
+    modelWinsLowerBound: 0, beatsBaseline: false,
+  };
   const calibration = storedCalibration(row.return_calibration);
   const baseline = Number(row.momentum_baseline_accuracy);
   const dataStart = Number(row.data_start);
@@ -345,20 +352,20 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     || Number(row.prediction_horizon) !== PRED_HORIZON || typeof row.version !== 'string'
     || !weights || !bias || !mean || !std || mean.length !== featureNames.length || mean.length !== std.length
     || std.some((value) => value <= 0)
-    || !train || !test || !baselineComparison || !majorityBaselineComparison || !Number.isFinite(baseline) || baseline < 0 || baseline > 1
+    || !train || !test || !baselineComparison || !Number.isFinite(baseline) || baseline < 0 || baseline > 1
     || typeof row.no_edge !== 'boolean' || !calibration
     || typeof row.approval_state !== 'string' || !['candidate', 'approved', 'rejected', 'no_edge'].includes(row.approval_state)
     || typeof row.calibrated !== 'boolean'
     || typeof row.probability_temperature !== 'number' || !Number.isFinite(row.probability_temperature) || row.probability_temperature <= 0
     || (row.calibrated && (typeof row.calibration_method !== 'string' || row.calibration_method.length === 0 || typeof row.calibration_sample_count !== 'number' || row.calibration_sample_count < 100))
-    || (row.approval_state === 'approved' && !hasVerifiedApprovalEvidence(row, baselineComparison, majorityBaselineComparison))
+    || (row.approval_state === 'approved' && !missingMajorityBenchmark && !hasVerifiedApprovalEvidence(row, baselineComparison, majorityBaselineComparison))
     || !trainingDatasetId
     || !Number.isFinite(dataStart) || !Number.isFinite(dataEnd) || dataEnd < dataStart
     || typeof row.trained_at !== 'string') throw new Error('Persisted ML model artifact failed schema validation.');
   const metrics: ModelMetrics = {
     accuracy: test.accuracy, f1: test.f1, samples: test.samples,
     trainAccuracy: train.accuracy, trainF1: train.f1, trainSamples: train.samples,
-    momentumBaselineAccuracy: baseline, noEdge: row.no_edge, baselineComparison, majorityBaselineComparison,
+    momentumBaselineAccuracy: baseline, noEdge: row.no_edge || missingMajorityBenchmark, baselineComparison, majorityBaselineComparison: safeMajorityBaselineComparison,
     ...(test.brierScore !== undefined ? { brierScore: test.brierScore } : {}),
     ...(test.logLoss !== undefined ? { logLoss: test.logLoss } : {}),
   };
@@ -368,7 +375,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     version: row.version, pair, timeframe, trainingDatasetId, featureSchemaVersion: featureSchemaForTimeframe(timeframe), featureNames,
     probabilityTemperature: row.probability_temperature, calibrated: row.calibrated,
     calibrationMethod: typeof row.calibration_method === 'string' ? row.calibration_method : null,
-    approvalState: row.approval_state, loadedAt: Date.now(),
+    approvalState: missingMajorityBenchmark ? 'candidate' : row.approval_state, loadedAt: Date.now(),
   };
 }
 
