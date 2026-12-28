@@ -5,6 +5,8 @@ export interface HistoricalBacktestInput {
   predictions: number[];
   /** Close-to-close signed forward return over exactly the configured horizon, as a fraction. */
   forwardReturns: number[];
+  /** Optional already-directional returns from executable bid/ask prices; spread must then be zero in costs. */
+  directionalForwardReturns?: { buy: number[]; sell: number[] };
   /** Regime label known at entry time, e.g. trend, range, high-volatility. */
   regimes: string[];
   horizonBars: number;
@@ -45,9 +47,10 @@ export interface HistoricalBacktestResult {
  * ignored until the previous horizon has elapsed. Returns compound sequentially.
  */
 export function runHistoricalBacktest(input: HistoricalBacktestInput): HistoricalBacktestResult {
-  const { predictions, forwardReturns, regimes, horizonBars, costs, sampleIndices } = input;
+  const { predictions, forwardReturns, regimes, horizonBars, costs, sampleIndices, directionalForwardReturns } = input;
   if (!Number.isInteger(horizonBars) || horizonBars < 1) throw new Error('Backtest horizon must be a positive integer.');
-  if (predictions.length !== forwardReturns.length || predictions.length !== regimes.length) {
+  if (predictions.length !== forwardReturns.length || predictions.length !== regimes.length
+    || (directionalForwardReturns && (directionalForwardReturns.buy.length !== predictions.length || directionalForwardReturns.sell.length !== predictions.length))) {
     throw new Error('Predictions, forward returns and regimes must have equal lengths.');
   }
   if (sampleIndices && (sampleIndices.length !== predictions.length
@@ -57,6 +60,7 @@ export function runHistoricalBacktest(input: HistoricalBacktestInput): Historica
   }
   if (predictions.some((value) => !Number.isInteger(value) || value < 0 || value > 2)
     || forwardReturns.some((value) => !Number.isFinite(value) || value <= -1)
+    || (directionalForwardReturns && [...directionalForwardReturns.buy, ...directionalForwardReturns.sell].some((value) => !Number.isFinite(value) || value <= -1))
     || regimes.some((value) => typeof value !== 'string' || !value.trim())) {
     throw new Error('Backtest signals, returns and regime labels must be valid and finite.');
   }
@@ -83,7 +87,9 @@ export function runHistoricalBacktest(input: HistoricalBacktestInput): Historica
   for (let index = 0; index < predictions.length;) {
     const prediction = predictions[index]!;
     if (prediction === 1) { index += 1; continue; }
-    const signedReturn = prediction === 2 ? forwardReturns[index]! : -forwardReturns[index]!;
+    const signedReturn = directionalForwardReturns
+      ? (prediction === 2 ? directionalForwardReturns.buy[index]! : directionalForwardReturns.sell[index]!)
+      : (prediction === 2 ? forwardReturns[index]! : -forwardReturns[index]!);
     const netReturn = (1 + signedReturn) * (1 - roundTripCost) - 1;
     if (!Number.isFinite(netReturn) || netReturn <= -1) throw new Error('Backtest produced an invalid net trade return.');
     tradeReturns.push(netReturn);
