@@ -650,3 +650,36 @@ export async function fetchTraderHistory<T>(kind: 'journal' | 'reviews' | 'event
   const result = await authenticatedBackendRequest<Record<string, T[]>>(`/api/v1/trader/${kind}?limit=20`);
   return result[key] ?? [];
 }
+
+
+export interface AdminMLLifecycleResult {
+  ok?: boolean;
+  version?: string;
+  symbol?: string;
+  timeframe?: Timeframe;
+  reason?: string;
+  action?: 'approve' | 'rollback';
+  activated?: boolean;
+  metrics?: unknown;
+  costEvidence?: { feeRatePerSide: number; spreadRateRoundTrip: number; slippageRatePerSide: number; source: string };
+  blockers?: string[];
+  error?: string;
+}
+
+export async function retrainAdminMLModel(symbol: string, timeframe: Timeframe, reason: string, confirmCostAssumptions: boolean): Promise<AdminMLLifecycleResult> {
+  return authenticatedBackendRequest<AdminMLLifecycleResult>('/api/v1/admin/ml/models/' + encodeURIComponent(symbol) + '/' + encodeURIComponent(timeframe) + '/retrain', {
+    method: 'POST', body: JSON.stringify({ reason, confirmCostAssumptions }),
+  });
+}
+
+export async function approveAdminMLModel(symbol: string, timeframe: Timeframe, version: string, reason: string): Promise<AdminMLLifecycleResult> {
+  return authenticatedBackendRequest<AdminMLLifecycleResult>('/api/v1/admin/ml/models/' + encodeURIComponent(symbol) + '/' + encodeURIComponent(timeframe) + '/' + encodeURIComponent(version) + '/approve', {
+    method: 'POST', body: JSON.stringify({ reason }),
+  });
+}
+
+export async function rollbackAdminMLModel(symbol: string, timeframe: Timeframe, reason: string): Promise<AdminMLLifecycleResult> {
+  return authenticatedBackendRequest<AdminMLLifecycleResult>('/api/v1/admin/ml/models/' + encodeURIComponent(symbol) + '/' + encodeURIComponent(timeframe) + '/rollback', {
+    method: 'POST', body: JSON.stringify({ reason }),
+  });
+}
