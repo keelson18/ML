@@ -1,6 +1,6 @@
 import type { Timeframe } from '../../../src/lib/types';
 import { getCanonicalMarket, getCanonicalMarketUniverse, getTrackedMarkets } from '../../../src/lib/markets';
-import { providerSupport, supportsTimeframe } from '../../../src/lib/marketCapabilities';
+import { supportsTimeframe } from '../../../src/lib/marketCapabilities';
 import { config } from '../config';
 import { analyze } from '../services/decisionService';
 import { getMarketAvailability, recordProviderTimeframeAvailability, recordProviderTimeframeError, recordProviderUnavailable } from '../services/marketAvailability';
