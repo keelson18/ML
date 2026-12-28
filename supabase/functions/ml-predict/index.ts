@@ -789,7 +789,7 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: 'Unauthorized' }, 401, headers);
       }
       if (!(await checkRate(supabase, 'retrain', 2))) return jsonResponse({ error: 'Rate limit exceeded' }, 429, headers);
-      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown; executionCosts?: unknown }>(req, MAX_ML_REQUEST_BYTES);
+      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown; executionCosts?: unknown; retrainReason?: unknown }>(req, MAX_ML_REQUEST_BYTES);
       if (!parsedRequest.ok) return jsonResponse({ error: parsedRequest.status === 413 ? 'Request body is too large.' : 'A valid JSON request body is required.' }, parsedRequest.status, headers);
       if (!parsedRequest.value || typeof parsedRequest.value !== 'object' || Array.isArray(parsedRequest.value)) {
         return jsonResponse({ error: 'A valid JSON object is required.' }, 400, headers);
@@ -818,7 +818,11 @@ Deno.serve(async (req: Request) => {
           slippageRatePerSide: suppliedCosts.slippageRatePerSide as number,
         };
       }
-      const result = await retrainInternal(supabase, pair, timeframe, undefined, executionCosts);
+      const retrainReason = typeof requestBody.retrainReason === 'string' ? requestBody.retrainReason.trim() : undefined;
+      if (retrainReason !== undefined && (retrainReason.length < 3 || retrainReason.length > 300)) {
+        return jsonResponse({ error: 'Retraining reason must contain 3–300 characters.' }, 400, headers);
+      }
+      const result = await retrainInternal(supabase, pair, timeframe, undefined, executionCosts, retrainReason);
       return jsonResponse(result, 200, headers);
     }
 
@@ -874,7 +878,7 @@ function regimeGroupForFeatures(features: number[], featureNames: string[]): str
   return `${trend}:${volatility}`;
 }
 
-async function retrainInternal(supabase: SupabaseClient, symbol: string, timeframe: string, accessToken?: string, executionCosts?: ExecutionCostAssumptions): Promise<{ ok: boolean; metrics: ModelMetrics; version: string }> {
+async function retrainInternal(supabase: SupabaseClient, symbol: string, timeframe: string, accessToken?: string, executionCosts?: ExecutionCostAssumptions, retrainReason?: string): Promise<{ ok: boolean; metrics: ModelMetrics; version: string }> {
   const featureDataset = await fetchFeatureDataset(symbol, timeframe, 1000, accessToken ?? '');
   const { candles, higherCandles, provider, quoteCurrency, sourceInstrument, featureDatasetId } = featureDataset;
   const { features, labels, sampleIndices, forwardReturns, featureNames, valid } = computeFeatures(candles, timeframe, higherCandles);
@@ -1020,7 +1024,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
       : { spread: null, fee: null, slippage: null, status: 'unavailable' },
     prediction_horizon: PRED_HORIZON,
     minimum_move_atr: labelAtrMultiple(),
-    training_parameters: { epochs: TRAINING_EPOCHS, learningRate: TRAINING_LEARNING_RATE, trainFraction: 0.7, validationFraction: 0.15, testFraction: 0.15, regimeWeighting: 'inverse-frequency-per-regime-v1', costAwareHoldout: Boolean(executionCosts) },
+    training_parameters: { epochs: TRAINING_EPOCHS, learningRate: TRAINING_LEARNING_RATE, trainFraction: 0.7, validationFraction: 0.15, testFraction: 0.15, regimeWeighting: 'inverse-frequency-per-regime-v1', costAwareHoldout: Boolean(executionCosts), ...(retrainReason ? { retrainReason } : {}) },
     dataset_id: featureDatasetId,
     provider,
     source_instrument: sourceInstrument,
