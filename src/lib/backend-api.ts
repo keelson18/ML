@@ -459,7 +459,7 @@ export interface BacktestTrade {
 export interface BacktestResult {
   datasetId: string; configHash: string; engineVersions: Record<string, string>; barsProcessed: number;
   assumptions: { decisionTimeframe: '15m'; executionTimeframe: '1m'; minimumConfidence: number; minimumRiskReward: number; verifiedCandleClosureRequired: true; entryPriceMethod: string; feeRate: number; slippageRate: number;
-    initialEquity: number; riskPercent: number; sizingRule: string; spread: { type: 'absolute' | 'fractional'; value: number }; stopAtrMultiple: number; targetR: number;
+    initialEquity: number; riskPercent: number; sizingRule: string; spread?: { type: 'absolute' | 'fractional'; value: number }; stopAtrMultiple: number; targetR: number;
     trailingStopEnabled: boolean; breakEvenR: number; trailStartR: number; trailingAtrMultiple: number;
     timeStopBars: number; minimumTimeStopProgressR: number };
   trades: BacktestTrade[]; openPositions: Array<{ position: { id: string; planId: string; symbol: string; side: string; entryPrice: number;
