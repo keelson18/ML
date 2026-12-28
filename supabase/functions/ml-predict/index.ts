@@ -15,8 +15,8 @@ import { fingerprintFeatureDataset } from "../../../shared/ml-feature-dataset.ts
 import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
 import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
 import type { Timeframe } from "../../../src/lib/types.ts";
-import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, trainSoftmax, majorityClassPrediction } from "../../../shared/ml-multiclass.ts";
-import { calibratedExpectedMove, calibrateExpectedReturns, compareMulticlassWithBaseline, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
+import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
+import { calibratedExpectedMove, calibrateExpectedReturns, compareMulticlassWithBaseline, majorityClassPrediction, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
 
 function corsHeaders(origin: string | undefined): Record<string, string> {
   return {
