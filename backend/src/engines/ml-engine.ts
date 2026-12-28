@@ -55,7 +55,10 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
       : Number.POSITIVE_INFINITY;
     const dataFresh = prediction?.data_fetched_at !== undefined
       && Number.isFinite(prediction.data_fetched_at)
+      && Date.now() - prediction.data_fetched_at >= 0
       && Date.now() - prediction.data_fetched_at <= 5 * 60 * 1000;
+    const predictionFresh = Number.isFinite(predictionAgeMs)
+      && predictionAgeMs >= 0 && predictionAgeMs <= 5 * 60 * 1000;
     const calibrated = Boolean(prediction
       && prediction.schema_version === 'prediction-v2'
       && prediction.calibrated === true
@@ -74,6 +77,7 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
       && lineageComplete
       && lineageMatches
       && dataFresh
+      && predictionFresh
       && prediction.edge_status === 'approved');
     const result: MLPredictionAnalysis = {
       available: prediction !== undefined,
@@ -88,7 +92,7 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
     else if (prediction.schema_version !== 'prediction-v2' || !['ohlcv-indicators-14-v1', 'ohlcv-mtf-compact-v1', 'ohlcv-regime-18-v2', 'ohlcv-regime-mtf-compact-v2'].includes(String(prediction.feature_schema_version))) warnings.push('Legacy binary ML prediction is rejected; prediction-v2 contract is required.');
     else if (prediction.calibrated !== true) warnings.push('ML probabilities are uncalibrated; prediction remains informational only.');
     else if (!lineageComplete || !lineageMatches) warnings.push('ML prediction lineage is incomplete or mismatched; prediction is informational only.');
-    else if (!dataFresh || !Number.isFinite(predictionAgeMs) || predictionAgeMs < 0) warnings.push('ML prediction is stale or has an invalid timestamp; prediction is informational only.');
+    else if (!dataFresh || !predictionFresh) warnings.push('ML prediction data or prediction timestamp is stale, future-dated, or invalid; prediction is informational only.');
     else if (prediction.edge_status !== 'approved') warnings.push('ML model is not approved for directional evidence; prediction is informational only.');
     const evidence: EngineEvidence[] = prediction
       ? [{
