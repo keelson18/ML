@@ -63,6 +63,21 @@ export default function AutonomousCommandCenter({ symbol, timeframe, candles, ca
       </aside>
     </div>
     <div className="command-decision-bar"><div className={`command-decision decision-${decisionTone}`}><span>DECISION</span><strong>{decision}</strong></div><div className="decision-explanation">{decisionReason}</div><div className="decision-risk"><span>Setup</span><strong>{serverDecision?.stages?.setupDetection.status.replaceAll('_', ' ') ?? 'Not evaluated'}</strong></div><div className="decision-risk"><span>Entry confirmation</span><strong>{serverDecision?.stages?.entryConfirmation.status.replaceAll('_', ' ') ?? 'Unverified'}</strong></div><div className="decision-risk"><span>Risk scope</span><strong>Informational only</strong></div></div>
+    {!candlesStale && serverDecision?.opportunity && <section className="mt-3 rounded-xl border border-primary/30 bg-primary/5 p-4" aria-label="Detected trade opportunity">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div><p className="text-xs font-semibold uppercase tracking-wide text-primary">Detected opportunity · {serverDecision.opportunity.direction}</p><p className="mt-1 text-sm">{serverDecision.opportunity.status === 'TRIGGERED' ? 'Entry trigger confirmed on a closed candle.' : 'Setup identified. Waiting for its entry trigger.'}</p></div>
+        <span className="rounded-full border border-border px-3 py-1 text-xs font-semibold">{serverDecision.opportunity.status}</span>
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-5">
+        <div><p className="text-xs text-muted">Entry zone</p><strong>{formatMarketPrice(symbol, serverDecision.opportunity.entryZone.low)} – {formatMarketPrice(symbol, serverDecision.opportunity.entryZone.high)}</strong></div>
+        <div><p className="text-xs text-muted">Protective stop</p><strong>{formatMarketPrice(symbol, serverDecision.opportunity.protectiveStop)}</strong></div>
+        <div><p className="text-xs text-muted">Thesis invalidation</p><strong>{formatMarketPrice(symbol, serverDecision.opportunity.thesisInvalidation)}</strong></div>
+        <div><p className="text-xs text-muted">Targets</p><strong>{serverDecision.opportunity.targets.map((target) => formatMarketPrice(symbol, target.price)).join(' / ')}</strong></div>
+        <div><p className="text-xs text-muted">Gross R:R</p><strong>{serverDecision.opportunity.grossRiskReward.toFixed(2)}R</strong></div>
+      </div>
+      <p className="mt-3 text-xs text-muted">Trigger: {serverDecision.opportunity.trigger.kind.replaceAll('_', ' ')} {formatMarketPrice(symbol, serverDecision.opportunity.trigger.level)}.</p>
+      {serverDecision.opportunity.blockers.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-warning">{serverDecision.opportunity.blockers.map((item, index) => <li key={index}>{item}</li>)}</ul>}
+    </section>}
     {serverDecision && (decision === 'BUY' || decision === 'SELL') && serverDecision.entry !== undefined && serverDecision.invalidation !== undefined && <p className="decision-explanation text-xs">Structural plan · Entry {formatMarketPrice(symbol, serverDecision.entry)} · Invalidation {formatMarketPrice(symbol, serverDecision.invalidation)} · Targets {serverDecision.targets?.map((target) => formatMarketPrice(symbol, target.price)).join(', ') || 'Unavailable'}</p>}
     {serverDecisionError && <p role="status" className="decision-explanation text-xs text-warning">Backend decision analysis is unavailable: {serverDecisionError.replace(/[.!?]+$/, '')}.</p>}
     {serverDecision?.journalStatus === 'failed' && <p role="status" className="decision-explanation text-xs text-warning">Analysis completed, but its research journal event could not be saved.</p>}
