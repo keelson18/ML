@@ -101,13 +101,15 @@ export async function mlRoutes(app: FastifyInstance) {
           .order('created_at', { ascending: false }).limit(1).maybeSingle();
         if (currentError) return reply.code(503).send({ error: 'Current model deployment could not be checked.' });
         if (current?.model_version === version) return reply.code(409).send({ error: 'This model version is already active.' });
-        const { error: insertError } = await client.from('ml_model_deployment_events').insert({
-          symbol, timeframe, model_version: version, action: 'approve', reason,
-          actor_id: request.authenticatedUserId,
+        const { error: insertError } = await client.rpc('record_ml_model_deployment_event', {
+          p_symbol: symbol, p_timeframe: timeframe, p_model_version: version, p_action: 'approve',
+          p_reason: reason, p_actor_id: request.authenticatedUserId,
+          p_expected_active_version: current?.model_version ?? null,
         });
         if (insertError) {
           request.log.error({ code: insertError.code }, 'ML model approval event could not be recorded');
-          return reply.code(503).send({ error: 'Model approval could not be recorded.' });
+          const changed = insertError.message?.includes('changed; refresh and retry');
+          return reply.code(changed ? 409 : 503).send({ error: changed ? 'The active model changed during approval. Refresh and try again.' : 'Model approval could not be recorded.' });
         }
         return { activated: true, symbol, timeframe, version, action: 'approve', reason, approvalEvidence: 'verified' };
       } catch {
@@ -130,9 +132,10 @@ export async function mlRoutes(app: FastifyInstance) {
         const client = getSupabaseClient();
         const { data: history, error: historyError } = await client.from('ml_model_deployment_events')
           .select('model_version').eq('symbol', symbol).eq('timeframe', timeframe)
-          .order('created_at', { ascending: false }).limit(2);
+          .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(2);
         if (historyError) return reply.code(503).send({ error: 'Model deployment history could not be loaded.' });
         if (!history || history.length < 2) return reply.code(409).send({ error: 'No previous deployment is available to roll back to.' });
+        const currentVersion = history[0]!.model_version;
         const previousVersion = history[1]!.model_version;
         const { data: previousArtifact, error: artifactError } = await client.from('ml_model_artifacts').select('*')
           .eq('symbol', symbol).eq('timeframe', timeframe).eq('version', previousVersion).maybeSingle();
@@ -140,13 +143,15 @@ export async function mlRoutes(app: FastifyInstance) {
         if (!previousArtifact || !evaluateModelApproval(previousArtifact).approved) {
           return reply.code(409).send({ error: 'The previous model no longer satisfies the approval policy.' });
         }
-        const { error: insertError } = await client.from('ml_model_deployment_events').insert({
-          symbol, timeframe, model_version: previousVersion, action: 'rollback', reason,
-          actor_id: request.authenticatedUserId,
+        const { error: insertError } = await client.rpc('record_ml_model_deployment_event', {
+          p_symbol: symbol, p_timeframe: timeframe, p_model_version: previousVersion, p_action: 'rollback',
+          p_reason: reason, p_actor_id: request.authenticatedUserId,
+          p_expected_active_version: currentVersion,
         });
         if (insertError) {
           request.log.error({ code: insertError.code }, 'ML model rollback event could not be recorded');
-          return reply.code(503).send({ error: 'Model rollback could not be recorded.' });
+          const changed = insertError.message?.includes('changed; refresh and retry');
+          return reply.code(changed ? 409 : 503).send({ error: changed ? 'The active model changed during rollback. Refresh and try again.' : 'Model rollback could not be recorded.' });
         }
         return { activated: true, symbol, timeframe, version: previousVersion, action: 'rollback', reason };
       } catch {
