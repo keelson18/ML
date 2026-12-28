@@ -1,5 +1,13 @@
 export interface MlCandle { time: number; open: number; high: number; low: number; close: number; volume: number }
 
+/** Ordered feature contract for the current single-timeframe OHLCV model. */
+export const ML_FEATURE_NAMES = [
+  'return1', 'return3', 'return5', 'return10', 'return20', 'rsi14', 'macd', 'macdSignal',
+  'sma20Distance', 'sma50Distance', 'sma200Distance', 'bollingerWidth', 'volumeChange', 'atr14Pct',
+] as const;
+
+export type MlFeatureName = typeof ML_FEATURE_NAMES[number];
+
 export type MlClassId = 0 | 1 | 2; // SELL, NO_TRADE, BUY
 
 /** Versioned three-class labels. Unlike the legacy binary labels, neutral rows are retained. */

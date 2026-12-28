@@ -1,12 +1,12 @@
 export const PREDICTION_SCHEMA_VERSION = 'prediction-v2' as const;
-export const FEATURE_SCHEMA_V4 = 'market-mtf-regime-v4' as const;
+export const FEATURE_SCHEMA_OHLCV_V1 = 'ohlcv-indicators-14-v1' as const;
 export const PREDICTION_CLASSES = ['SELL', 'NO_TRADE', 'BUY'] as const;
 export type PredictionClass = typeof PREDICTION_CLASSES[number];
 export type ClassId = 0 | 1 | 2;
 
 export interface MulticlassModel {
   schemaVersion: typeof PREDICTION_SCHEMA_VERSION;
-  featureSchemaVersion: typeof FEATURE_SCHEMA_V4;
+  featureSchemaVersion: typeof FEATURE_SCHEMA_OHLCV_V1;
   classMapping: typeof PREDICTION_CLASSES;
   weights: number[][];
   bias: number[];
@@ -56,11 +56,11 @@ export function trainSoftmax(features: number[][], labels: number[], epochs = 30
       for (let j = 0; j < dimensions; j += 1) weights[c]![j]! -= learningRate * gradients[c]![j]! / features.length;
     }
   }
-  return { schemaVersion: PREDICTION_SCHEMA_VERSION, featureSchemaVersion: FEATURE_SCHEMA_V4, classMapping: PREDICTION_CLASSES, weights, bias, mean, std, classCounts };
+  return { schemaVersion: PREDICTION_SCHEMA_VERSION, featureSchemaVersion: FEATURE_SCHEMA_OHLCV_V1, classMapping: PREDICTION_CLASSES, weights, bias, mean, std, classCounts };
 }
 
 export function predictSoftmax(model: MulticlassModel, features: number[]): [number, number, number] {
-  if (model.schemaVersion !== PREDICTION_SCHEMA_VERSION || model.featureSchemaVersion !== FEATURE_SCHEMA_V4
+  if (model.schemaVersion !== PREDICTION_SCHEMA_VERSION || model.featureSchemaVersion !== FEATURE_SCHEMA_OHLCV_V1
     || JSON.stringify(model.classMapping) !== JSON.stringify(PREDICTION_CLASSES)) throw new Error('Unsupported prediction artifact schema.');
   if (features.length !== model.mean.length || features.some((value) => !Number.isFinite(value))) throw new Error('Inference feature schema mismatch.');
   return softmax(model.weights.map((weights, c) => model.bias[c]! + features.reduce((sum, value, j) => sum + ((value - model.mean[j]!) / model.std[j]!) * weights[j]!, 0)));

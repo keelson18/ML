@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeMlFeatures, computeRsi, type MlCandle } from './ml-features';
+import { computeMlFeatures, computeRsi, ML_FEATURE_NAMES, type MlCandle } from './ml-features';
 
 function flatCandles(count: number): MlCandle[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -13,6 +13,10 @@ function flatCandles(count: number): MlCandle[] {
 }
 
 describe('ML feature engineering', () => {
+  it('exposes a stable, unique ordered feature contract for the current OHLCV model', () => {
+    expect(ML_FEATURE_NAMES).toHaveLength(14);
+    expect(new Set(ML_FEATURE_NAMES).size).toBe(ML_FEATURE_NAMES.length);
+  });
   it('uses neutral RSI when the warmup window has no gains or losses', () => {
     expect(computeRsi(Array(20).fill(100))[14]).toBe(50);
     expect(computeRsi(Array(20).fill(100)).every(Number.isFinite)).toBe(true);
@@ -27,6 +31,7 @@ describe('ML feature engineering', () => {
     const strict = computeMlFeatures(candles, { minimumMoveAtr: 5 });
 
     expect(permissive.features.length).toBeGreaterThan(50);
+    expect(permissive.features.every((row) => row.length === ML_FEATURE_NAMES.length)).toBe(true);
     expect(permissive.labels).toHaveLength(permissive.features.length);
     expect(permissive.sampleIndices).toHaveLength(permissive.features.length);
     expect(permissive.forwardReturns).toHaveLength(permissive.features.length);
