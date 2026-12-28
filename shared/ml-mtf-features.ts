@@ -94,7 +94,7 @@ export function computeMtfFeatures(
   baseCandles: MlCandle[],
   timeframe: string,
   higherCandles: Readonly<Record<string, readonly MlCandle[] | undefined>>,
-  options: { predictionHorizon?: number; minimumMoveAtr?: number } = {},
+  options: { predictionHorizon?: number; minimumMoveAtr?: number; includeUnlabeledTail?: boolean } = {},
 ): MtfFeatureSet {
   const baseSeconds = validateTimeframe(timeframe);
   const required = requiredMtfTimeframes(timeframe);
