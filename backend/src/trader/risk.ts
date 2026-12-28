@@ -249,7 +249,10 @@ export function evaluatePaperEntryRiskGate(input: {
     symbol: input.plan.symbol, feeRate: input.feeRate, slippageRate: input.slippageRate, spreadRate: input.spreadRate, riskPercent: input.riskPercent,
   });
   if (!sizing.accepted) return { approved: false, quantity: 0, reason: sizing.reason };
-  const openRisk = openPositions.reduce((sum, position) => sum + estimateOpenLongStopRisk(position, input), 0);
+  // Resolve each existing position's own symbol spread; never reuse the candidate symbol's spread for the whole portfolio.
+  const openRisk = openPositions.reduce((sum, position) => sum + estimateOpenLongStopRisk(position, {
+    feeRate: input.feeRate, slippageRate: input.slippageRate,
+  }), 0);
   const heatHeadroom = Math.max(0, marked.equity * traderConfig.MAX_PORTFOLIO_HEAT_PCT / 100 - openRisk);
   const quantity = Math.min(sizing.quantity, heatHeadroom / sizing.perUnitRisk);
   if (!Number.isFinite(quantity) || quantity <= 0) return { approved: false, quantity: 0, reason: 'Portfolio heat limit reached.' };
