@@ -5,7 +5,7 @@ import type { Candle, Timeframe } from '../../../src/lib/types';
 import type { MarketType } from '../../../src/lib/types';
 import type { MLPrediction } from '../../../src/lib/types';
 import type { TradePlan } from '../trader/types';
-import { traderConfig } from '../trader/config';
+import { resolveExecutionCostRates, traderConfig } from '../trader/config';
 import { getMarket } from '../../../src/lib/markets';
 
 export function resolveSymbolSpreadRate(input: { absoluteSpread?: number; fractionalSpread?: number; referencePrice?: number }): number | undefined {
@@ -34,8 +34,9 @@ export function resolveSymbolExecutionCosts(input: {
 }): SymbolExecutionCosts | undefined {
   const { spreadRateRoundTrip } = input;
   if (spreadRateRoundTrip === undefined || !Number.isFinite(spreadRateRoundTrip) || spreadRateRoundTrip < 0 || spreadRateRoundTrip >= 1) return undefined;
-  const feeRatePerSide = input.feeRates[input.symbol] ?? input.defaultFeeRatePerSide;
-  const slippageRatePerSide = input.slippageRates[input.symbol] ?? input.defaultSlippageRatePerSide;
+  const configured = resolveExecutionCostRates(input.symbol);
+  const feeRatePerSide = input.feeRates[input.symbol] ?? configured.feeRatePerSide ?? input.defaultFeeRatePerSide;
+  const slippageRatePerSide = input.slippageRates[input.symbol] ?? configured.slippageRatePerSide ?? input.defaultSlippageRatePerSide;
   if (![feeRatePerSide, slippageRatePerSide].every((rate) => Number.isFinite(rate) && rate >= 0 && rate < 1)) return undefined;
   return { feeRatePerSide, spreadRateRoundTrip, slippageRatePerSide };
 }
