@@ -90,7 +90,7 @@ describe('market-wide opportunity feed', () => {
     dbState.rows = [
       row('fresh-watch', new Date((now - 60) * 1000).toISOString(), 'WATCHING'),
       row('fresh-trigger', new Date((now - 120) * 1000).toISOString(), 'TRIGGERED'),
-      row('expired', new Date((now - 60 * 60) * 1000).toISOString(), 'WATCHING'),
+      row('expired', new Date((now - 10 * 60 * 60) * 1000).toISOString(), 'WATCHING'),
       { ...row('malformed', new Date((now - 60) * 1000).toISOString()), decision: { opportunity: { direction: 'BUY' } } },
     ];
     app = await createApp();
