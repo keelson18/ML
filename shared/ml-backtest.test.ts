@@ -26,6 +26,21 @@ describe('historical ML backtest simulator', () => {
     expect(result.netReturnPct).toBeGreaterThan(0);
   });
 
+  it('uses executable direction-specific returns without charging spread twice', () => {
+    const result = runHistoricalBacktest({
+      predictions: [2, 0],
+      // Mid returns are intentionally not used when executable quote returns are supplied.
+      forwardReturns: [0.02, -0.02],
+      directionalForwardReturns: { buy: [0.008, 0.008], sell: [0.006, 0.006] },
+      regimes: ['trend', 'trend'],
+      horizonBars: 1,
+      costs: { feeRatePerSide: 0.001, spreadRateRoundTrip: 0, slippageRatePerSide: 0 },
+    });
+    expect(result.roundTripCostPct).toBeCloseTo(0.2, 10);
+    expect(result.byDirection.BUY.averageNetReturnPct).toBeCloseTo(0.6, 8);
+    expect(result.byDirection.SELL.averageNetReturnPct).toBeCloseTo(0.4, 8);
+  });
+
   it('deducts round-trip commission, spread and slippage from every trade', () => {
     const result = runHistoricalBacktest({
       predictions: [2, 0], forwardReturns: [0.01, -0.01], regimes: ['trend', 'trend'], horizonBars: 1,
