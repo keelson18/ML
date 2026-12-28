@@ -32,6 +32,7 @@ export async function evaluatePredictionOutcomes(input: {
     .select('id,data_end,provider,prediction_horizon_bars,reference_price,neutral_threshold_pct,predicted_class,probabilities')
     .eq('symbol', input.symbol)
     .eq('timeframe', input.timeframe)
+    .eq('provider', input.provider)
     .eq('status', 'pending')
     .order('data_end', { ascending: true })
     .limit(1000);
