@@ -18,7 +18,11 @@ export async function authenticatedBackendRequest<T>(path: string, init: Request
   }
   const { raw, payload } = await readJsonSafe<T & { error?: string; reason?: string }>(response);
   if (!response.ok) {
-    if (payload?.error) throw new Error(payload.error);
+    if (payload?.error) {
+      const blockers = (payload as { blockers?: unknown }).blockers;
+      const blockerText = Array.isArray(blockers) ? blockers.filter((item): item is string => typeof item === 'string').join('; ') : '';
+      throw new Error(blockerText ? payload.error + ' ' + blockerText : payload.error);
+    }
     if (response.status !== 401 && (!raw || [502, 503, 504].includes(response.status))) {
       throw new Error('The trading backend is unreachable. Check that it is running, then retry.');
     }
