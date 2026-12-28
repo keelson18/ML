@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calibratedExpectedMove, calibrateExpectedReturns, classificationMetrics, compareMulticlassWithBaseline, compareWithBaseline, majorityClassPrediction, momentumBaselineAccuracy, purgedChronologicalSplit } from './ml-baseline';
+import { calibratedExpectedMove, calibrateExpectedReturns, classificationMetrics, compareMulticlassWithBaseline, compareWithBaseline, evaluateDirectionalNetReturns, majorityClassPrediction, momentumBaselineAccuracy, purgedChronologicalSplit } from './ml-baseline';
 
 describe('ML held-out benchmark metrics', () => {
   it('scores the previous-candle momentum baseline against the same labels', () => {
@@ -48,6 +48,23 @@ describe('ML held-out benchmark metrics', () => {
     expect(comparison.modelWinsLowerBound).toBeGreaterThan(0.5);
     expect(compareMulticlassWithBaseline(model.slice(0, 99), baseline.slice(0, 99), labels.slice(0, 99)).beatsBaseline).toBe(false);
     expect(() => compareMulticlassWithBaseline([3], [1], [1])).toThrow(/Three-class/);
+  });
+
+  it('evaluates BUY and SELL forward returns after two-sided fees, spread and slippage', () => {
+    const result = evaluateDirectionalNetReturns(
+      [2, 0, 1],
+      [0.01, -0.02, 0.5],
+      { feeRatePerSide: 0.001, spreadRateRoundTrip: 0.002, slippageRatePerSide: 0.0005 },
+    );
+    expect(result.samples).toBe(2);
+    expect(result.roundTripCostRate).toBeCloseTo(0.005, 12);
+    expect(result.expectedNetReturnPct).toBeCloseTo(1.0, 10);
+    expect(evaluateDirectionalNetReturns([1], [0.01], {
+      feeRatePerSide: 0, spreadRateRoundTrip: 0, slippageRatePerSide: 0,
+    }).expectedNetReturnPct).toBeNull();
+    expect(() => evaluateDirectionalNetReturns([2], [0.01], {
+      feeRatePerSide: 1, spreadRateRoundTrip: 0, slippageRatePerSide: 0,
+    })).toThrow(/Execution cost rates/);
   });
 
   it('rejects invalid paired benchmark samples', () => {
