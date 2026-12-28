@@ -615,7 +615,7 @@ Deno.serve(async (req: Request) => {
       // Match computeMlFeatures exactly: the label threshold is the model's
       // Wilder ATR(14) feature multiplied by minimumMoveAtr.
       const atr14Pct = Number(featureSnapshot.atr14Pct);
-      if (!Number.isFinite(atr14Pct) || atr14Pct <= 0) {
+      if (!Number.isFinite(atr14Pct) || atr14Pct < 0) {
         return jsonResponse({ error: 'Prediction ATR threshold is unavailable.' }, 503, headers);
       }
       const neutralThresholdPct = atr14Pct * labelAtrMultiple() * 100;
