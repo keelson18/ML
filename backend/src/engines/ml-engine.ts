@@ -62,7 +62,7 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
       && ((prediction.calibration_method ?? '').length > 0));
     const usable = Boolean(prediction
       && prediction.schema_version === 'prediction-v2'
-      && prediction.feature_schema_version === 'ohlcv-indicators-14-v1'
+      && ['ohlcv-indicators-14-v1', 'ohlcv-mtf-compact-v1', 'ohlcv-regime-18-v2', 'ohlcv-regime-mtf-compact-v2'].includes(String(prediction.feature_schema_version))
       && prediction.calibrated === true
       && prediction.probabilities
       && prediction.probabilities.buy >= 0
@@ -85,7 +85,7 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
     };
     const warnings: string[] = [];
     if (!prediction) warnings.push('No ML prediction was supplied.');
-    else if (prediction.schema_version !== 'prediction-v2' || prediction.feature_schema_version !== 'ohlcv-indicators-14-v1') warnings.push('Legacy binary ML prediction is rejected; prediction-v2 contract is required.');
+    else if (prediction.schema_version !== 'prediction-v2' || !['ohlcv-indicators-14-v1', 'ohlcv-mtf-compact-v1', 'ohlcv-regime-18-v2', 'ohlcv-regime-mtf-compact-v2'].includes(String(prediction.feature_schema_version))) warnings.push('Legacy binary ML prediction is rejected; prediction-v2 contract is required.');
     else if (prediction.calibrated !== true) warnings.push('ML probabilities are uncalibrated; prediction remains informational only.');
     else if (!lineageComplete || !lineageMatches) warnings.push('ML prediction lineage is incomplete or mismatched; prediction is informational only.');
     else if (!dataFresh || !Number.isFinite(predictionAgeMs) || predictionAgeMs < 0) warnings.push('ML prediction is stale or has an invalid timestamp; prediction is informational only.');
