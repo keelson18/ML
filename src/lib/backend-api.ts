@@ -710,9 +710,9 @@ export interface AdminMLModelEvidence {
     majorityBaselineComparison: unknown;
   };
   costAssumptions: {
-    feeRatePerSide?: number;
-    spreadRateRoundTrip?: number;
-    slippageRatePerSide?: number;
+    fee?: number;
+    spread?: number;
+    slippage?: number;
     source?: string;
     status?: string;
   } | null;
@@ -727,7 +727,7 @@ export interface AdminMLModelStatus {
   activeModel: AdminMLModelEvidence | null;
   latestCandidate: AdminMLModelEvidence | null;
   candidates: AdminMLModelEvidence[];
-  history: Array<{ id: number; version: string; action: 'approve' | 'rollback'; reason: string; actorId: string; occurredAt: string }>;
+  history: Array<{ id: string; version: string; action: 'approve' | 'rollback'; reason: string; actorId: string; occurredAt: string }>;
   generatedAt: string;
 }
 
