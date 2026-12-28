@@ -284,7 +284,7 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
 
   function exportTrades() {
     if (!filteredTrades.length) return;
-    const rows = [['Entry UTC', 'Exit UTC', 'Symbol', 'Side', 'Entry reason', 'Exit reason', 'Entry price', 'Exit price', 'Quantity', 'Net P&L', 'R', 'Fees', 'Slippage', 'MFE R', 'MAE R'],
+    const rows = [['Entry UTC', 'Exit UTC', 'Symbol', 'Side', 'Entry reason', 'Exit reason', 'Entry price', 'Exit price', 'Quantity', 'Net P&L', 'R', 'Fees', 'Slippage', 'Spread', 'MFE R', 'MAE R'],
       ...filteredTrades.map((trade) => [new Date(trade.entryTime * 1000).toISOString(), new Date(trade.exitTime * 1000).toISOString(),
         trade.symbol, 'Long', result?.finalPlans.find((plan) => plan.id === trade.planId)?.thesis ?? 'Plan rationale unavailable',
         trade.exitReason, trade.entryPrice, trade.exitPrice, trade.quantity, trade.pnlAfterCosts,
