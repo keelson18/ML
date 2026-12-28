@@ -11,6 +11,7 @@ function runWorker() {
   const setup = Array.from({ length: 2 }, (_, index): Candle => ({ ...candle, time: startTime + index * 3600 }));
   return new Promise<unknown>((resolve, reject) => {
     const worker = new Worker(new URL('./backtest-worker.ts', import.meta.url), { execArgv: ['--import', 'tsx'],
+      env: { ...process.env, SPREAD_VALUES_JSON: '{"BTCUSD":20}' },
       workerData: { jobId: 'worker-fixture', symbol: 'BTCUSD', timeframe: '15m', startTime, endTime: startTime + 3600,
         datasetId: 'worker-fixture', minute, candles, setup, fourHour: [candle], daily: [candle], feeRate: 0,
         slippageRate: 0, initialEquity: 10_000, riskPercent: 0.01, stopAtrMultiple: 1.5, targetR: 2,
