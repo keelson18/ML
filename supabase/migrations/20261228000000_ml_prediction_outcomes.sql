@@ -23,8 +23,8 @@ CREATE TABLE IF NOT EXISTS public.ml_prediction_observations (
   ),
   feature_snapshot jsonb NOT NULL CHECK (
     jsonb_typeof(feature_snapshot) = 'object'
-    AND jsonb_object_length(feature_snapshot) = 14
     AND feature_snapshot ?& ARRAY['return1', 'return3', 'return5', 'return10', 'return20', 'rsi14', 'macd', 'macdSignal', 'sma20Distance', 'sma50Distance', 'sma200Distance', 'bollingerWidth', 'volumeChange', 'atr14Pct']
+    AND feature_snapshot - ARRAY['return1', 'return3', 'return5', 'return10', 'return20', 'rsi14', 'macd', 'macdSignal', 'sma20Distance', 'sma50Distance', 'sma200Distance', 'bollingerWidth', 'volumeChange', 'atr14Pct'] = '{}'::jsonb
     AND jsonb_typeof(feature_snapshot->'return1') = 'number'
     AND jsonb_typeof(feature_snapshot->'return3') = 'number'
     AND jsonb_typeof(feature_snapshot->'return5') = 'number'

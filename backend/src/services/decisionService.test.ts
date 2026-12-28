@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Candle } from '../../../src/lib/types';
-import { analyze, resolveSymbolSpreadRate } from './decisionService';
+import { analyze, resolveSymbolExecutionCosts, resolveSymbolSpreadRate } from './decisionService';
 
 const candles: Candle[] = Array.from({ length: 240 }, (_, index) => {
   const close = 100 + index * 0.4;
@@ -20,6 +20,26 @@ describe('symbol spread conversion', () => {
     expect(resolveSymbolSpreadRate({ absoluteSpread: 0.2, referencePrice: 0 })).toBeUndefined();
     expect(resolveSymbolSpreadRate({ absoluteSpread: -1, referencePrice: 100 })).toBeUndefined();
     expect(resolveSymbolSpreadRate({})).toBeUndefined();
+  });
+});
+
+describe('per-symbol execution cost resolution', () => {
+  const defaults = { defaultFeeRatePerSide: 0.001, defaultSlippageRatePerSide: 0.0005 };
+
+  it('uses per-symbol fee and slippage overrides independently, with global fallback for missing symbols', () => {
+    expect(resolveSymbolExecutionCosts({
+      symbol: 'BTCUSD', spreadRateRoundTrip: 0.0002,
+      feeRates: { BTCUSD: 0.0004 }, slippageRates: { BTCUSD: 0.0001 }, ...defaults,
+    })).toEqual({ feeRatePerSide: 0.0004, spreadRateRoundTrip: 0.0002, slippageRatePerSide: 0.0001 });
+    expect(resolveSymbolExecutionCosts({
+      symbol: 'EURUSD', spreadRateRoundTrip: 0.00008,
+      feeRates: {}, slippageRates: { EURUSD: 0.00002 }, ...defaults,
+    })).toEqual({ feeRatePerSide: 0.001, spreadRateRoundTrip: 0.00008, slippageRatePerSide: 0.00002 });
+  });
+
+  it('does not produce execution costs when spread assumptions are missing or invalid', () => {
+    expect(resolveSymbolExecutionCosts({ symbol: 'BTCUSD', feeRates: {}, slippageRates: {}, ...defaults })).toBeUndefined();
+    expect(resolveSymbolExecutionCosts({ symbol: 'BTCUSD', spreadRateRoundTrip: 1, feeRates: {}, slippageRates: {}, ...defaults })).toBeUndefined();
   });
 });
 

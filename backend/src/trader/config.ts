@@ -34,6 +34,12 @@ const spreadValuesJson = z.string().default('{}').transform((raw, context) =>
   parseSpreadMap(raw, context, 'absolute spread values'))
   .pipe(z.record(z.string().regex(/^[A-Z0-9._-]{1,30}$/), z.number().finite().min(0).max(1000000)));
 
+// Fee and slippage overrides are fractional rates charged per side, not round-trip totals.
+// For example, 0.0004 means 0.04% on each side of the trade.
+const perSideCostRatesJson = z.string().default('{}').transform((raw, context) =>
+  parseSpreadMap(raw, context, 'per-side fractional cost rates'))
+  .pipe(z.record(z.string().regex(/^[A-Z0-9._-]{1,30}$/), z.number().finite().min(0).max(1)));
+
 const traderConfigSchema = z.object({
   TRADER_STARTING_EQUITY: z.coerce.number().finite().positive().default(100_000),
   ACCOUNTING_RECONCILIATION_TOLERANCE: z.coerce.number().finite().nonnegative().default(0.01),
@@ -53,6 +59,8 @@ const traderConfigSchema = z.object({
   MIN_RR: z.coerce.number().finite().positive().default(2),
   FEE_RATE: z.coerce.number().finite().min(0).max(1).default(0.001),
   SLIPPAGE_RATE: z.coerce.number().finite().min(0).max(1).default(0.0005),
+  FEE_RATES_JSON: perSideCostRatesJson,
+  SLIPPAGE_RATES_JSON: perSideCostRatesJson,
   SPREAD_RATES_JSON: spreadRatesJson,
   SPREAD_VALUES_JSON: spreadValuesJson,
   HTF_TIMEFRAMES: csv('4h,1d', timeframeValues),
@@ -111,3 +119,16 @@ export function parseTraderConfig(source: NodeJS.ProcessEnv = process.env): Trad
 }
 
 export const traderConfig = parseTraderConfig();
+
+export interface ExecutionCostRates {
+  feeRatePerSide: number;
+  slippageRatePerSide: number;
+}
+
+/** Per-symbol overrides take precedence; global rates remain explicit fallbacks. */
+export function resolveExecutionCostRates(symbol: string): ExecutionCostRates {
+  return {
+    feeRatePerSide: traderConfig.FEE_RATES_JSON[symbol] ?? traderConfig.FEE_RATE,
+    slippageRatePerSide: traderConfig.SLIPPAGE_RATES_JSON[symbol] ?? traderConfig.SLIPPAGE_RATE,
+  };
+}
