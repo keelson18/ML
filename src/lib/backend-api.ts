@@ -459,11 +459,11 @@ export interface BacktestTrade {
 export interface BacktestResult {
   datasetId: string; configHash: string; engineVersions: Record<string, string>; barsProcessed: number;
   assumptions: { decisionTimeframe: '15m'; executionTimeframe: '1m'; minimumConfidence: number; minimumRiskReward: number; verifiedCandleClosureRequired: true; entryPriceMethod: string; feeRate: number; slippageRate: number;
-    initialEquity: number; riskPercent: number; sizingRule: string; stopAtrMultiple: number; targetR: number;
+    initialEquity: number; riskPercent: number; sizingRule: string; spread: { type: 'absolute' | 'fractional'; value: number }; stopAtrMultiple: number; targetR: number;
     trailingStopEnabled: boolean; breakEvenR: number; trailStartR: number; trailingAtrMultiple: number;
     timeStopBars: number; minimumTimeStopProgressR: number };
   trades: BacktestTrade[]; openPositions: Array<{ position: { id: string; planId: string; symbol: string; side: string; entryPrice: number;
-    quantity: number; stopLoss: number; takeProfit: number; entryFee: number; entrySlippage: number; openedAt: string }; exits: BacktestTrade['exits'] }>;
+    quantity: number; stopLoss: number; takeProfit: number; entryFee: number; entrySlippage: number; entrySpread?: number; openedAt: string }; exits: BacktestTrade['exits'] }>;
   equityCurve: Array<{ barIndex: number; time: number; balance: number; equity: number | null; unrealizedPnl: number | null; missingMarkSymbols: string[] }>;
   finalPlans: Array<{ id: string; status: string; invalidation: number; targets: Array<{ price: number; fractionOfPosition: number }>;
     lastReason?: string; thesis: string }>;
