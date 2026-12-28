@@ -82,7 +82,7 @@ CREATE OR REPLACE FUNCTION public.guard_ml_prediction_observation_update()
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = public, pg_temp
-AS $
+AS $function$
 BEGIN
   IF (to_jsonb(NEW) - 'status' - 'created_at') IS DISTINCT FROM (to_jsonb(OLD) - 'status' - 'created_at') THEN
     RAISE EXCEPTION 'ML prediction observations are immutable' USING ERRCODE = '42501';
@@ -92,7 +92,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$;
+$function$;
 
 DROP TRIGGER IF EXISTS ml_prediction_observations_immutable ON public.ml_prediction_observations;
 CREATE TRIGGER ml_prediction_observations_immutable
