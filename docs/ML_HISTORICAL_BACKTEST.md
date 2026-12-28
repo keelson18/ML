@@ -7,8 +7,8 @@ This runner evaluates the current three-class OHLCV ML model on a local historic
 - One instrument per run; repeat the command for each instrument in the Forex, Crypto, Gold, Indices, Commodities and Stocks groups.
 - CSV source bars must be 1-minute OHLCV with a header identifying `timestamp,open,high,low,close` and optional `volume`.
 - Input may be one MID-price file declared with `--side=mid`, or a paired BID and ASK file declared with `--side=bid-ask`. Paired files must have identical timestamps; ask OHLC values must not be below corresponding bid values. Paired inputs are converted to midpoint OHLC candles for model features.
-- Output timeframe supports `1m`, `5m`, `1d`, `15m`, `30m`, `1h` and `4h`. The 15m, 30m, 1h and 4h paths use the same production MTF feature builder and required higher-timeframe inputs. For each MTF run, the same source 1m CSV is aggregated into every required higher timeframe; this guarantees one consistent source/instrument mapping. The runner loads an additional 105 calendar days of higher-timeframe warm-up from the same CSV before `--start`. The CSV should contain that earlier history; if it does not, the MTF feature builder will wait until 51 valid higher-timeframe candles are available, reducing the usable backtest window. The base series also needs its 200-candle indicator warm-up before evaluation samples begin.
-- The local CSV parser requires the named market to exist in the canonical market registry and validates the declared timezone, timestamps, OHLC values, coverage and file size.
+- Output timeframe supports `1m`, `5m`, `1d`, `15m`, `30m`, `1h` and `4h`. The 15m, 30m, 1h and 4h paths use the same production MTF feature builder and required higher-timeframe inputs. For each MTF run, the same source 1m CSV is aggregated into every required higher timeframe; this guarantees one consistent source/instrument mapping. The runner requests an additional 105 calendar days of higher-timeframe warm-up from the same CSV before `--start`. The CSV should contain that earlier history; if it does not, the MTF feature builder will wait until 51 valid higher-timeframe candles are available, reducing the usable backtest window. The base series also needs its 200-candle indicator warm-up before evaluation samples begin.
+- The local CSV parser requires the named market to exist in the canonical market registry and validates the declared timezone, timestamps, OHLC values and file size. The runner includes only bars that fully closed by `--end`; the first and last returned candle timestamps are reported as actual coverage, so date boundaries do not need to align exactly with candle opens/closes.
 
 ## Example
 
@@ -26,7 +26,7 @@ pnpm ml:backtest:csv -- \
   --slippage-per-side=0.0005
 ```
 
-All cost values are required fractions, not percentages. For example, `0.001` means 0.1%. Use actual venue/instrument assumptions; do not copy the illustrative command values as verified fees. The full round-trip cost is two per-side fees plus the full round-trip spread plus two per-side slippage assumptions.
+All cost values are required fractions, not percentages. For example, `0.001` means 0.1%. `--minimum-move-atr` defaults to `0.1`; set it to the same `ML_LABEL_ATR_MULTIPLE` value used by production when comparing labels. Use actual venue/instrument assumptions; do not copy the illustrative command values as verified fees. The full round-trip cost is two per-side fees plus the full round-trip spread plus two per-side slippage assumptions.
 
 ### MTF example
 
@@ -69,7 +69,7 @@ The spread argument is required by the CLI for consistent input validation, but 
 
 ## Methodology
 
-1. The CSV loader aggregates complete 1-minute bars into the requested timeframe and rejects partial date coverage.
+1. The CSV loader aggregates complete 1-minute bars into the requested timeframe and excludes any base or higher-timeframe candle whose close is after the requested cutoff. It reports the actual closed-candle coverage rather than using a forming final bar.
 2. The feature builder uses the current versioned 18-feature base schema, or the production MTF schema for 15m, 30m, 1h and 4h. MTF higher-timeframe rows are selected only after their close time is no later than the base candle close. All required higher series are aggregated from the same source CSV and included in the feature-dataset fingerprint.
 3. Four expanding-window walk-forward folds are built: the initial training window is 50% of history, each validation window is 10%, and each fold tests the next 10%. The training window expands after each fold; validation/test forward-label windows are purged at their boundaries. Test windows are disjoint.
 4. A new softmax model and regime/class sample weights are fitted from that fold's training partition only.
