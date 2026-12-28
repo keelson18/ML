@@ -140,6 +140,50 @@ export async function fetchTradingSignal(id: string): Promise<{ signal: TradingS
   return authenticatedBackendRequest(`/api/v1/signals/${encodeURIComponent(id)}`);
 }
 
+export interface MarketOpportunity {
+  id: string;
+  symbol: string;
+  assetClass: MarketType;
+  timeframe: Timeframe;
+  candleTime: string;
+  expiresAt: string;
+  provider: string;
+  datasetId: string;
+  decision: {
+    action: 'BUY' | 'SELL' | 'NO_TRADE';
+    confidence: number;
+    strategy: string;
+    explanation: string;
+  };
+  opportunity: {
+    direction: 'BUY' | 'SELL';
+    status: 'WATCHING' | 'TRIGGERED';
+    entryZone: { low: number; high: number };
+    entry: number;
+    trigger: { kind: string; level: number };
+    triggerConfirmed: boolean;
+    thesisInvalidation: number;
+    protectiveStop: number;
+    targets: Array<{ price: number }>;
+    grossRiskReward: number;
+    netRiskReward?: number;
+    blockers: string[];
+  };
+}
+
+export async function fetchMarketOpportunities(query: {
+  symbol?: string;
+  timeframe?: Timeframe;
+  assetClass?: MarketType;
+  status?: 'WATCHING' | 'TRIGGERED';
+  limit?: number;
+} = {}): Promise<{ opportunities: MarketOpportunity[]; count: number; asOf: string }> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+  const suffix = params.size ? `?${params.toString()}` : '';
+  return authenticatedBackendRequest(`/api/v1/opportunities${suffix}`);
+}
+
 export async function requestMLPrediction(pair: string, timeframe: Timeframe): Promise<MLPrediction> {
   return authenticatedBackendRequest<MLPrediction>('/api/v1/ml/predict', {
     method: 'POST',
