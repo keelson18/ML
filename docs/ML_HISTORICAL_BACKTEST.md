@@ -6,7 +6,7 @@ This runner evaluates the current three-class OHLCV ML model on a local historic
 
 - One instrument per run; repeat the command for each instrument in the Forex, Crypto, Gold, Indices, Commodities and Stocks groups.
 - CSV source bars must be 1-minute OHLCV with a header identifying `timestamp,open,high,low,close` and optional `volume`.
-- The file must contain MID prices and be declared explicitly with `--side=mid`.
+- Input may be one MID-price file declared with `--side=mid`, or a paired BID and ASK file declared with `--side=bid-ask`. Paired files must have identical timestamps; ask OHLC values must not be below corresponding bid values. Paired inputs are converted to midpoint OHLC candles for model features.
 - Output timeframe is limited to `1m`, `5m`, or `1d` because this runner currently uses the base 18-feature contract. It intentionally does not claim to test the higher-timeframe MTF models used by 15m, 30m, 1h and 4h.
 - The local CSV parser requires the named market to exist in the canonical market registry and validates the declared timezone, timestamps, OHLC values, coverage and file size.
 
@@ -42,8 +42,8 @@ All cost values are required fractions, not percentages. For example, `0.001` me
 ## Interpretation and limitations
 
 - A positive test return on one CSV is not proof of a durable edge. Repeat on multiple non-overlapping periods and instruments, then use walk-forward/forward-paper evidence before considering approval.
-- The simulator makes the signal available after its feature candle closes, enters at the next candle open, and exits at the close of the five-candle horizon candle. It applies configured round-trip costs to that mid-price return. It does not yet use paired bid/ask execution prices and does not model intrabar stop/limit fills, gaps within a candle, partial fills, financing/swap, borrow costs, market impact, latency, or portfolio-level correlated exposure.
-- It currently uses a single MID-price CSV plus explicit cost assumptions. Paired bid/ask execution simulation is not yet implemented in this runner.
+- The simulator makes the signal available after its feature candle closes, enters at the next candle open, and exits at the close of the five-candle horizon candle. With MID input it applies configured round-trip spread, fees and slippage. With paired BID/ASK input, BUY trades enter at ASK and exit at BID; SELL trades enter at BID and exit at ASK. In that mode, the configured spread rate is forced to zero so measured spread is not double-counted; fees and slippage remain explicit. and does not model intrabar stop/limit fills, gaps within a candle, partial fills, financing/swap, borrow costs, market impact, latency, or portfolio-level correlated exposure.
+- Paired quotes are OHLC-bar approximations, not tick-level quotes. Intrabar quote ordering, bid/ask-specific liquidity, and quote changes inside a bar are unavailable; do not interpret this as tick-accurate execution.
 - The baseline comparison uses classification accuracy evidence; the report also includes cost-adjusted returns for each benchmark, but it does not yet backtest the existing deterministic strategy engine.
 - This is the base-feature model only. MTF model backtesting and a multi-instrument manifest runner remain future work.
 - The report always sets `promotionEligible: false`. This research runner cannot approve or deploy models.
@@ -78,10 +78,10 @@ Run it with:
 pnpm ml:backtest:manifest --manifest=./research/backtest-manifest.json
 ```
 
-- Each row must use an active symbol from the canonical market registry and its own local CSV file.
+- Each row must use an active symbol from the canonical market registry and either its own MID CSV (`file`, `side: mid`) or paired BID/ASK CSVs (`bidFile`, `askFile`, `side: bid-ask`).
 - CSV paths are resolved relative to the manifest file, not the project root.
 - Costs are explicit fractions per instrument; the runner does not infer or invent them.
 - Duplicate symbol/timeframe pairs are rejected.
 - Each instrument runs independently. A failed dataset is reported without hiding successful runs.
 - The summary reports which of Forex, Crypto, Gold, Indices, Commodities and Stocks have successful test results, and which groups are still missing.
-- This batch runner still uses the base 18-feature model contract and MID-price input. It does not yet test the production higher-timeframe MTF model or calculate the deterministic strategy engine's historical signals.
+- The batch runner still uses the base 18-feature model contract; it does not yet test the production higher-timeframe MTF model or calculate the deterministic strategy engine's historical signals. A paired-quote manifest entry uses `bidFile` and `askFile` instead of `file`, with `side: bid-ask`.
