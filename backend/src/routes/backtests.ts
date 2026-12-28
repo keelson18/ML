@@ -6,13 +6,13 @@ import { isProviderSupportedMarket } from '../../../src/lib/marketCapabilities';
 import { config } from '../config';
 import { getSupabaseClient, getSupabaseClientWithToken } from '../db';
 import { isMarketAccessBlocked } from '../services/marketRestrictions';
-import { traderConfig } from '../trader/config';
+import { resolveExecutionCostRates, traderConfig } from '../trader/config';
 
 const createRunSchema = z.object({
   strategy: z.literal('trend-pullback'), symbol: z.string().regex(/^[A-Z0-9/._-]{3,20}$/),
   timeframe: z.literal('15m'), start: z.string().datetime({ offset: true }), end: z.string().datetime({ offset: true }),
-  feeRate: z.number().min(0).max(0.05).default(traderConfig.FEE_RATE),
-  slippageRate: z.number().min(0).max(0.05).default(traderConfig.SLIPPAGE_RATE),
+  feeRate: z.number().min(0).max(1).optional(),
+  slippageRate: z.number().min(0).max(1).optional(),
   initialEquity: z.number().min(100).max(100_000_000).default(traderConfig.TRADER_STARTING_EQUITY),
   riskPercent: z.number().min(0.01).max(5).default(traderConfig.RISK_PER_TRADE_PCT),
   stopAtrMultiple: z.number().min(0.25).max(5).default(1),
@@ -38,8 +38,9 @@ export async function backtestRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'This market is not available for paper backtests.' });
     }
     if (await isMarketAccessBlocked(symbol)) return reply.code(403).send({ error: 'Market access is disabled by an administrator.' });
+    const costs = resolveExecutionCostRates(symbol);
     return { symbol, initialEquity: traderConfig.TRADER_STARTING_EQUITY, riskPercent: traderConfig.RISK_PER_TRADE_PCT,
-      feeRate: traderConfig.FEE_RATE, slippageRate: traderConfig.SLIPPAGE_RATE,
+      feeRate: costs.feeRatePerSide, slippageRate: costs.slippageRatePerSide,
       minTargetR: traderConfig.MIN_RR, timeStopBars: traderConfig.TIME_STOP_BARS,
       minimumTradesForStats: traderConfig.MIN_TRADES_FOR_STATS, timeframe: '15m' };
   });
@@ -54,9 +55,15 @@ export async function backtestRoutes(app: FastifyInstance) {
     }
     if (await isMarketAccessBlocked(parsed.data.symbol)) return reply.code(403).send({ error: 'Market access is disabled by an administrator.' });
     try {
+      const costs = resolveExecutionCostRates(parsed.data.symbol);
+      const requestWithCosts = {
+        ...parsed.data,
+        feeRate: parsed.data.feeRate ?? costs.feeRatePerSide,
+        slippageRate: parsed.data.slippageRate ?? costs.slippageRatePerSide,
+      };
       const { data, error } = await getSupabaseClient().rpc('enqueue_backtest_run', {
         p_user_id: request.authenticatedUserId!,
-        p_request: parsed.data,
+        p_request: requestWithCosts,
       });
       if (error?.code === '54000') return reply.code(429).send({ error: 'You already have the maximum number of active backtests.' });
       if (error || typeof data !== 'string') {
