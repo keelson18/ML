@@ -16,7 +16,7 @@ import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
 import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
 import type { Timeframe } from "../../../src/lib/types.ts";
 import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, groupedPredictionMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
-import { calibratedExpectedMove, calibrateExpectedReturns, compareMulticlassWithBaseline, majorityClassPrediction, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
+import { calibratedExpectedMove, calibrateExpectedReturns, compareMulticlassWithBaseline, evaluateDirectionalNetReturns, majorityClassPrediction, purgedChronologicalSplit, type ExecutionCostAssumptions, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
 import { evaluateModelApproval } from "../../../shared/ml-approval.ts";
 
 function corsHeaders(origin: string | undefined): Record<string, string> {
@@ -204,6 +204,8 @@ interface ModelMetrics {
   brierScore?: number;
   logLoss?: number;
   regimeMetrics?: Record<string, { samples: number; accuracy: number; macroF1: number; balancedAccuracy: number; brierScore: number; logLoss: number }>;
+  expectedNetReturnPct?: number | null;
+  expectedNetReturnSamples?: number;
 }
 
 interface StoredModelArtifact {
@@ -580,6 +582,8 @@ Deno.serve(async (req: Request) => {
         brierScore: artifactTestMetrics?.brierScore,
         logLoss: artifactTestMetrics?.logLoss,
         regimeMetrics: artifactTestMetrics?.regimeMetrics,
+        expectedNetReturnPct: artifactTestMetrics?.expectedNetReturnPct,
+        expectedNetReturnSamples: artifactTestMetrics?.expectedNetReturnSamples,
         trainAccuracy: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).accuracy,
         trainF1: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).f1,
         trainSamples: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).samples,
@@ -785,7 +789,7 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: 'Unauthorized' }, 401, headers);
       }
       if (!(await checkRate(supabase, 'retrain', 2))) return jsonResponse({ error: 'Rate limit exceeded' }, 429, headers);
-      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown }>(req, MAX_ML_REQUEST_BYTES);
+      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown; executionCosts?: unknown }>(req, MAX_ML_REQUEST_BYTES);
       if (!parsedRequest.ok) return jsonResponse({ error: parsedRequest.status === 413 ? 'Request body is too large.' : 'A valid JSON request body is required.' }, parsedRequest.status, headers);
       if (!parsedRequest.value || typeof parsedRequest.value !== 'object' || Array.isArray(parsedRequest.value)) {
         return jsonResponse({ error: 'A valid JSON object is required.' }, 400, headers);
@@ -800,7 +804,21 @@ Deno.serve(async (req: Request) => {
       // This endpoint is authorized by the dedicated x-api-key. The Authorization
       // bearer is only the Supabase gateway JWT (often the anon key), not a user token.
       // Pass no user token so fetchCandles uses the protected backend maintenance route.
-      const result = await retrainInternal(supabase, pair, timeframe, undefined);
+      let executionCosts: ExecutionCostAssumptions | undefined;
+      if (requestBody.executionCosts !== undefined) {
+        const suppliedCosts = requestBody.executionCosts && typeof requestBody.executionCosts === 'object' && !Array.isArray(requestBody.executionCosts)
+          ? requestBody.executionCosts as Record<string, unknown> : null;
+        const values = suppliedCosts ? [suppliedCosts.feeRatePerSide, suppliedCosts.spreadRateRoundTrip, suppliedCosts.slippageRatePerSide] : [];
+        if (!suppliedCosts || values.some((value) => typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value >= 1)) {
+          return jsonResponse({ error: 'Execution costs must include valid per-side fee/slippage and full round-trip spread fractions.' }, 400, headers);
+        }
+        executionCosts = {
+          feeRatePerSide: suppliedCosts.feeRatePerSide as number,
+          spreadRateRoundTrip: suppliedCosts.spreadRateRoundTrip as number,
+          slippageRatePerSide: suppliedCosts.slippageRatePerSide as number,
+        };
+      }
+      const result = await retrainInternal(supabase, pair, timeframe, undefined, executionCosts);
       return jsonResponse(result, 200, headers);
     }
 
@@ -841,6 +859,8 @@ interface ModelMetrics {
   brierScore?: number;
   logLoss?: number;
   regimeMetrics?: Record<string, { samples: number; accuracy: number; macroF1: number; balancedAccuracy: number; brierScore: number; logLoss: number }>;
+  expectedNetReturnPct?: number | null;
+  expectedNetReturnSamples?: number;
 }
 
 function regimeGroupForFeatures(features: number[], featureNames: string[]): string {
@@ -854,7 +874,7 @@ function regimeGroupForFeatures(features: number[], featureNames: string[]): str
   return `${trend}:${volatility}`;
 }
 
-async function retrainInternal(supabase: SupabaseClient, symbol: string, timeframe: string, accessToken?: string): Promise<{ ok: boolean; metrics: ModelMetrics; version: string }> {
+async function retrainInternal(supabase: SupabaseClient, symbol: string, timeframe: string, accessToken?: string, executionCosts?: ExecutionCostAssumptions): Promise<{ ok: boolean; metrics: ModelMetrics; version: string }> {
   const featureDataset = await fetchFeatureDataset(symbol, timeframe, 1000, accessToken ?? '');
   const { candles, higherCandles, provider, quoteCurrency, sourceInstrument, featureDatasetId } = featureDataset;
   const { features, labels, sampleIndices, forwardReturns, featureNames, valid } = computeFeatures(candles, timeframe, higherCandles);
@@ -908,7 +928,12 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
   const majorityClass = majorityClassPrediction(training.y);
   const majorityBaselinePredictions = test.y.map(() => majorityClass);
   const majorityBaselineComparison = compareMulticlassWithBaseline(testPredictions, majorityBaselinePredictions, test.y, 100, 20);
-  const noEdge = !comparison.beatsBaseline || !majorityBaselineComparison.beatsBaseline;
+  const netReturnEvaluation = executionCosts
+    ? evaluateDirectionalNetReturns(testPredictions, testRows.map((row) => forwardReturns[row]!), executionCosts)
+    : { expectedNetReturnPct: null, samples: 0, roundTripCostRate: null };
+  const costEdgeFailed = Boolean(executionCosts && (netReturnEvaluation.expectedNetReturnPct === null
+    || netReturnEvaluation.expectedNetReturnPct <= 0 || netReturnEvaluation.samples < 30));
+  const noEdge = !comparison.beatsBaseline || !majorityBaselineComparison.beatsBaseline || costEdgeFailed;
   const trainedAt = new Date().toISOString();
   const version = `${trainedAt.replace(/[-:.TZ]/g, '')}-${crypto.randomUUID()}`;
   const persistedTestMetrics = {
@@ -928,6 +953,8 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     baselineComparison: comparison,
     majorityBaselineComparison,
     regimeMetrics,
+    expectedNetReturnPct: netReturnEvaluation.expectedNetReturnPct === null ? null : Number(netReturnEvaluation.expectedNetReturnPct.toFixed(6)),
+    expectedNetReturnSamples: netReturnEvaluation.samples,
   };
 
   const modelState: ModelState = {
@@ -947,6 +974,8 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
       brierScore: Number(testProbabilityMetrics.brierScore.toFixed(6)),
       logLoss: Number(testProbabilityMetrics.logLoss.toFixed(6)),
       regimeMetrics,
+      expectedNetReturnPct: netReturnEvaluation.expectedNetReturnPct === null ? null : Number(netReturnEvaluation.expectedNetReturnPct.toFixed(6)),
+      expectedNetReturnSamples: netReturnEvaluation.samples,
     },
     trainedAt,
     dataRange: { start: candles[0].time, end: candles[candles.length - 1].time },
@@ -986,10 +1015,12 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     calibration_nll_after: probabilityCalibration.nllAfter,
     calibration_start: candles[validationRows[0] === undefined ? 0 : sampleIndices[validationRows[0]]]?.time ?? null,
     calibration_end: candles[sampleIndices[validationRows.at(-1) ?? 0]]?.time ?? null,
-    cost_assumptions: { spread: null, fee: null, slippage: null, status: 'unavailable' },
+    cost_assumptions: executionCosts
+      ? { spread: executionCosts.spreadRateRoundTrip, fee: executionCosts.feeRatePerSide, slippage: executionCosts.slippageRatePerSide, status: 'verified' }
+      : { spread: null, fee: null, slippage: null, status: 'unavailable' },
     prediction_horizon: PRED_HORIZON,
     minimum_move_atr: labelAtrMultiple(),
-    training_parameters: { epochs: TRAINING_EPOCHS, learningRate: TRAINING_LEARNING_RATE, trainFraction: 0.7, validationFraction: 0.15, testFraction: 0.15, regimeWeighting: 'inverse-frequency-per-regime-v1' },
+    training_parameters: { epochs: TRAINING_EPOCHS, learningRate: TRAINING_LEARNING_RATE, trainFraction: 0.7, validationFraction: 0.15, testFraction: 0.15, regimeWeighting: 'inverse-frequency-per-regime-v1', costAwareHoldout: Boolean(executionCosts) },
     dataset_id: featureDatasetId,
     provider,
     source_instrument: sourceInstrument,
@@ -1022,7 +1053,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
   if (!activeModel || activeModel.approvalState !== 'approved' || activeModel.metrics.noEdge) {
     modelStates.set(modelKey(symbol, timeframe), modelState);
   }
-  console.log(`[ml] retrained on ${symbol} ${timeframe}: test_acc=${testMetrics.accuracy.toFixed(3)} test_macro_f1=${testMetrics.macroF1.toFixed(3)} momentum_acc=${baselineAccuracy.toFixed(3)} baseline_discordant=${comparison.discordantPairs} baseline_lcb=${comparison.modelWinsLowerBound.toFixed(3)} no_edge=${noEdge} test_samples=${testMetrics.samples} regime_slices=${Object.keys(regimeMetrics).length}`);
+  console.log(`[ml] retrained on ${symbol} ${timeframe}: test_acc=${testMetrics.accuracy.toFixed(3)} test_macro_f1=${testMetrics.macroF1.toFixed(3)} momentum_acc=${baselineAccuracy.toFixed(3)} baseline_discordant=${comparison.discordantPairs} baseline_lcb=${comparison.modelWinsLowerBound.toFixed(3)} no_edge=${noEdge} test_samples=${testMetrics.samples} net_return_pct=${netReturnEvaluation.expectedNetReturnPct ?? 'unavailable'} net_return_samples=${netReturnEvaluation.samples} regime_slices=${Object.keys(regimeMetrics).length}`);
   return { ok: true, metrics: modelState.metrics, version };
 }
 
