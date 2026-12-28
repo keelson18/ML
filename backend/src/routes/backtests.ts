@@ -11,8 +11,8 @@ import { resolveExecutionCostRates, traderConfig } from '../trader/config';
 const createRunSchema = z.object({
   strategy: z.literal('trend-pullback'), symbol: z.string().regex(/^[A-Z0-9/._-]{3,20}$/),
   timeframe: z.literal('15m'), start: z.string().datetime({ offset: true }), end: z.string().datetime({ offset: true }),
-  feeRate: z.number().min(0).max(0.05).optional(),
-  slippageRate: z.number().min(0).max(0.05).optional(),
+  feeRate: z.number().min(0).max(1).optional(),
+  slippageRate: z.number().min(0).max(1).optional(),
   initialEquity: z.number().min(100).max(100_000_000).default(traderConfig.TRADER_STARTING_EQUITY),
   riskPercent: z.number().min(0.01).max(5).default(traderConfig.RISK_PER_TRADE_PCT),
   stopAtrMultiple: z.number().min(0.25).max(5).default(1),

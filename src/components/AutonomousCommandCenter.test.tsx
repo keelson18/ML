@@ -57,6 +57,10 @@ describe('AutonomousCommandCenter authoritative decision display', () => {
     };
     const decision = {
       decision: 'NO_TRADE', marketBias: 'neutral', confidence: 0.2, confidencePct: 20,
+      opportunity: { direction: 'BUY', status: 'WATCHING', entryZone: { low: 99, high: 101 }, entry: 101,
+        trigger: { kind: 'close_above_level', level: 102 }, triggerConfirmed: false, thesisInvalidation: 98,
+        protectiveStop: 97.5, targets: [{ price: 105 }, { price: 109 }], grossRiskReward: 2,
+        blockers: ['Wait for a closed candle to confirm the entry trigger.'] },
       confidenceBreakdown: { factors: [], contradictionPenalty: 0, riskBlocked: false, dataQualityBlocked: false, contradictionBlocked: false },
       strategy: 'Trend pullback', supportingEvidence: [], contradictions: [], engineVersions: { 'master-decision': '1.1.0' },
       reasoning: 'Trigger candle did not close.', explanation: 'Trigger candle did not close.', timestamp: new Date().toISOString(),
@@ -74,6 +78,12 @@ describe('AutonomousCommandCenter authoritative decision display', () => {
     } as BackendDecision;
     const html = markup({ decision, hasCandles: true });
     expect(html).toContain('NO_TRADE');
+    expect(html).toContain('Detected opportunity');
+    expect(html).toContain('WATCHING');
+    expect(html).toContain('Protective stop');
+    expect(html).toContain('Entry reference');
+    expect(html).toContain('Thesis invalidation');
+    expect(html).toContain('Wait for a closed candle to confirm the entry trigger.');
     expect(html).toContain('Trigger candle did not close.');
     expect(html).not.toContain('Local strategy context');
   });
