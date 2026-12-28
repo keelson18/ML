@@ -31,8 +31,10 @@ export function evaluateModelApproval(value: unknown): ModelApprovalCheck {
     blockers.push('Verified instrument-specific spread, commission and slippage evidence is missing.');
   }
   if (typeof testMetrics.expectedNetReturnPct !== 'number'
-    || !Number.isFinite(testMetrics.expectedNetReturnPct) || testMetrics.expectedNetReturnPct <= 0) {
-    blockers.push('Held-out expected net return after execution costs must be positive.');
+    || !Number.isFinite(testMetrics.expectedNetReturnPct) || testMetrics.expectedNetReturnPct <= 0
+    || typeof testMetrics.expectedNetReturnSamples !== 'number' || !Number.isInteger(testMetrics.expectedNetReturnSamples)
+    || testMetrics.expectedNetReturnSamples < 30) {
+    blockers.push('Held-out expected net return after execution costs must be positive across at least 30 actionable test predictions.');
   }
   return { approved: blockers.length === 0, blockers };
 }
