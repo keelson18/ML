@@ -36,6 +36,7 @@ export interface HistoricalBacktestResult {
   maxDrawdownPct: number;
   roundTripCostPct: number;
   byRegime: Record<string, BacktestBucket>;
+  byDirection: Record<'BUY' | 'SELL', BacktestBucket>;
 }
 
 /**
@@ -76,6 +77,9 @@ export function runHistoricalBacktest(input: HistoricalBacktestInput): Historica
   let grossLosses = 0;
   const tradeReturns: number[] = [];
   const buckets = new Map<string, { returns: number[]; wins: number; losses: number }>();
+  const directionBuckets = new Map<'BUY' | 'SELL', { returns: number[]; wins: number; losses: number }>([
+    ['BUY', { returns: [], wins: 0, losses: 0 }], ['SELL', { returns: [], wins: 0, losses: 0 }],
+  ]);
   for (let index = 0; index < predictions.length;) {
     const prediction = predictions[index]!;
     if (prediction === 1) { index += 1; continue; }
@@ -90,6 +94,10 @@ export function runHistoricalBacktest(input: HistoricalBacktestInput): Historica
     bucket.returns.push(netReturn);
     if (netReturn > 0) bucket.wins += 1; else bucket.losses += 1;
     buckets.set(regime, bucket);
+    const direction = prediction === 2 ? 'BUY' : 'SELL';
+    const directionBucket = directionBuckets.get(direction)!;
+    directionBucket.returns.push(netReturn);
+    if (netReturn > 0) directionBucket.wins += 1; else directionBucket.losses += 1;
     equity *= 1 + netReturn;
     peak = Math.max(peak, equity);
     maxDrawdown = Math.max(maxDrawdown, (peak - equity) / peak);
@@ -112,6 +120,16 @@ export function runHistoricalBacktest(input: HistoricalBacktestInput): Historica
       winRatePct: bucket.wins / bucket.returns.length * 100,
     };
   }
+  const byDirection = {} as Record<'BUY' | 'SELL', BacktestBucket>;
+  for (const [name, bucket] of directionBuckets) {
+    const sum = bucket.returns.reduce((acc, value) => acc + value, 0);
+    byDirection[name] = {
+      trades: bucket.returns.length, wins: bucket.wins, losses: bucket.losses,
+      netReturnPct: bucket.returns.reduce((acc, value) => acc * (1 + value), 1) * 100 - 100,
+      averageNetReturnPct: bucket.returns.length ? sum / bucket.returns.length * 100 : 0,
+      winRatePct: bucket.returns.length ? bucket.wins / bucket.returns.length * 100 : 0,
+    };
+  }
   return {
     trades: tradeReturns.length, buyTrades, sellTrades, skippedSignalsWhileInPosition,
     wins, losses, winRatePct: tradeReturns.length ? wins / tradeReturns.length * 100 : 0,
@@ -120,6 +138,6 @@ export function runHistoricalBacktest(input: HistoricalBacktestInput): Historica
     profitFactor: grossLosses > 0 ? grossWins / grossLosses : grossWins > 0 ? null : 0,
     maxDrawdownPct: maxDrawdown * 100,
     roundTripCostPct: roundTripCost * 100,
-    byRegime,
+    byRegime, byDirection,
   };
 }
