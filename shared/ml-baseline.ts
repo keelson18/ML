@@ -142,6 +142,38 @@ export function calibratedExpectedMove(probability: number, buckets: ReturnCalib
   return bucket?.expectedReturnPct ?? null;
 }
 
+export interface ExecutionCostAssumptions {
+  feeRatePerSide: number;
+  spreadRateRoundTrip: number;
+  slippageRatePerSide: number;
+}
+
+export function evaluateDirectionalNetReturns(
+  predictions: number[],
+  forwardReturns: number[],
+  costs: ExecutionCostAssumptions,
+): { expectedNetReturnPct: number | null; samples: number; roundTripCostRate: number } {
+  if (predictions.length !== forwardReturns.length) throw new Error('Predictions and forward returns must have the same length.');
+  const rates = [costs.feeRatePerSide, costs.spreadRateRoundTrip, costs.slippageRatePerSide];
+  if (rates.some((rate) => !Number.isFinite(rate) || rate < 0 || rate >= 1)) {
+    throw new Error('Execution cost rates must be finite fractions in [0, 1).');
+  }
+  if (predictions.some((prediction) => !Number.isInteger(prediction) || prediction < 0 || prediction > 2)
+    || forwardReturns.some((value) => !Number.isFinite(value))) {
+    throw new Error('Directional return evaluation requires valid class IDs and finite forward returns.');
+  }
+  const roundTripCostRate = costs.feeRatePerSide * 2 + costs.spreadRateRoundTrip + costs.slippageRatePerSide * 2;
+  const netReturnsPct = predictions.flatMap((prediction, index) => prediction === 1 ? []
+    : [((prediction === 2 ? forwardReturns[index]! : -forwardReturns[index]!) - roundTripCostRate) * 100]);
+  return {
+    expectedNetReturnPct: netReturnsPct.length
+      ? netReturnsPct.reduce((sum, value) => sum + value, 0) / netReturnsPct.length
+      : null,
+    samples: netReturnsPct.length,
+    roundTripCostRate,
+  };
+}
+
 /** Majority-class benchmark learned only from the training partition. */
 export function majorityClassPrediction(trainingLabels: number[]): 0 | 1 | 2 {
   if (!trainingLabels.length || trainingLabels.some((label) => !Number.isInteger(label) || label < 0 || label > 2)) {
