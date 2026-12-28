@@ -529,6 +529,7 @@ Deno.serve(async (req: Request) => {
         : Array.from(modelStates.values()).filter((model) => Date.now() - model.loadedAt < MODEL_CACHE_TTL_MS).at(-1);
       const modelState = cachedModelState && Date.now() - cachedModelState.loadedAt < MODEL_CACHE_TTL_MS ? cachedModelState : undefined;
       let artifact: Record<string, unknown> | null = null;
+      let artifactIsDeployed = false;
       if (!modelState) {
         const selectArtifact = () => supabase.from('ml_model_artifacts')
           .select('symbol,timeframe,version,trained_at,data_start,data_end,dataset_id,training_metrics,test_metrics,momentum_baseline_accuracy,no_edge,prediction_schema_version,class_counts,model_family,approval_state,feature_schema_version,calibrated,cost_assumptions')
@@ -537,17 +538,31 @@ Deno.serve(async (req: Request) => {
         const applyArtifactScope = (query: ReturnType<typeof selectArtifact>) => pair && timeframe
           ? query.eq('symbol', pair).eq('timeframe', timeframe).eq('feature_schema_version', featureSchemaForTimeframe(timeframe))
           : query;
-        const { data: approvedArtifact, error: approvedError } = await applyArtifactScope(selectArtifact())
-          .eq('approval_state', 'approved').eq('calibrated', true).eq('no_edge', false)
-          .order('trained_at', { ascending: false }).limit(1).maybeSingle();
-        if (approvedError) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
-        if (approvedArtifact) {
-          artifact = approvedArtifact as Record<string, unknown>;
-        } else {
-          const { data, error } = await applyArtifactScope(selectArtifact()).in('approval_state', ['candidate', 'no_edge'])
+        if (pair && timeframe) {
+          const { data: deployment, error: deploymentError } = await supabase.from('ml_model_deployment_events')
+            .select('model_version').eq('symbol', pair).eq('timeframe', timeframe)
+            .order('created_at', { ascending: false }).limit(1).maybeSingle();
+          if (deploymentError) return jsonResponse({ error: 'Model deployment status is temporarily unavailable.' }, 503, headers);
+          if (typeof deployment?.model_version === 'string') {
+            const { data, error } = await applyArtifactScope(selectArtifact()).eq('version', deployment.model_version).maybeSingle();
+            if (error || !data) return jsonResponse({ error: 'The active model deployment is unavailable.' }, 503, headers);
+            artifact = data as Record<string, unknown>;
+            artifactIsDeployed = true;
+          }
+        }
+        if (!artifact) {
+          const { data: approvedArtifact, error: approvedError } = await applyArtifactScope(selectArtifact())
+            .eq('approval_state', 'approved').eq('calibrated', true).eq('no_edge', false)
             .order('trained_at', { ascending: false }).limit(1).maybeSingle();
-          if (error) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
-          artifact = data as Record<string, unknown> | null;
+          if (approvedError) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
+          if (approvedArtifact) {
+            artifact = approvedArtifact as Record<string, unknown>;
+          } else {
+            const { data, error } = await applyArtifactScope(selectArtifact()).in('approval_state', ['candidate', 'no_edge'])
+              .order('trained_at', { ascending: false }).limit(1).maybeSingle();
+            if (error) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
+            artifact = data as Record<string, unknown> | null;
+          }
         }
       }
       const artifactTestMetrics = artifact?.test_metrics && typeof artifact.test_metrics === 'object'
@@ -576,7 +591,8 @@ Deno.serve(async (req: Request) => {
       const noEdge = modelState?.metrics.noEdge ?? (artifact ? artifact.no_edge !== false || !artifactHasBothBenchmarks : undefined);
       const approved = modelState
         ? modelState.approvalState === 'approved' && modelState.calibrated && !modelState.metrics.noEdge
-        : artifact?.approval_state === 'approved' && artifact.calibrated === true && !noEdge && artifactHasVerifiedApproval;
+        : (artifactIsDeployed || artifact?.approval_state === 'approved')
+          && artifact?.calibrated === true && !noEdge && artifactHasVerifiedApproval;
       return jsonResponse({
         trained: Boolean(modelState || artifact),
         version: modelState?.version ?? artifact?.version ?? 'untrained',
