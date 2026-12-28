@@ -1,6 +1,6 @@
 import { computeMlFeatures, computeRsi, ML_FEATURE_NAMES, type MlCandle } from './ml-features.ts';
 
-export const MTF_FEATURE_SCHEMA_V1 = 'ohlcv-mtf-compact-v1' as const;
+export const MTF_FEATURE_SCHEMA_V1 = 'ohlcv-regime-mtf-compact-v2' as const;
 const TIMEFRAME_SECONDS: Record<string, number> = {
   '15m': 900, '30m': 1_800, '1h': 3_600, '4h': 14_400, '1d': 86_400,
 };
