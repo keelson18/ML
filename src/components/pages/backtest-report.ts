@@ -71,8 +71,8 @@ export function buildBacktestReport(result: BacktestResult, request: BacktestReq
   const buyHoldValues = equity.map((point) => point.buyHold);
   const wins = completed.filter((trade) => trade.pnlAfterCosts > 0);
   const losses = completed.filter((trade) => trade.pnlAfterCosts < 0);
-  const grossProfit = completed.reduce((sum, trade) => sum + Math.max(0, trade.pnlAfterCosts + trade.fees + trade.slippage + (trade.spread ?? 0) + (trade.spread ?? 0)), 0);
-  const grossLoss = completed.reduce((sum, trade) => sum + Math.max(0, -(trade.pnlAfterCosts + trade.fees + trade.slippage)), 0);
+  const grossProfit = completed.reduce((sum, trade) => sum + Math.max(0, trade.pnlAfterCosts + trade.fees + trade.slippage + (trade.spread ?? 0)), 0);
+  const grossLoss = completed.reduce((sum, trade) => sum + Math.max(0, -(trade.pnlAfterCosts + trade.fees + trade.slippage + (trade.spread ?? 0))), 0);
   const maxDrawdown = drawdown(equityValues); const maxDrawdownCash = drawdownCash(equityValues);
   const positionsAt = (time: number) => completed.some((trade) => trade.entryTime < time && time <= trade.exitTime)
     || result.openPositions.some((item) => Date.parse(item.position.openedAt) / 1000 < time);
