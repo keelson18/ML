@@ -496,11 +496,14 @@ Deno.serve(async (req: Request) => {
       let artifact: Record<string, unknown> | null = null;
       if (!modelState) {
         let query = supabase.from('ml_model_artifacts')
-          .select('symbol,timeframe,version,trained_at,data_start,data_end,dataset_id,training_metrics,test_metrics,momentum_baseline_accuracy,no_edge,prediction_schema_version,class_counts,model_family,approval_state')
+          .select('symbol,timeframe,version,trained_at,data_start,data_end,dataset_id,training_metrics,test_metrics,momentum_baseline_accuracy,no_edge,prediction_schema_version,class_counts,model_family,approval_state,feature_schema_version')
           .eq('algorithm', 'softmax-regression-v2').eq('prediction_schema_version', PREDICTION_SCHEMA_VERSION)
-          .eq('model_family', 'softmax-regression-v2').eq('feature_schema_version', pair && timeframe ? featureSchemaForTimeframe(timeframe) : FEATURE_SCHEMA_OHLCV_V1)
-          .eq('prediction_horizon', PRED_HORIZON).order('trained_at', { ascending: false }).limit(1);
-        if (pair && timeframe) query = query.eq('symbol', pair).eq('timeframe', timeframe);
+          .eq('model_family', 'softmax-regression-v2').eq('prediction_horizon', PRED_HORIZON);
+        if (pair && timeframe) {
+          query = query.eq('symbol', pair).eq('timeframe', timeframe)
+            .eq('feature_schema_version', featureSchemaForTimeframe(timeframe));
+        }
+        query = query.order('trained_at', { ascending: false }).limit(1);
         const { data, error } = await query.maybeSingle();
         if (error) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
         artifact = data as Record<string, unknown> | null;
