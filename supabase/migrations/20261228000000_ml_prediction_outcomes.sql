@@ -105,3 +105,35 @@ REVOKE ALL ON public.ml_prediction_observations FROM PUBLIC, anon, authenticated
 REVOKE ALL ON public.ml_prediction_outcomes FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.ml_prediction_observations TO service_role;
 GRANT SELECT, INSERT ON public.ml_prediction_outcomes TO service_role;
+
+-- Read-only rollup for server-side model monitoring and future promotion gates.
+CREATE OR REPLACE VIEW public.ml_model_prediction_performance
+WITH (security_invoker = true)
+AS
+SELECT
+  observation.model_version,
+  observation.symbol,
+  observation.timeframe,
+  count(*)::bigint AS prediction_count,
+  count(*) FILTER (WHERE observation.status = 'pending')::bigint AS pending_count,
+  count(*) FILTER (WHERE observation.status = 'evaluated')::bigint AS evaluated_count,
+  count(*) FILTER (WHERE observation.status = 'missed_data')::bigint AS missed_data_count,
+  avg(outcome.class_correct::integer::double precision)
+    FILTER (WHERE outcome.evaluation_status = 'evaluated') AS class_accuracy,
+  avg(outcome.brier_score)
+    FILTER (WHERE outcome.evaluation_status = 'evaluated') AS mean_brier_score,
+  count(*) FILTER (WHERE outcome.error_category = 'bullish_direction_error')::bigint AS bullish_direction_errors,
+  count(*) FILTER (WHERE outcome.error_category = 'bearish_direction_error')::bigint AS bearish_direction_errors,
+  count(*) FILTER (WHERE outcome.error_category = 'false_bullish_signal')::bigint AS false_bullish_signals,
+  count(*) FILTER (WHERE outcome.error_category = 'false_bearish_signal')::bigint AS false_bearish_signals,
+  count(*) FILTER (WHERE outcome.error_category = 'missed_bullish_move')::bigint AS missed_bullish_moves,
+  count(*) FILTER (WHERE outcome.error_category = 'missed_bearish_move')::bigint AS missed_bearish_moves,
+  max(outcome.evaluated_at) AS last_outcome_at
+FROM public.ml_prediction_observations AS observation
+LEFT JOIN public.ml_prediction_outcomes AS outcome
+  ON outcome.prediction_id = observation.id
+GROUP BY observation.model_version, observation.symbol, observation.timeframe;
+
+REVOKE ALL ON public.ml_model_prediction_performance FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.ml_model_prediction_performance TO service_role;
+
