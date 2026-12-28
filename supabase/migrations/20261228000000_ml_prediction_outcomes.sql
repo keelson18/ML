@@ -21,7 +21,25 @@ CREATE TABLE IF NOT EXISTS public.ml_prediction_observations (
     AND (probabilities->>'no_trade')::numeric BETWEEN 0 AND 1
     AND abs((probabilities->>'buy')::numeric + (probabilities->>'sell')::numeric + (probabilities->>'no_trade')::numeric - 1) <= 0.01
   ),
-  feature_snapshot jsonb NOT NULL CHECK (jsonb_typeof(feature_snapshot) = 'object'),
+  feature_snapshot jsonb NOT NULL CHECK (
+    jsonb_typeof(feature_snapshot) = 'object'
+    AND jsonb_object_length(feature_snapshot) = 14
+    AND feature_snapshot ?& ARRAY['return1', 'return3', 'return5', 'return10', 'return20', 'rsi14', 'macd', 'macdSignal', 'sma20Distance', 'sma50Distance', 'sma200Distance', 'bollingerWidth', 'volumeChange', 'atr14Pct']
+    AND jsonb_typeof(feature_snapshot->'return1') = 'number'
+    AND jsonb_typeof(feature_snapshot->'return3') = 'number'
+    AND jsonb_typeof(feature_snapshot->'return5') = 'number'
+    AND jsonb_typeof(feature_snapshot->'return10') = 'number'
+    AND jsonb_typeof(feature_snapshot->'return20') = 'number'
+    AND jsonb_typeof(feature_snapshot->'rsi14') = 'number'
+    AND jsonb_typeof(feature_snapshot->'macd') = 'number'
+    AND jsonb_typeof(feature_snapshot->'macdSignal') = 'number'
+    AND jsonb_typeof(feature_snapshot->'sma20Distance') = 'number'
+    AND jsonb_typeof(feature_snapshot->'sma50Distance') = 'number'
+    AND jsonb_typeof(feature_snapshot->'sma200Distance') = 'number'
+    AND jsonb_typeof(feature_snapshot->'bollingerWidth') = 'number'
+    AND jsonb_typeof(feature_snapshot->'volumeChange') = 'number'
+    AND jsonb_typeof(feature_snapshot->'atr14Pct') = 'number'
+  ),
   schema_version text NOT NULL CHECK (schema_version = 'prediction-v2'),
   feature_schema_version text NOT NULL CHECK (feature_schema_version = 'ohlcv-indicators-14-v1'),
   model_version text NOT NULL CHECK (length(model_version) BETWEEN 1 AND 200),
