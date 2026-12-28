@@ -15,7 +15,7 @@ import { fingerprintFeatureDataset } from "../../../shared/ml-feature-dataset.ts
 import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
 import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
 import type { Timeframe } from "../../../src/lib/types.ts";
-import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
+import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, trainSoftmax, majorityClassPrediction } from "../../../shared/ml-multiclass.ts";
 import { calibratedExpectedMove, calibrateExpectedReturns, compareMulticlassWithBaseline, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
 
 function corsHeaders(origin: string | undefined): Record<string, string> {
@@ -195,6 +195,7 @@ interface ModelMetrics {
   momentumBaselineAccuracy: number;
   noEdge: boolean;
   baselineComparison: PairedBaselineComparison;
+  majorityBaselineComparison: PairedBaselineComparison;
   brierScore?: number;
   logLoss?: number;
 }
@@ -285,7 +286,7 @@ function storedCalibration(value: unknown): ReturnCalibrationBucket[] | undefine
   return valid ? value as ReturnCalibrationBucket[] : undefined;
 }
 
-function hasVerifiedApprovalEvidence(row: StoredModelArtifact, baselineComparison: PairedBaselineComparison | undefined): boolean {
+function hasVerifiedApprovalEvidence(row: StoredModelArtifact, baselineComparison: PairedBaselineComparison | undefined, majorityBaselineComparison: PairedBaselineComparison | undefined): boolean {
   const costs = row.cost_assumptions && typeof row.cost_assumptions === 'object'
     ? row.cost_assumptions as Record<string, unknown> : null;
   const netReturn = (row.test_metrics as Record<string, unknown> | null)?.expectedNetReturnPct;
@@ -295,7 +296,7 @@ function hasVerifiedApprovalEvidence(row: StoredModelArtifact, baselineCompariso
       return typeof value === 'number' && Number.isFinite(value) && value >= 0;
     }));
   return row.calibrated === true && row.no_edge === false && baselineComparison?.beatsBaseline === true
-    && validCosts && typeof netReturn === 'number' && Number.isFinite(netReturn) && netReturn > 0;
+    && majorityBaselineComparison?.beatsBaseline === true && validCosts && typeof netReturn === 'number' && Number.isFinite(netReturn) && netReturn > 0;
 }
 
 async function loadPersistedModel(supabase: SupabaseClient, pair: string, timeframe: string): Promise<ModelState | undefined> {
@@ -332,6 +333,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   const train = storedMetrics(row.training_metrics);
   const test = storedMetrics(row.test_metrics);
   const baselineComparison = storedBaselineComparison((row.test_metrics as Record<string, unknown> | null)?.baselineComparison);
+  const majorityBaselineComparison = storedBaselineComparison((row.test_metrics as Record<string, unknown> | null)?.majorityBaselineComparison);
   const calibration = storedCalibration(row.return_calibration);
   const baseline = Number(row.momentum_baseline_accuracy);
   const dataStart = Number(row.data_start);
@@ -343,20 +345,20 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     || Number(row.prediction_horizon) !== PRED_HORIZON || typeof row.version !== 'string'
     || !weights || !bias || !mean || !std || mean.length !== featureNames.length || mean.length !== std.length
     || std.some((value) => value <= 0)
-    || !train || !test || !baselineComparison || !Number.isFinite(baseline) || baseline < 0 || baseline > 1
+    || !train || !test || !baselineComparison || !majorityBaselineComparison || !Number.isFinite(baseline) || baseline < 0 || baseline > 1
     || typeof row.no_edge !== 'boolean' || !calibration
     || typeof row.approval_state !== 'string' || !['candidate', 'approved', 'rejected', 'no_edge'].includes(row.approval_state)
     || typeof row.calibrated !== 'boolean'
     || typeof row.probability_temperature !== 'number' || !Number.isFinite(row.probability_temperature) || row.probability_temperature <= 0
     || (row.calibrated && (typeof row.calibration_method !== 'string' || row.calibration_method.length === 0 || typeof row.calibration_sample_count !== 'number' || row.calibration_sample_count < 100))
-    || (row.approval_state === 'approved' && !hasVerifiedApprovalEvidence(row, baselineComparison))
+    || (row.approval_state === 'approved' && !hasVerifiedApprovalEvidence(row, baselineComparison, majorityBaselineComparison))
     || !trainingDatasetId
     || !Number.isFinite(dataStart) || !Number.isFinite(dataEnd) || dataEnd < dataStart
     || typeof row.trained_at !== 'string') throw new Error('Persisted ML model artifact failed schema validation.');
   const metrics: ModelMetrics = {
     accuracy: test.accuracy, f1: test.f1, samples: test.samples,
     trainAccuracy: train.accuracy, trainF1: train.f1, trainSamples: train.samples,
-    momentumBaselineAccuracy: baseline, noEdge: row.no_edge, baselineComparison,
+    momentumBaselineAccuracy: baseline, noEdge: row.no_edge, baselineComparison, majorityBaselineComparison,
     ...(test.brierScore !== undefined ? { brierScore: test.brierScore } : {}),
     ...(test.logLoss !== undefined ? { logLoss: test.logLoss } : {}),
   };
@@ -532,6 +534,7 @@ Deno.serve(async (req: Request) => {
         momentumBaselineAccuracy: Number(artifact.momentum_baseline_accuracy),
         noEdge: artifact.no_edge,
         baselineComparison: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).baselineComparison,
+        majorityBaselineComparison: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).majorityBaselineComparison,
       } : null);
       const noEdge = modelState?.metrics.noEdge ?? artifact?.no_edge;
       return jsonResponse({
@@ -826,7 +829,10 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
   const baselinePredictions = test.x.map((features) => features[0]! > 0 ? 2 : features[0]! < 0 ? 0 : 1);
   const baselineAccuracy = baselinePredictions.filter((prediction, index) => prediction === test.y[index]).length / testPredictions.length;
   const comparison = compareMulticlassWithBaseline(testPredictions, baselinePredictions, test.y, 100, 20);
-  const noEdge = !comparison.beatsBaseline;
+  const majorityClass = majorityClassPrediction(training.y);
+  const majorityBaselinePredictions = test.y.map(() => majorityClass);
+  const majorityBaselineComparison = compareMulticlassWithBaseline(testPredictions, majorityBaselinePredictions, test.y, 100, 20);
+  const noEdge = !comparison.beatsBaseline || !majorityBaselineComparison.beatsBaseline;
   const trainedAt = new Date().toISOString();
   const version = `${trainedAt.replace(/[-:.TZ]/g, '')}-${crypto.randomUUID()}`;
   const persistedTestMetrics = {
@@ -844,6 +850,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     testStartIndex: split.testBoundary,
     predictionHorizon: PRED_HORIZON,
     baselineComparison: comparison,
+    majorityBaselineComparison,
   };
 
   const modelState: ModelState = {
@@ -859,6 +866,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
       momentumBaselineAccuracy: Number(baselineAccuracy.toFixed(3)),
       noEdge,
       baselineComparison: comparison,
+      majorityBaselineComparison,
       brierScore: Number(testProbabilityMetrics.brierScore.toFixed(6)),
       logLoss: Number(testProbabilityMetrics.logLoss.toFixed(6)),
     },
