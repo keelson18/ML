@@ -11,7 +11,7 @@ import { analyzeMarketStructure } from '../../../src/lib/market-structure';
 import { atr } from '../../../src/lib/indicators';
 import { createTradePlan } from './planner';
 import { candleSeconds } from './candle-math';
-import { traderConfig } from './config';
+import { resolveSpreadRate, traderConfig } from './config';
 import { resolveDecisionAssumptions } from '../engines/decision-assumptions';
 
 type Input = {
@@ -51,22 +51,58 @@ function validCandle(candle: Candle): boolean {
 
 type ClosedEvent = Omit<IStrategyTickResultClosed, 'closeReason'> & { closeReason: IStrategyTickResultClosed['closeReason'] | 'time-stop' };
 
+export function applyHalfSpreadToBacktestPrices(input: {
+  side: 'long' | 'short';
+  entryReferencePrice: number;
+  exitReferencePrice: number;
+  quantity: number;
+  entrySpreadRate: number;
+  exitSpreadRate: number;
+}) {
+  const values = [input.entryReferencePrice, input.exitReferencePrice, input.quantity, input.entrySpreadRate, input.exitSpreadRate];
+  if (!values.every(Number.isFinite) || input.entryReferencePrice <= 0 || input.exitReferencePrice <= 0
+    || input.quantity <= 0 || input.entrySpreadRate < 0 || input.entrySpreadRate >= 1
+    || input.exitSpreadRate < 0 || input.exitSpreadRate >= 1) {
+    throw new Error('Backtest spread adjustment requires positive prices and quantity plus valid spread rates.');
+  }
+  const entryHalf = input.entrySpreadRate / 2;
+  const exitHalf = input.exitSpreadRate / 2;
+  const entryPrice = input.entryReferencePrice * (input.side === 'long' ? 1 + entryHalf : 1 - entryHalf);
+  const exitPrice = input.exitReferencePrice * (input.side === 'long' ? 1 - exitHalf : 1 + exitHalf);
+  return {
+    entryPrice, exitPrice,
+    entrySpread: Math.abs(entryPrice - input.entryReferencePrice) * input.quantity,
+    exitSpread: Math.abs(input.exitReferencePrice - exitPrice) * input.quantity,
+  };
+}
+
 function buildResult(input: Input, closedEvents: Array<{ event: ClosedEvent; signal: IPublicSignalRow }>, opened: Map<string, IPublicSignalRow>, plans: Map<string, ReturnType<typeof createTradePlan>['plan']>, progress: number) {
   const closed = closedEvents.map(({ event, signal }) => {
     const entry = signal.pendingAt / 1000;
     const exit = event.closeTimestamp / 1000;
     const quantity = signal.cost / signal.priceOpen;
-    const riskCash = signal.cost * Math.abs(signal.priceOpen - signal.originalPriceStopLoss) / signal.priceOpen;
-    const pnl = event.pnl.pnlCost;
-    const exitPrice = event.pnl.priceClose;
+    const entrySpreadRate = resolveSpreadRate(input.symbol, signal.priceOpen).spreadRate;
+    const exitSpreadRate = resolveSpreadRate(input.symbol, event.pnl.priceClose).spreadRate;
+    const adjusted = applyHalfSpreadToBacktestPrices({
+      side: signal.position === 'long' ? 'long' : 'short',
+      entryReferencePrice: signal.priceOpen, exitReferencePrice: event.pnl.priceClose, quantity,
+      entrySpreadRate, exitSpreadRate,
+    });
+    const { entryPrice, exitPrice, entrySpread, exitSpread } = adjusted;
+    const spread = entrySpread + exitSpread;
+    const isLong = signal.position === 'long';
+    const pnl = event.pnl.pnlCost - spread;
+    const stopHalfSpread = resolveSpreadRate(input.symbol, signal.originalPriceStopLoss).spreadRate / 2;
+    const adjustedStop = signal.originalPriceStopLoss * (isLong ? 1 - stopHalfSpread : 1 + stopHalfSpread);
+    const riskCash = quantity * Math.abs(entryPrice - adjustedStop);
     const fees = signal.cost * input.feeRate * 2;
     const slippage = signal.cost * input.slippageRate * 2;
     const planId = String(signal.payload?.planId ?? signal.id);
-    const close = { time: exit, price: exitPrice, quantity, fees, slippage, pnlAfterCosts: pnl, reason: event.closeReason };
+    const close = { time: exit, price: exitPrice, quantity, fees, slippage, spread, pnlAfterCosts: pnl, reason: event.closeReason };
     return {
       positionId: signal.id, planId, symbol: input.symbol, entryTime: entry, exitTime: exit,
-      entryPrice: signal.priceOpen, exitPrice, quantity,
-      barsHeld: Math.max(1, Math.ceil((exit - entry) / STRATEGY_INTERVAL_SECONDS)), fees, slippage,
+      entryPrice, exitPrice, quantity,
+      barsHeld: Math.max(1, Math.ceil((exit - entry) / STRATEGY_INTERVAL_SECONDS)), fees, slippage, spread,
       pnlAfterCosts: pnl, rMultipleAfterCosts: riskCash > 0 ? pnl / riskCash : 0,
       maeR: Number.isFinite(signal._fall?.pnlCost) && riskCash > 0 ? signal._fall.pnlCost / riskCash : null,
       mfeR: Number.isFinite(signal._peak?.pnlCost) && riskCash > 0 ? signal._peak.pnlCost / riskCash : null,
@@ -76,9 +112,14 @@ function buildResult(input: Input, closedEvents: Array<{ event: ClosedEvent; sig
 
   const openPositions = [...opened.values()].map((signal) => ({
     position: { id: signal.id, planId: String(signal.payload?.planId ?? signal.id), symbol: input.symbol,
-      side: signal.position, entryPrice: signal.priceOpen, quantity: signal.cost / signal.priceOpen,
+      side: signal.position, entryPrice: signal.priceOpen * (signal.position === 'long'
+        ? 1 + resolveSpreadRate(input.symbol, signal.priceOpen).spreadRate / 2
+        : 1 - resolveSpreadRate(input.symbol, signal.priceOpen).spreadRate / 2), quantity: signal.cost / signal.priceOpen,
       stopLoss: signal.priceStopLoss, takeProfit: signal.priceTakeProfit,
       entryFee: signal.cost * input.feeRate, entrySlippage: signal.cost * input.slippageRate,
+      entrySpread: Math.abs(signal.cost / signal.priceOpen * (signal.priceOpen * (signal.position === 'long'
+        ? 1 + resolveSpreadRate(input.symbol, signal.priceOpen).spreadRate / 2
+        : 1 - resolveSpreadRate(input.symbol, signal.priceOpen).spreadRate / 2) - signal.priceOpen)),
       openedAt: new Date(signal.pendingAt).toISOString() }, exits: [],
   }));
 
@@ -113,7 +154,9 @@ function buildResult(input: Input, closedEvents: Array<{ event: ClosedEvent; sig
     const balance = input.initialEquity + realized;
     const unrealizedPnl = [...active.values()].reduce((sum, item) => {
       const direction = item.side === 'long' ? 1 : -1;
-      return sum + item.quantity * (bar.close - item.entryPrice) * direction;
+      const exitHalfSpread = resolveSpreadRate(input.symbol, bar.close).spreadRate / 2;
+      const executableExit = item.side === 'long' ? bar.close * (1 - exitHalfSpread) : bar.close * (1 + exitHalfSpread);
+      return sum + item.quantity * (executableExit - item.entryPrice) * direction;
     }, 0);
     return { barIndex: index, time: bar.time, balance, equity: balance + unrealizedPnl, unrealizedPnl, missingMarkSymbols: [] as string[] };
   });
@@ -126,7 +169,11 @@ function buildResult(input: Input, closedEvents: Array<{ event: ClosedEvent; sig
     engineVersions: { execution: 'backtest-kit@23.7.0', planner: 'trend-pullback-v1', codeRevision: input.codeRevision },
     assumptions: { ...resolveDecisionAssumptions(traderConfig.MIN_RR), decisionTimeframe: '15m' as const, executionTimeframe: '1m' as const,
       entryPriceMethod: 'Backtest Kit VWAP from its default five recent closed 1m candles',
-      feeRate: input.feeRate, slippageRate: input.slippageRate, initialEquity: input.initialEquity,
+      feeRate: input.feeRate, slippageRate: input.slippageRate,
+      spread: traderConfig.SPREAD_VALUES_JSON[input.symbol] !== undefined
+        ? { type: 'absolute' as const, value: traderConfig.SPREAD_VALUES_JSON[input.symbol]! }
+        : { type: 'fractional' as const, value: traderConfig.SPREAD_RATES_JSON[input.symbol]! },
+      initialEquity: input.initialEquity,
       riskPercent: input.riskPercent, sizingRule: 'risk budget divided by planned entry-to-stop distance, capped at initial deposit',
       stopAtrMultiple: input.stopAtrMultiple, targetR: Math.max(input.targetR, traderConfig.MIN_RR), trailingStopEnabled: input.trailingStopEnabled,
       breakEvenR: traderConfig.BREAK_EVEN_R, trailStartR: traderConfig.TRAIL_START_R,
@@ -150,6 +197,7 @@ export async function runBacktestKit(input: Input, shouldCancel: Cancellation, o
   for (const series of Object.values(data)) {
     if (!series?.length || series.some((candle) => !validCandle(candle))) throw new Error('data_unavailable');
   }
+  if (!resolveSpreadRate(input.symbol, input.candles[0]!.close).configured) throw new Error('spread_assumption_missing');
 
   setConfig({
     CC_PERCENT_FEE: input.feeRate * 100,
@@ -196,6 +244,7 @@ export async function runBacktestKit(input: Input, shouldCancel: Cancellation, o
       const daily = completed(input.daily, '1d');
       const latestTrigger = trigger.at(-1);
       if (!latestTrigger || !trigger.at(-2) || latestTrigger.time < input.startTime) return null;
+      if (!resolveSpreadRate(symbol, latestTrigger.close).configured) return null;
       const planned = createTradePlan({ accountId: `backtest:${input.jobId}`, symbol,
         htfCandles: { '4h': fourHour, '1d': daily }, setupCandles: setup, triggerCandles: trigger,
         triggerTimeframe: '15m', datasetId: input.datasetId, asOf,

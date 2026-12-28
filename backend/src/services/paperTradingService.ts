@@ -6,7 +6,7 @@ import { atr } from '../../../src/lib/indicators';
 import { analyzeMarketStructure } from '../../../src/lib/market-structure';
 import { getSupabaseClient } from '../db';
 import { fetchMarketData } from './marketDataService';
-import { resolveExecutionCostRates, traderConfig } from '../trader/config';
+import { resolveExecutionCostRates, resolveSpreadRate, traderConfig } from '../trader/config';
 import { evaluatePaperEntryRiskGate } from '../trader/risk';
 import { managePaperPosition } from '../trader/manager';
 import { advanceTradePlan, type EntryGateResult } from '../trader/executor';
@@ -203,6 +203,8 @@ export async function advanceStoredTradePlans(input: {
         if (!session.allowed) return { approved: false, quantity: 0, reason: session.reason };
         if (!traderConfig.ALLOWED_GRADES.includes(plan.grade) || !traderConfig.ALLOWED_SETUP_TYPES.includes(plan.setupType)) return { approved: false, quantity: 0, reason: 'Setup grade or type is not enabled.' };
         if (!isShadow && !promotedSetups.has(plan.setupType)) return { approved: false, quantity: 0, reason: 'Setup has not passed the server-validated research promotion gate.' };
+        const spreadAssumption = resolveSpreadRate(plan.symbol, input.candle.close);
+        if (!spreadAssumption.configured) return { approved: false, quantity: 0, reason: `Spread assumption is missing for ${plan.symbol}; paper entry is blocked.` };
         const target = plan.targets[0]?.price;
         const stopDistance = entryPrice - plan.invalidation;
         if (!target || stopDistance <= 0 || (target - entryPrice) / stopDistance < Math.max(traderConfig.MIN_RR, plan.minRR)) return { approved: false, quantity: 0, reason: 'Plan risk/reward is below the configured minimum.' };
@@ -252,6 +254,7 @@ export async function advanceStoredTradePlans(input: {
             orderId: fill.order.id, positionId: `position-${fill.order.id}`, decisionId: `plan-${plan.id}`,
             assetId: plan.symbol, symbol: plan.symbol, decision, riskApproved: true, portfolioApproved: true,
             quantity: fill.order.quantity, requestedPrice: fill.price, feeRate: executionCosts.feeRatePerSide, slippageRate: executionCosts.slippageRatePerSide,
+            spreadRate: resolveSpreadRate(plan.symbol, input.candle.close).spreadRate,
             stopLoss: plan.invalidation, takeProfit: plan.targets[0]?.price, targets: plan.targets,
             planId: plan.id, datasetId: plan.datasetId, executionVersion: 'paper-simulator-1.0.0', timestamp: decision.timestamp,
           });
@@ -429,7 +432,7 @@ export async function manageOpenPositions(accountId: string, symbol: string, can
         : candidate) };
       for (const exit of managed.exits) {
         const result = reducePaperPosition(account, position.id, exit.quantity, exit.price, executionCosts.feeRatePerSide,
-          'paper-simulator-1.0.0', `trade-${Date.now()}-${closedTrades.length}`, new Date(candle.time * 1000).toISOString(), exit.reason, candle, executionCosts.slippageRatePerSide);
+          'paper-simulator-1.0.0', `trade-${Date.now()}-${closedTrades.length}`, new Date(candle.time * 1000).toISOString(), exit.reason, candle, executionCosts.slippageRatePerSide, resolveSpreadRate(symbol, candle.close).spreadRate);
         if ('trade' in result) {
           account = recordPaperTrade(result.account, result.trade, timeframe, candle);
           closedTrades.push(result.trade);

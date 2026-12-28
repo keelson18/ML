@@ -135,3 +135,31 @@ export function resolveExecutionCostRates(
     slippageRatePerSide: config.SLIPPAGE_RATES_JSON[symbol] ?? config.SLIPPAGE_RATE,
   };
 }
+
+export interface ResolvedSpreadRate {
+  /** Full bid/ask width as a fraction of the verified reference price. */
+  spreadRate: number;
+  /** False when the symbol has no explicit spread assumption; zero is not a free-spread assertion. */
+  configured: boolean;
+}
+
+/** Resolve full spread width. Absolute quote-price values require a verified positive execution-time reference price. */
+export function resolveSpreadRate(
+  symbol: string,
+  referencePrice: number,
+  config: Pick<TraderConfig, 'SPREAD_RATES_JSON' | 'SPREAD_VALUES_JSON'> = traderConfig,
+): ResolvedSpreadRate {
+  const absoluteSpread = config.SPREAD_VALUES_JSON[symbol];
+  if (absoluteSpread !== undefined) {
+    if (!Number.isFinite(referencePrice) || referencePrice <= 0) {
+      throw new Error(`A positive verified reference price is required to resolve the absolute spread for ${symbol}.`);
+    }
+    const spreadRate = absoluteSpread / referencePrice;
+    if (!Number.isFinite(spreadRate) || spreadRate < 0 || spreadRate >= 1) {
+      throw new Error(`The configured absolute spread for ${symbol} is outside the supported range at the reference price.`);
+    }
+    return { spreadRate, configured: true };
+  }
+  const fractionalSpread = config.SPREAD_RATES_JSON[symbol];
+  return fractionalSpread === undefined ? { spreadRate: 0, configured: false } : { spreadRate: fractionalSpread, configured: true };
+}

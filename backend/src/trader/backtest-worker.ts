@@ -21,7 +21,8 @@ try {
     (progress) => parentPort?.postMessage({ type: 'progress', progress }));
   if (outcome.cancelled) parentPort?.postMessage({ type: 'cancelled' });
   else parentPort?.postMessage({ type: 'completed', result: outcome.result });
-} catch {
+} catch (error) {
+  const knownError = error instanceof Error && error.message === 'spread_assumption_missing' ? 'spread_assumption_missing' : 'worker_error';
   parentPort?.postMessage({ type: Atomics.load(cancelFlag, 0) === 1 ? 'cancelled' : 'failed',
-    errorCode: Atomics.load(cancelFlag, 0) === 1 ? null : 'worker_error' });
+    errorCode: Atomics.load(cancelFlag, 0) === 1 ? null : knownError });
 }

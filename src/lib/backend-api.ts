@@ -228,6 +228,9 @@ export interface PaperTrade {
   slippage: number;
   entrySlippage: number;
   exitSlippage: number;
+  spread?: number;
+  entrySpread?: number;
+  exitSpread?: number;
   exitReason: string;
   executionVersion: string;
   engineVersions: Record<string, string>;
@@ -449,18 +452,18 @@ export interface BacktestRequest extends Omit<BacktestSettings, 'symbol' | 'minT
 }
 export interface BacktestTrade {
   positionId: string; planId: string; symbol: string; entryTime: number; exitTime: number; entryPrice: number; exitPrice: number;
-  quantity: number; barsHeld: number; fees: number; slippage: number; pnlAfterCosts: number; rMultipleAfterCosts: number;
+  quantity: number; barsHeld: number; fees: number; slippage: number; spread: number; pnlAfterCosts: number; rMultipleAfterCosts: number;
   maeR: number | null; mfeR: number | null; exitReason: string;
-  exits: Array<{ time: number; price: number; quantity: number; fees: number; slippage: number; pnlAfterCosts: number; reason: string }>;
+  exits: Array<{ time: number; price: number; quantity: number; fees: number; slippage: number; spread: number; pnlAfterCosts: number; reason: string }>;
 }
 export interface BacktestResult {
   datasetId: string; configHash: string; engineVersions: Record<string, string>; barsProcessed: number;
   assumptions: { decisionTimeframe: '15m'; executionTimeframe: '1m'; minimumConfidence: number; minimumRiskReward: number; verifiedCandleClosureRequired: true; entryPriceMethod: string; feeRate: number; slippageRate: number;
-    initialEquity: number; riskPercent: number; sizingRule: string; stopAtrMultiple: number; targetR: number;
+    initialEquity: number; riskPercent: number; sizingRule: string; spread?: { type: 'absolute' | 'fractional'; value: number }; stopAtrMultiple: number; targetR: number;
     trailingStopEnabled: boolean; breakEvenR: number; trailStartR: number; trailingAtrMultiple: number;
     timeStopBars: number; minimumTimeStopProgressR: number };
   trades: BacktestTrade[]; openPositions: Array<{ position: { id: string; planId: string; symbol: string; side: string; entryPrice: number;
-    quantity: number; stopLoss: number; takeProfit: number; entryFee: number; entrySlippage: number; openedAt: string }; exits: BacktestTrade['exits'] }>;
+    quantity: number; stopLoss: number; takeProfit: number; entryFee: number; entrySlippage: number; entrySpread?: number; openedAt: string }; exits: BacktestTrade['exits'] }>;
   equityCurve: Array<{ barIndex: number; time: number; balance: number; equity: number | null; unrealizedPnl: number | null; missingMarkSymbols: string[] }>;
   finalPlans: Array<{ id: string; status: string; invalidation: number; targets: Array<{ price: number; fractionOfPosition: number }>;
     lastReason?: string; thesis: string }>;

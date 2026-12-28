@@ -49,6 +49,13 @@ describe('server backtest report formulas', () => {
     expect(report.recoveryFactor).toBeCloseTo(-0.5);
   });
 
+  it('charges the configured full spread on both sides of the buy-and-hold reference', () => {
+    const withSpread = { ...result, assumptions: { spread: { type: 'absolute', value: 2 } } } as unknown as BacktestResult;
+    const withoutSpread = buildBacktestReport(result, request);
+    const spreadAdjusted = buildBacktestReport(withSpread, request);
+    expect(spreadAdjusted.buyHoldReturn).toBeLessThan(withoutSpread.buyHoldReturn ?? 0);
+  });
+
   // A small sample is never described as ready for forward testing.
   it('explains the minimum sample when trades are too few', () => {
     expect(backtestVerdict(buildBacktestReport(result, request), 30).title).toBe('Too few trades');

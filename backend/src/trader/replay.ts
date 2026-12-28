@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import type { Candle, Timeframe } from '../../../src/lib/types';
 import { reducePaperPosition, simulatePaperOrder, type PaperAccountState, type PaperPosition } from '../engines/paper-execution';
-import { resolveExecutionCostRates, traderConfig } from './config';
+import { resolveExecutionCostRates, resolveSpreadRate, traderConfig } from './config';
 import { advanceTradePlan, type EntryGateResult } from './executor';
 import { managePaperPosition } from './manager';
 import type { TradePlan } from './types';
@@ -23,6 +23,7 @@ export interface ReplayTrade {
   barsHeld: number;
   fees: number;
   slippage: number;
+  spread: number;
   pnlAfterCosts: number;
   rMultipleAfterCosts: number;
   maeR: number | null;
@@ -37,6 +38,7 @@ export interface ReplayExitLeg {
   quantity: number;
   fees: number;
   slippage: number;
+  spread: number;
   pnlAfterCosts: number;
   maeR: number | null;
   mfeR: number | null;
@@ -159,6 +161,7 @@ export function replayClosedCandles(input: {
         reservations: [...entryReservations].map(([planId, symbol]) => ({ planId, symbol })),
         feeRate: costs.feeRate,
         slippageRate: costs.slippageRate,
+        spreadRate: resolveSpreadRate(input.symbol, candle.close).spreadRate,
         riskPercent: costs.riskPercent,
         startingEquity: costs.initialEquity,
       });
@@ -183,7 +186,8 @@ export function replayClosedCandles(input: {
           symbol: plan.symbol, decision: { decision: 'BUY', entry: step.fill.price, invalidation: plan.invalidation,
             targets: plan.targets.map(({ price }) => ({ price })), timestamp: openedAt },
           riskApproved: true, portfolioApproved: true, quantity: order.quantity, requestedPrice: step.fill.price,
-          feeRate: costs.feeRate, slippageRate: costs.slippageRate, stopLoss: plan.invalidation,
+          feeRate: costs.feeRate, slippageRate: costs.slippageRate,
+          spreadRate: resolveSpreadRate(input.symbol, candle.close).spreadRate, stopLoss: plan.invalidation,
           takeProfit: plan.targets[0]?.price, targets: plan.targets, planId: plan.id,
           datasetId: plan.datasetId, executionVersion: 'paper-simulator-1.0.0', timestamp: openedAt,
         });
@@ -232,13 +236,13 @@ export function replayClosedCandles(input: {
       for (const exit of managed.exits) {
         const reduced = reducePaperPosition(replayAccount, position.id, exit.quantity, exit.price, costs.feeRate,
           'paper-simulator-1.0.0', `replay-${index}-${position.id}-${trades.length}`, new Date(candle.time * 1000).toISOString(),
-          exit.reason, candle, costs.slippageRate);
+          exit.reason, candle, costs.slippageRate, resolveSpreadRate(input.symbol, candle.close).spreadRate);
         if ('error' in reduced) continue;
         replayAccount = reduced.account;
         const trade = reduced.trade;
         const legs = exitsByPosition.get(position.id) ?? [];
         legs.push({ time: candle.time, price: trade.exitPrice, quantity: trade.quantity, fees: trade.fees,
-          slippage: trade.slippage, pnlAfterCosts: trade.realizedPnl, maeR: trade.maeR, mfeR: trade.mfeR, reason: exit.reason });
+          slippage: trade.slippage, spread: trade.spread, pnlAfterCosts: trade.realizedPnl, maeR: trade.maeR, mfeR: trade.mfeR, reason: exit.reason });
         exitsByPosition.set(position.id, legs);
       }
       const current = replayAccount.positions.find((candidate) => candidate.id === position.id);
@@ -251,12 +255,13 @@ export function replayClosedCandles(input: {
         // Each paper exit leg already includes its allocated opening and exit costs; sum legs once.
         const totalFees = legs.reduce((sum, leg) => sum + leg.fees, 0);
         const totalSlippage = legs.reduce((sum, leg) => sum + leg.slippage, 0);
+        const totalSpread = legs.reduce((sum, leg) => sum + leg.spread, 0);
         const lastExit = legs.at(-1);
         if (lastExit && totalQuantity > 0) trades.push({
           positionId: position.id, planId: position.planId ?? '', symbol: position.symbol,
           entryTime: Date.parse(position.openedAt) / 1000, exitTime: lastExit.time, entryPrice: position.entryPrice,
           exitPrice: legs.reduce((sum, leg) => sum + leg.price * leg.quantity, 0) / totalQuantity,
-          quantity: totalQuantity, barsHeld: (position.barsHeld ?? 0) + 1, fees: totalFees, slippage: totalSlippage, pnlAfterCosts: totalPnl,
+          quantity: totalQuantity, barsHeld: (position.barsHeld ?? 0) + 1, fees: totalFees, slippage: totalSlippage, spread: totalSpread, pnlAfterCosts: totalPnl,
           rMultipleAfterCosts: risk > 0 ? totalPnl / risk : 0, maeR: lastExit?.maeR ?? null,
           mfeR: lastExit?.mfeR ?? null, exitReason: [...new Set(legs.map((leg) => leg.reason))].join(' + '), exits: legs,
         });
@@ -271,8 +276,10 @@ export function replayClosedCandles(input: {
 
     // Only the replay instrument has a verified mark; unsupported cross-symbol plans are rejected above.
     const knownMarks = { [input.symbol]: candle.close };
-    const liquidationMarks = Object.fromEntries(Object.entries(knownMarks).map(([symbol, price]) =>
-      [symbol, price * (1 - costs.slippageRate) * (1 - costs.feeRate)]));
+    const liquidationMarks = Object.fromEntries(Object.entries(knownMarks).map(([symbol, price]) => {
+      const halfSpread = resolveSpreadRate(symbol, price).spreadRate / 2;
+      return [symbol, price * (1 - costs.slippageRate) * (1 - halfSpread) * (1 - costs.feeRate)];
+    }));
     const marked = markToMarket(replayAccount, liquidationMarks, costs.initialEquity);
     const realizedPnl = replayAccount.trades.reduce((sum, trade) => sum + trade.realizedPnl, 0);
     const missingMarkSymbols = marked.missingMarkSymbols;

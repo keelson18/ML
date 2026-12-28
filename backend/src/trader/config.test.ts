@@ -1,6 +1,6 @@
 // Covers trader configuration defaults, environment overrides, and invalid values.
 import { describe, expect, it } from 'vitest';
-import { parseTraderConfig, resolveExecutionCostRates } from './config';
+import { parseTraderConfig, resolveExecutionCostRates, resolveSpreadRate } from './config';
 
 describe('trader configuration', () => {
   it('parses the recommended trader defaults', () => {
@@ -90,6 +90,20 @@ describe('trader configuration', () => {
     expect(() => parseTraderConfig({ FEE_RATES_JSON: '{"BTCUSD":-0.01}' })).toThrow('FEE_RATES_JSON has an invalid trader configuration value.');
     expect(() => parseTraderConfig({ SLIPPAGE_RATES_JSON: '{"BTCUSD":1.1}' })).toThrow('SLIPPAGE_RATES_JSON has an invalid trader configuration value.');
     expect(() => parseTraderConfig({ SLIPPAGE_RATES_JSON: '[]' })).toThrow('SLIPPAGE_RATES_JSON has an invalid trader configuration value.');
+  });
+
+  it('resolves absolute full spreads using the execution reference price and legacy fractions directly', () => {
+    const config = parseTraderConfig({
+      SPREAD_VALUES_JSON: '{"BTCUSD":20,"XAUUSD":0.2}',
+      SPREAD_RATES_JSON: '{"EURUSD":0.0001}',
+    });
+    expect(resolveSpreadRate('BTCUSD', 100_000, config).spreadRate).toBeCloseTo(0.0002);
+    expect(resolveSpreadRate('XAUUSD', 2_000, config).spreadRate).toBeCloseTo(0.0001);
+    expect(resolveSpreadRate('EURUSD', 1.08, config).spreadRate).toBe(0.0001);
+    expect(resolveSpreadRate('UNKNOWN', 100, config)).toEqual({ spreadRate: 0, configured: false });
+    expect(resolveSpreadRate('BTCUSD', 100_000, config).configured).toBe(true);
+    expect(() => resolveSpreadRate('BTCUSD', 0, config)).toThrow('positive verified reference price');
+    expect(() => resolveSpreadRate('BTCUSD', Number.NaN, config)).toThrow('positive verified reference price');
   });
 
   it('rejects invalid absolute spreads and conflicting units for the same symbol', () => {
