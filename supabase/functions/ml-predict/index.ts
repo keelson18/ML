@@ -15,7 +15,7 @@ import { fingerprintFeatureDataset } from "../../../shared/ml-feature-dataset.ts
 import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
 import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
 import type { Timeframe } from "../../../src/lib/types.ts";
-import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
+import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, groupedPredictionMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
 import { calibratedExpectedMove, calibrateExpectedReturns, compareMulticlassWithBaseline, majorityClassPrediction, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
 
 function corsHeaders(origin: string | undefined): Record<string, string> {
@@ -198,6 +198,7 @@ interface ModelMetrics {
   majorityBaselineComparison: PairedBaselineComparison;
   brierScore?: number;
   logLoss?: number;
+  regimeMetrics?: Record<string, { samples: number; accuracy: number; macroF1: number; balancedAccuracy: number; brierScore: number; logLoss: number }>;
 }
 
 interface StoredModelArtifact {
@@ -543,6 +544,7 @@ Deno.serve(async (req: Request) => {
         samples: artifactTestMetrics?.samples,
         brierScore: artifactTestMetrics?.brierScore,
         logLoss: artifactTestMetrics?.logLoss,
+        regimeMetrics: artifactTestMetrics?.regimeMetrics,
         trainAccuracy: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).accuracy,
         trainF1: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).f1,
         trainSamples: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).samples,
@@ -802,6 +804,18 @@ interface ModelMetrics {
   majorityBaselineComparison: PairedBaselineComparison;
   brierScore?: number;
   logLoss?: number;
+  regimeMetrics?: Record<string, { samples: number; accuracy: number; macroF1: number; balancedAccuracy: number; brierScore: number; logLoss: number }>;
+}
+
+function regimeGroupForFeatures(features: number[], featureNames: string[]): string {
+  const trendIndex = featureNames.indexOf('regimeTrendDirection');
+  const volatilityIndex = featureNames.indexOf('regimeVolatilityRatio');
+  if (trendIndex < 0 || volatilityIndex < 0) return 'unclassified';
+  const trendDirection = features[trendIndex]!;
+  const volatilityRatio = features[volatilityIndex]!;
+  const trend = trendDirection > 0 ? 'bullish' : trendDirection < 0 ? 'bearish' : 'ranging';
+  const volatility = volatilityRatio >= 1.5 ? 'high-volatility' : 'normal-volatility';
+  return `${trend}:${volatility}`;
 }
 
 async function retrainInternal(supabase: SupabaseClient, symbol: string, timeframe: string, accessToken?: string): Promise<{ ok: boolean; metrics: ModelMetrics; version: string }> {
@@ -829,7 +843,9 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     throw new Error('Insufficient purged chronological train, validation, or test samples.');
   }
 
-  const model = trainSoftmax(training.x, training.y, TRAINING_EPOCHS, TRAINING_LEARNING_RATE, featureSchemaForTimeframe(timeframe));
+  const trainingRegimeGroups = training.x.map((row) => regimeGroupForFeatures(row, featureNames));
+  const model = trainSoftmax(training.x, training.y, TRAINING_EPOCHS, TRAINING_LEARNING_RATE,
+    featureSchemaForTimeframe(timeframe), trainingRegimeGroups);
   const trainPredictions = training.x.map((features) => predictSoftmax(model, features).indexOf(Math.max(...predictSoftmax(model, features))));
   const trainMetrics = predictionMetrics(trainPredictions, training.y);
   const validationProbabilities = validation.x.map((features) => predictSoftmax(model, features));
@@ -848,6 +864,8 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
   const testPredictions = calibratedTestProbabilities.map((probabilities) => probabilities.indexOf(Math.max(...probabilities)));
   const testMetrics = predictionMetrics(testPredictions, test.y);
   const testProbabilityMetrics = probabilityMetrics(calibratedTestProbabilities, test.y);
+  const testRegimeGroups = test.x.map((row) => regimeGroupForFeatures(row, featureNames));
+  const regimeMetrics = groupedPredictionMetrics(testRegimeGroups, testPredictions, calibratedTestProbabilities, test.y);
   const baselinePredictions = test.x.map((features) => features[0]! > 0 ? 2 : features[0]! < 0 ? 0 : 1);
   const baselineAccuracy = baselinePredictions.filter((prediction, index) => prediction === test.y[index]).length / testPredictions.length;
   const comparison = compareMulticlassWithBaseline(testPredictions, baselinePredictions, test.y, 100, 20);
@@ -873,6 +891,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     predictionHorizon: PRED_HORIZON,
     baselineComparison: comparison,
     majorityBaselineComparison,
+    regimeMetrics,
   };
 
   const modelState: ModelState = {
@@ -891,6 +910,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
       majorityBaselineComparison,
       brierScore: Number(testProbabilityMetrics.brierScore.toFixed(6)),
       logLoss: Number(testProbabilityMetrics.logLoss.toFixed(6)),
+      regimeMetrics,
     },
     trainedAt,
     dataRange: { start: candles[0].time, end: candles[candles.length - 1].time },
@@ -933,7 +953,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     cost_assumptions: { spread: null, fee: null, slippage: null, status: 'unavailable' },
     prediction_horizon: PRED_HORIZON,
     minimum_move_atr: labelAtrMultiple(),
-    training_parameters: { epochs: TRAINING_EPOCHS, learningRate: TRAINING_LEARNING_RATE, trainFraction: 0.7, validationFraction: 0.15, testFraction: 0.15 },
+    training_parameters: { epochs: TRAINING_EPOCHS, learningRate: TRAINING_LEARNING_RATE, trainFraction: 0.7, validationFraction: 0.15, testFraction: 0.15, regimeWeighting: 'inverse-frequency-per-regime-v1' },
     dataset_id: featureDatasetId,
     provider,
     source_instrument: sourceInstrument,
@@ -961,7 +981,7 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
   });
   if (persistError) throw new Error(`Could not persist trained ML model artifact: ${persistError.message}`);
   modelStates.set(modelKey(symbol, timeframe), modelState);
-  console.log(`[ml] retrained on ${symbol} ${timeframe}: test_acc=${testMetrics.accuracy.toFixed(3)} test_macro_f1=${testMetrics.macroF1.toFixed(3)} momentum_acc=${baselineAccuracy.toFixed(3)} baseline_discordant=${comparison.discordantPairs} baseline_lcb=${comparison.modelWinsLowerBound.toFixed(3)} no_edge=${noEdge} test_samples=${testMetrics.samples}`);
+  console.log(`[ml] retrained on ${symbol} ${timeframe}: test_acc=${testMetrics.accuracy.toFixed(3)} test_macro_f1=${testMetrics.macroF1.toFixed(3)} momentum_acc=${baselineAccuracy.toFixed(3)} baseline_discordant=${comparison.discordantPairs} baseline_lcb=${comparison.modelWinsLowerBound.toFixed(3)} no_edge=${noEdge} test_samples=${testMetrics.samples} regime_slices=${Object.keys(regimeMetrics).length}`);
   return { ok: true, metrics: modelState.metrics, version };
 }
 
