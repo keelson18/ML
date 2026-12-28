@@ -547,17 +547,19 @@ Deno.serve(async (req: Request) => {
         const applyArtifactScope = (query: ReturnType<typeof selectArtifact>) => pair && timeframe
           ? query.eq('symbol', pair).eq('timeframe', timeframe).eq('feature_schema_version', featureSchemaForTimeframe(timeframe))
           : query;
-        if (pair && timeframe) {
-          const { data: deployment, error: deploymentError } = await supabase.from('ml_model_deployment_events')
-            .select('model_version').eq('symbol', pair).eq('timeframe', timeframe)
-            .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle();
-          if (deploymentError) return jsonResponse({ error: 'Model deployment status is temporarily unavailable.' }, 503, headers);
-          if (typeof deployment?.model_version === 'string') {
-            const { data, error } = await applyArtifactScope(selectArtifact()).eq('version', deployment.model_version).maybeSingle();
-            if (error || !data) return jsonResponse({ error: 'The active model deployment is unavailable.' }, 503, headers);
-            artifact = data as Record<string, unknown>;
-            artifactIsDeployed = true;
-          }
+        let deploymentQuery = supabase.from('ml_model_deployment_events').select('symbol,timeframe,model_version');
+        if (pair && timeframe) deploymentQuery = deploymentQuery.eq('symbol', pair).eq('timeframe', timeframe);
+        const { data: deployment, error: deploymentError } = await deploymentQuery
+          .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle();
+        if (deploymentError) return jsonResponse({ error: 'Model deployment status is temporarily unavailable.' }, 503, headers);
+        if (typeof deployment?.model_version === 'string' && typeof deployment.symbol === 'string'
+          && typeof deployment.timeframe === 'string') {
+          const { data, error } = await selectArtifact().eq('symbol', deployment.symbol)
+            .eq('timeframe', deployment.timeframe).eq('feature_schema_version', featureSchemaForTimeframe(deployment.timeframe))
+            .eq('version', deployment.model_version).maybeSingle();
+          if (error || !data) return jsonResponse({ error: 'The active model deployment is unavailable.' }, 503, headers);
+          artifact = data as Record<string, unknown>;
+          artifactIsDeployed = true;
         }
         if (!artifact) {
           const { data: approvedArtifact, error: approvedError } = await applyArtifactScope(selectArtifact())
