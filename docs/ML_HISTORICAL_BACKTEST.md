@@ -7,7 +7,7 @@ This runner evaluates the current three-class OHLCV ML model on a local historic
 - One instrument per run; repeat the command for each instrument in the Forex, Crypto, Gold, Indices, Commodities and Stocks groups.
 - CSV source bars must be 1-minute OHLCV with a header identifying `timestamp,open,high,low,close` and optional `volume`.
 - Input may be one MID-price file declared with `--side=mid`, or a paired BID and ASK file declared with `--side=bid-ask`. Paired files must have identical timestamps; ask OHLC values must not be below corresponding bid values. Paired inputs are converted to midpoint OHLC candles for model features.
-- Output timeframe supports `1m`, `5m`, `1d`, `15m`, `30m`, `1h` and `4h`. The 15m, 30m, 1h and 4h paths use the same production MTF feature builder and required higher-timeframe inputs. For each MTF run, the same source 1m CSV is aggregated into every required higher timeframe; this guarantees one consistent source/instrument mapping. The file must include enough pre-test history for the 50-bar base warm-up and 51-bar higher-timeframe warm-ups.
+- Output timeframe supports `1m`, `5m`, `1d`, `15m`, `30m`, `1h` and `4h`. The 15m, 30m, 1h and 4h paths use the same production MTF feature builder and required higher-timeframe inputs. For each MTF run, the same source 1m CSV is aggregated into every required higher timeframe; this guarantees one consistent source/instrument mapping. The runner loads an additional 105 calendar days of higher-timeframe warm-up from the same CSV before `--start`. The CSV should contain that earlier history; if it does not, the MTF feature builder will wait until 51 valid higher-timeframe candles are available, reducing the usable backtest window. The base series also needs its 200-candle indicator warm-up before evaluation samples begin.
 - The local CSV parser requires the named market to exist in the canonical market registry and validates the declared timezone, timestamps, OHLC values, coverage and file size.
 
 ## Example
@@ -46,7 +46,7 @@ pnpm ml:backtest:csv -- \
   --slippage-per-side=0.00001
 ```
 
-The CSV must include at least 51 completed daily bars and sufficient base-timeframe history before useful labeled samples can be evaluated. Treat the requested start as the beginning of the supplied historical dataset, not necessarily the first evaluation date; use an earlier start to provide warm-up history.
+The CSV should include at least 105 calendar days before the requested start for higher-timeframe warm-up, plus enough base-timeframe bars for the 200-candle indicator warm-up. The requested start is the beginning of the base dataset; usable evaluation samples begin only after all required warm-ups are satisfied.
 
 ### Paired BID/ASK command
 
