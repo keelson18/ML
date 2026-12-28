@@ -67,13 +67,22 @@ describe('admin ML model lifecycle routes', () => {
       method: 'POST', url: '/api/v1/admin/ml/models/BTCUSD/1h/retrain',
       payload: { reason: 'Re-evaluate BTC model' },
     });
+    const unauthorizedStatus = await app.inject({
+      method: 'GET', url: '/api/v1/admin/ml/models/BTCUSD/1h/status',
+    });
     const forbidden = await app.inject({
       method: 'POST', url: '/api/v1/admin/ml/models/BTCUSD/1h/rollback',
       headers: { authorization: 'Bearer user-token' }, payload: { reason: 'Revert unstable model' },
     });
+    const forbiddenStatus = await app.inject({
+      method: 'GET', url: '/api/v1/admin/ml/models/BTCUSD/1h/status',
+      headers: { authorization: 'Bearer user-token' },
+    });
     expect(unauthorized.statusCode).toBe(401);
     expect(unauthorizedRetrain.statusCode).toBe(401);
+    expect(unauthorizedStatus.statusCode).toBe(401);
     expect(forbidden.statusCode).toBe(403);
+    expect(forbiddenStatus.statusCode).toBe(403);
     await app.close();
   });
 });
