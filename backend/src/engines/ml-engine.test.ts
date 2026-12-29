@@ -88,6 +88,22 @@ describe('ML intelligence engine', () => {
     expect(result.evidence[0]?.score).toBe(0.7);
   });
 
+  it('rejects stale and future-dated prediction timestamps even when candle data is recent', async () => {
+    const datasetId = await fingerprintCandleDataset('BTCUSD', '1h', baseContext.candles);
+    const stale = mlIntelligenceEngine.analyze({
+      ...baseContext, datasetId,
+      prediction: await prediction({ prediction_timestamp: new Date(Date.now() - 6 * 60 * 1000).toISOString() }),
+    });
+    const future = mlIntelligenceEngine.analyze({
+      ...baseContext, datasetId,
+      prediction: await prediction({ prediction_timestamp: new Date(Date.now() + 60_000).toISOString() }),
+    });
+    expect(stale.result.usable).toBe(false);
+    expect(future.result.usable).toBe(false);
+    expect(stale.warnings.join(' ')).toContain('future-dated');
+    expect(future.warnings.join(' ')).toContain('future-dated');
+  });
+
   it('downgrades mismatched lineage and no-edge predictions', async () => {
     const mismatched = mlIntelligenceEngine.analyze({
       ...baseContext,

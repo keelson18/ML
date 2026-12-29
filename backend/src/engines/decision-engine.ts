@@ -369,7 +369,39 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
     const netRiskReward = planRisk > 0 && estimatedCostPerUnit !== undefined && planReward.length
       ? Math.min(...planReward.map((reward) => (reward - estimatedCostPerUnit) / (planRisk + estimatedCostPerUnit))) : undefined;
     const acceptableRiskReward = netRiskReward !== undefined && netRiskReward >= assumptions.minimumRiskReward;
-    const entryConfirmed = validPlan && acceptableRiskReward && triggerConfirmed && context.candleClosure === 'verified_closed';
+    // An approved ML forecast is not enough on its own: its direction must agree with
+    // the strategy ensemble and its calibrated expected move must exceed the full
+    // round-trip execution cost. expected_move_pct is signed in BUY-return space.
+    const mlPrediction = ml?.result.usable ? ml.result.prediction : undefined;
+    const mlDirectionMatches = !mlPrediction
+      || (direction === 'buy' && mlPrediction.prediction === 'BUY')
+      || (direction === 'sell' && mlPrediction.prediction === 'SELL');
+    const mlExpectedMovePct = mlPrediction?.expected_move_pct;
+    const mlDirectionalExpectedMovePct = mlPrediction && typeof mlExpectedMovePct === 'number'
+      ? direction === 'buy' ? mlExpectedMovePct : -mlExpectedMovePct
+      : undefined;
+    const mlExpectedNetMovePct = mlDirectionalExpectedMovePct !== undefined && estimatedRoundTripCostRate !== undefined
+      ? mlDirectionalExpectedMovePct - estimatedRoundTripCostRate * 100
+      : undefined;
+    const mlEdgeRequired = Boolean(mlPrediction);
+    const mlEdgePassed = !mlEdgeRequired || Boolean(
+      mlDirectionMatches
+      && mlPrediction?.expected_move_calibrated === true
+      && mlExpectedNetMovePct !== undefined
+      && Number.isFinite(mlExpectedNetMovePct)
+      && mlExpectedNetMovePct > 0,
+    );
+    const mlEdgeReason = !mlEdgeRequired
+      ? 'No approved, lineage-matched ML prediction is available; deterministic evidence remains responsible for this decision.'
+      : !mlDirectionMatches
+        ? `Approved ML direction (${mlPrediction?.prediction}) conflicts with the strategy direction (${direction.toUpperCase()}).`
+        : mlExpectedNetMovePct === undefined
+          ? 'Approved ML prediction has no calibrated expected move; it cannot justify an entry.'
+          : mlExpectedNetMovePct <= 0
+            ? `Calibrated expected favorable move (${mlDirectionalExpectedMovePct?.toFixed(3)}%) does not exceed estimated round-trip costs (${((estimatedRoundTripCostRate ?? 0) * 100).toFixed(3)}%).`
+            : `Calibrated expected favorable move leaves ${mlExpectedNetMovePct.toFixed(3)}% after estimated round-trip costs.`;
+    const entryConfirmed = validPlan && acceptableRiskReward && triggerConfirmed
+      && context.candleClosure === 'verified_closed' && mlEdgePassed;
     const setupReason = setupEvaluated ? `Eligible strategies produced ${direction} directional evidence; every eligible contribution is included in the trace.` : 'No trend/regime-eligible strategy produced directional setup evidence.';
     const confirmationReason = !validPlan ? 'A complete entry zone, trigger, thesis invalidation, protective stop, and target plan is required.'
       : !costAssumptionsAvailable ? 'Configured fee, spread, and slippage assumptions are required to evaluate net risk/reward.'
@@ -402,7 +434,8 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
                 : !triggerConfirmed ? 'Setup identified: waiting for the entry trigger to confirm on a closed candle.'
                   : !costAssumptionsAvailable ? 'Setup triggered: instrument-specific fee, spread and slippage assumptions are required before publishing an actionable signal.'
                     : !acceptableRiskReward ? `Setup triggered: net risk/reward is below the ${assumptions.minimumRiskReward} minimum.`
-                      : !entryConfirmed ? 'Setup identified: entry confirmation is incomplete.'
+                      : !mlEdgePassed ? `Setup blocked by ML cost/direction validation: ${mlEdgeReason}`
+                        : !entryConfirmed ? 'Setup identified: entry confirmation is incomplete.'
                         : `No trade: confidence score ${confidencePercentage(confidence)}% is below the ${confidencePercentage(assumptions.minimumConfidence)}% action threshold.`;
     const noTradeReasonCode: NoTradeReasonCode | undefined = decision !== 'NO_TRADE' ? undefined
       : dataQualityBlocked ? NO_TRADE_REASONS.DATA_QUALITY_BLOCKED
@@ -413,12 +446,14 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
                 : !triggerConfirmed ? NO_TRADE_REASONS.ENTRY_TRIGGER_NOT_CONFIRMED
                   : !costAssumptionsAvailable ? NO_TRADE_REASONS.COST_ASSUMPTIONS_MISSING
                     : !acceptableRiskReward ? NO_TRADE_REASONS.RISK_REWARD_BELOW_MINIMUM
-                      : !entryConfirmed ? NO_TRADE_REASONS.CANDLE_NOT_CONFIRMED
+                      : !mlEdgePassed ? NO_TRADE_REASONS.ML_EXPECTED_MOVE_BELOW_COSTS
+                        : !entryConfirmed ? NO_TRADE_REASONS.CANDLE_NOT_CONFIRMED
                         : NO_TRADE_REASONS.CONFIDENCE_BELOW_THRESHOLD;
     const opportunityBlockers = [
       ...(!triggerConfirmed ? ['Wait for a closed candle to confirm the entry trigger.'] : []),
       ...(!costAssumptionsAvailable ? ['Instrument-specific fee, spread and slippage assumptions are not configured.'] : []),
       ...(costAssumptionsAvailable && !acceptableRiskReward ? [`Net risk/reward is below ${assumptions.minimumRiskReward} after estimated costs.`] : []),
+      ...(!mlEdgePassed ? [mlEdgeReason] : []),
       ...(confidence < assumptions.minimumConfidence ? [`Confidence ${confidencePercentage(confidence)}% is below the ${confidencePercentage(assumptions.minimumConfidence)}% action threshold.`] : []),
       ...(hasHighContradiction ? ['A high-severity contradiction blocks publication.'] : []),
       ...(hasMediumContradiction ? ['Conflicting contextual evidence reduces confidence; it does not automatically veto this setup.'] : []),
@@ -504,6 +539,7 @@ export const masterDecisionEngine: IntelligenceEngine<TradeDecision> & {
           : !costAssumptionsAvailable ? 'A complete setup plan exists; verified fee, spread and slippage assumptions are still needed before publishing an actionable signal.'
             : !acceptableRiskReward ? `A complete setup plan exists, but net risk/reward after costs is below the configured ${assumptions.minimumRiskReward} minimum.`
               : 'Entry zone, trigger, thesis invalidation, protective stop and targets are available.' },
+        { name: 'ml_expected_move', passed: mlEdgePassed, reason: mlEdgeReason },
         { name: 'candle_confirmation', passed: context.candleClosure === 'verified_closed', reason: context.candleClosure === 'verified_closed' ? 'Latest analyzed candle is verified closed.' : 'Latest analyzed candle is not verified closed.' },
         { name: 'risk', passed: accountRiskApproved && proposalRiskApproved, reason: riskApprovalReasons.join(' ') || (context.analysisOnly ? 'Account execution risk is not applicable to informational analysis.' : 'Risk checks passed.') },
         { name: 'confidence', passed: confidence >= assumptions.minimumConfidence, reason: `Score ${confidencePercentage(confidence)}%; action threshold ${confidencePercentage(assumptions.minimumConfidence)}%.` },

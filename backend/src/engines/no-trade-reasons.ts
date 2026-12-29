@@ -11,6 +11,7 @@ export const NO_TRADE_REASONS = {
   ENTRY_TRIGGER_NOT_CONFIRMED: 'entry_trigger_not_confirmed',
   RISK_REWARD_BELOW_MINIMUM: 'risk_reward_below_minimum',
   COST_ASSUMPTIONS_MISSING: 'cost_assumptions_missing',
+  ML_EXPECTED_MOVE_BELOW_COSTS: 'ml_expected_move_below_costs',
   CONFIDENCE_BELOW_THRESHOLD: 'confidence_below_threshold',
   MULTI_TIMEFRAME_DATA_MISSING: 'multi_timeframe_data_missing',
 } as const;

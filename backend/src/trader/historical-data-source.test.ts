@@ -50,6 +50,38 @@ describe('local CSV historical source', () => {
     expect(result.askCandles?.[0]?.close).toBe(101);
   });
 
+  it('builds midpoint feature candles from paired bid and ask bars', async () => {
+    const start = Math.floor(1_700_000_000 / 60) * 60;
+    const times = [start, start + 60];
+    const source = new CsvHistoricalDataSource({ symbol: 'BTCUSD', timeframe: '1m', timezone: 'UTC',
+      bid: file(csvBars(times, 100)), ask: file(csvBars(times, 102)) });
+    const result = await source.load({ symbol: 'BTCUSD', timeframe: '1m', startMs: start * 1000, endMs: (start + 120) * 1000 });
+    expect(result.candles[0]).toMatchObject({ open: 101, high: 102, low: 100, close: 101 });
+    expect(result.bidCandles?.[0]?.close).toBe(100);
+    expect(result.askCandles?.[0]?.close).toBe(102);
+  });
+
+  it('allows explicitly requested higher-timeframe warm-up to begin before the requested range', async () => {
+    const start = Math.floor(1_700_000_000 / 60) * 60;
+    const source = new CsvHistoricalDataSource({ symbol: 'BTCUSD', timeframe: '1m', timezone: 'UTC',
+      singleSide: 'mid', single: file(csvBars([start, start + 60])) });
+    const request = { symbol: 'BTCUSD', timeframe: '1m' as const, startMs: (start - 60) * 1000, endMs: (start + 120) * 1000 };
+    await expect(source.load(request)).rejects.toThrow(/does not fully cover/);
+    const result = await source.load({ ...request, allowPartialStart: true });
+    expect(result.candles.map((candle) => candle.time)).toEqual([start, start + 60]);
+  });
+
+  it('excludes candles that have not closed by the requested end timestamp', async () => {
+    const start = Math.floor(1_700_000_000 / 60) * 60;
+    const source = new CsvHistoricalDataSource({ symbol: 'BTCUSD', timeframe: '1m', timezone: 'UTC',
+      singleSide: 'mid', single: file(csvBars([start, start + 60, start + 120])) });
+    const request = { symbol: 'BTCUSD', timeframe: '1m' as const, startMs: start * 1000, endMs: (start + 90) * 1000 };
+    await expect(source.load(request)).rejects.toThrow(/closed candles/);
+    const result = await source.load({ ...request, allowPartialEnd: true });
+    expect(result.candles.map((candle) => candle.time)).toEqual([start]);
+    expect(result.coverage.end).toBe(start + 60);
+  });
+
   // Minute bars are aggregated only when every expected in-session source minute exists.
   it('builds complete higher-timeframe candles and preserves flat-bar diagnostics', async () => {
     const start = Math.ceil(1_700_000_000 / 900) * 900;

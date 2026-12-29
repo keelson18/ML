@@ -11,6 +11,69 @@ export interface PairedBaselineComparison {
 export interface ReturnCalibrationBucket { lowerProbability: number; upperProbability: number; samples: number; expectedReturnPct: number | null }
 export interface ChronologicalSampleSplit { train: number[]; validation: number[]; test: number[]; trainBoundary: number; testBoundary: number }
 
+export interface WalkForwardSampleSplit {
+  fold: number;
+  train: number[];
+  validation: number[];
+  test: number[];
+  trainEnd: number;
+  validationEnd: number;
+  testEnd: number;
+}
+
+/**
+ * Expanding-window walk-forward partitions. Each fold's validation and test
+ * labels are purged so their forward horizon cannot cross the next boundary.
+ * Test windows are disjoint and advance chronologically.
+ */
+export function rollingPurgedWalkForwardSplits(
+  sampleIndices: number[],
+  candleCount: number,
+  horizon: number,
+  options: { folds?: number; initialTrainFraction?: number; validationFraction?: number } = {},
+): WalkForwardSampleSplit[] {
+  const folds = options.folds ?? 4;
+  const initialTrainFraction = options.initialTrainFraction ?? 0.5;
+  const validationFraction = options.validationFraction ?? 0.1;
+  if (!Number.isInteger(candleCount) || candleCount < 1 || !Number.isInteger(horizon) || horizon < 1
+    || !Number.isInteger(folds) || folds < 1
+    || !Number.isFinite(initialTrainFraction) || initialTrainFraction <= 0 || initialTrainFraction >= 1
+    || !Number.isFinite(validationFraction) || validationFraction <= 0 || validationFraction >= 1
+    || initialTrainFraction + validationFraction >= 1) {
+    throw new Error('Walk-forward boundaries, folds and horizon must be valid.');
+  }
+  if (sampleIndices.some((index, row) => !Number.isSafeInteger(index) || index < 0
+    || (row > 0 && index <= sampleIndices[row - 1]!))) {
+    throw new Error('Sample indices must be strictly increasing and unique.');
+  }
+  if (sampleIndices.some((index) => index + horizon >= candleCount)) {
+    throw new Error('Sample indices must identify a valid forward-label window.');
+  }
+  const testWindowFraction = (1 - initialTrainFraction - validationFraction) / folds;
+  const result: WalkForwardSampleSplit[] = [];
+  for (let fold = 0; fold < folds; fold += 1) {
+    const trainEnd = Math.floor(candleCount * (initialTrainFraction + fold * testWindowFraction));
+    const validationEnd = Math.floor(trainEnd + candleCount * validationFraction);
+    const testEnd = fold === folds - 1 ? candleCount
+      : Math.floor(validationEnd + candleCount * testWindowFraction);
+    const train: number[] = [];
+    const validation: number[] = [];
+    const test: number[] = [];
+    sampleIndices.forEach((sampleIndex, row) => {
+      if (sampleIndex < trainEnd && sampleIndex + horizon < trainEnd) train.push(row);
+      else if (sampleIndex >= trainEnd && sampleIndex < validationEnd
+        && sampleIndex + horizon < validationEnd) validation.push(row);
+      else if (sampleIndex >= validationEnd && sampleIndex < testEnd
+        && sampleIndex + horizon < testEnd) test.push(row);
+    });
+    if (!train.length || !validation.length || !test.length) {
+      throw new Error('Walk-forward fold ' + (fold + 1) + ' has an empty train, validation or test partition.');
+    }
+    result.push({ fold: fold + 1, train, validation, test, trainEnd, validationEnd, testEnd });
+  }
+  return result;
+}
+
 export function purgedChronologicalSplit(sampleIndices: number[], candleCount: number, horizon: number): ChronologicalSampleSplit {
   if (!Number.isInteger(candleCount) || candleCount < 1 || !Number.isInteger(horizon) || horizon < 1) {
     throw new Error('Candle count and prediction horizon must be positive integers.');
@@ -140,6 +203,50 @@ export function calibratedExpectedMove(probability: number, buckets: ReturnCalib
   const bucket = buckets.find((candidate, index) => probability >= candidate.lowerProbability
     && (probability < candidate.upperProbability || (index === buckets.length - 1 && probability === 1)));
   return bucket?.expectedReturnPct ?? null;
+}
+
+export interface ExecutionCostAssumptions {
+  feeRatePerSide: number;
+  spreadRateRoundTrip: number;
+  slippageRatePerSide: number;
+}
+
+export function evaluateDirectionalNetReturns(
+  predictions: number[],
+  forwardReturns: number[],
+  costs: ExecutionCostAssumptions,
+): { expectedNetReturnPct: number | null; samples: number; roundTripCostRate: number } {
+  if (predictions.length !== forwardReturns.length) throw new Error('Predictions and forward returns must have the same length.');
+  const rates = [costs.feeRatePerSide, costs.spreadRateRoundTrip, costs.slippageRatePerSide];
+  if (rates.some((rate) => !Number.isFinite(rate) || rate < 0 || rate >= 1)) {
+    throw new Error('Execution cost rates must be finite fractions in [0, 1).');
+  }
+  if (predictions.some((prediction) => !Number.isInteger(prediction) || prediction < 0 || prediction > 2)
+    || forwardReturns.some((value) => !Number.isFinite(value))) {
+    throw new Error('Directional return evaluation requires valid class IDs and finite forward returns.');
+  }
+  const roundTripCostRate = costs.feeRatePerSide * 2 + costs.spreadRateRoundTrip + costs.slippageRatePerSide * 2;
+  const netReturnsPct = predictions.flatMap((prediction, index) => prediction === 1 ? []
+    : [((prediction === 2 ? forwardReturns[index]! : -forwardReturns[index]!) - roundTripCostRate) * 100]);
+  return {
+    expectedNetReturnPct: netReturnsPct.length
+      ? netReturnsPct.reduce((sum, value) => sum + value, 0) / netReturnsPct.length
+      : null,
+    samples: netReturnsPct.length,
+    roundTripCostRate,
+  };
+}
+
+/** Majority-class benchmark learned only from the training partition. */
+export function majorityClassPrediction(trainingLabels: number[]): 0 | 1 | 2 {
+  if (!trainingLabels.length || trainingLabels.some((label) => !Number.isInteger(label) || label < 0 || label > 2)) {
+    throw new Error('Majority-class baseline requires non-empty SELL/NO_TRADE/BUY training labels.');
+  }
+  const counts: [number, number, number] = [0, 0, 0];
+  for (const label of trainingLabels) counts[label as 0 | 1 | 2] += 1;
+  // Deterministic tie-break: prefer NO_TRADE, then SELL, then BUY.
+  return ([1, 0, 2] as const).reduce((best, candidate) =>
+    counts[candidate] > counts[best] ? candidate : best, 1);
 }
 
 /** Three-class paired comparison for SELL / NO_TRADE / BUY model outputs. */

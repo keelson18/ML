@@ -6,6 +6,7 @@ on:
       - main
       - feat/ml-feature-schema-integrity
       - feature/quantum-intelligence-reliability-upgrade
+      - feature/regime-aware-ml-v1
   pull_request:
     branches:
       - main

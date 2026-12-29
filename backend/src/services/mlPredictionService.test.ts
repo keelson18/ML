@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../config';
 import { fingerprintCandleDataset } from '../../../shared/candle-dataset';
+import { MTF_FEATURE_SCHEMA_V1 } from '../../../shared/ml-mtf-features';
 import { fetchExistingMLPrediction, fetchMLPrediction } from './mlPredictionService';
 
 const original = {
@@ -130,14 +131,14 @@ describe('ML prediction service', () => {
       const expectedCandles = JSON.parse(String(init.body)).expectedCandles;
       return new Response(JSON.stringify({
         ...(await prediction('BTCUSD', '1h')),
-        feature_schema_version: 'ohlcv-mtf-compact-v1',
+        feature_schema_version: MTF_FEATURE_SCHEMA_V1,
         feature_dataset_id: 'sha256:mtf-feature-dataset',
         dataset_id: await fingerprintCandleDataset('BTCUSD', '1h', expectedCandles),
       }), { status: 200 });
     });
     vi.stubGlobal('fetch', fetchMock);
     const result = await fetchMLPrediction('BTCUSD', '1h', 'user-access-token', candles);
-    expect(result.feature_schema_version).toBe('ohlcv-mtf-compact-v1');
+    expect(result.feature_schema_version).toBe(MTF_FEATURE_SCHEMA_V1);
     expect(result.feature_dataset_id).toBe('sha256:mtf-feature-dataset');
   });
 
