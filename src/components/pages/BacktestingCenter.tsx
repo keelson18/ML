@@ -53,7 +53,7 @@ function errorLabel(code: string | null): string {
   return 'The replay could not be completed. Check the journal and try a smaller date range.';
 }
 
-export default function BacktestingCenter({ symbol: initialSymbol, theme }: Props) {
+export default function BacktestingCenter({ candles, timeframe, symbol: initialSymbol, theme, marketLoading, marketError }: Props) {
   const initialRange = useMemo(defaultDateRange, []);
   const [tab, setTab] = useState<TesterTab>('Settings');
   const [selectedSymbol, setSelectedSymbol] = useState(initialSymbol);
@@ -193,6 +193,12 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
     const from = selectedTrade.entryTime - 20 * 900; const to = selectedTrade.exitTime + 20 * 900;
     return all.filter((candle) => candle.time >= from && candle.time <= to);
   }, [result, selectedTrade]);
+  // Before a replay exists, show only a same-symbol 15m dashboard preview. Never
+  // present another symbol/timeframe's candles as the backtest's historical data.
+  const previewCandles = useMemo(() => !result && selectedSymbol === initialSymbol && timeframe === '15m'
+    && !marketLoading && !marketError ? candles : [],
+  [candles, initialSymbol, marketError, marketLoading, result, selectedSymbol, timeframe]);
+  const displayedChartCandles = result ? chartCandles : previewCandles;
   const chartOverlays = useMemo<ChartOverlay[]>(() => {
     if (!selectedTrade) return [];
     const overlays: ChartOverlay[] = [{ type: 'markers', data: [
@@ -311,12 +317,13 @@ export default function BacktestingCenter({ symbol: initialSymbol, theme }: Prop
 
     <section className="overflow-hidden border border-border bg-surface">
       <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b border-border px-3">
-        <div className="flex items-center gap-2 text-xs"><span className="font-semibold text-text">{markets.find((item) => item.symbol === selectedSymbol)?.label ?? selectedSymbol}</span><span className="text-muted">{getMarketTypeLabel(markets.find((item) => item.symbol === selectedSymbol)?.marketType ?? 'crypto')}</span><span className="border-l border-border pl-2 font-mono text-muted">15m · OHLC</span>{result && <span className="border-l border-border pl-2 font-mono text-muted">{result.source.provider} · {result.barsProcessed.toLocaleString()} bars</span>}</div>
+        <div className="flex items-center gap-2 text-xs"><span className="font-semibold text-text">{markets.find((item) => item.symbol === selectedSymbol)?.label ?? selectedSymbol}</span><span className="text-muted">{getMarketTypeLabel(markets.find((item) => item.symbol === selectedSymbol)?.marketType ?? 'crypto')}</span><span className="border-l border-border pl-2 font-mono text-muted">15m · OHLC</span>{result && <span className="border-l border-border pl-2 font-mono text-muted">{result.source.provider} · {result.barsProcessed.toLocaleString()} bars</span>}
+        {!result && previewCandles.length > 0 && <span className="border-l border-border pl-2 font-mono text-muted">Dashboard preview · not replay data</span>}</div>
         {selectedTrade && <div className="text-xs text-primary">Focused trade {selectedTrade.positionId.slice(0, 10)} · {formatUtc(selectedTrade.entryTime)} → {formatUtc(selectedTrade.exitTime)}</div>}
       </div>
       <div className="h-[300px] md:h-[min(48vh,560px)]">
-        {result?.source.priceCandles.length ? <PriceChart candles={chartCandles} theme={theme} overlays={chartOverlays} />
-          : <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center"><span className="text-xs font-medium text-muted">Historical chart appears after a completed replay</span><span className="max-w-md text-xs text-muted">No candles are synthesized. Run a test to inspect the exact provider bars used by the engine.</span></div>}
+        {displayedChartCandles.length > 0 ? <PriceChart candles={displayedChartCandles} theme={theme} overlays={result ? chartOverlays : []} />
+          : <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center"><span className="text-xs font-medium text-muted">{result ? 'The replay returned no chart candles' : 'Matching 15m preview is unavailable'}</span><span className="max-w-md text-xs text-muted">{result ? 'Check the run journal and historical-data coverage. The preview is not substituted for replay data.' : 'Choose the same symbol and 15m timeframe on the dashboard to preview its chart, or run a backtest to load the exact historical candles used by the replay.'}</span></div>}
       </div>
       {report && <div className="grid grid-cols-2 border-t border-border sm:grid-cols-3 lg:grid-cols-6">{[
         ['Net return', percent(report.netReturn), report.netReturn === null ? '' : report.netReturn >= 0 ? 'text-success' : 'text-danger'],
