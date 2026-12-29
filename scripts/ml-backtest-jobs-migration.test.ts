@@ -37,14 +37,15 @@ describe('isolated ML backtest jobs migration contract', () => {
     expect(migration).toContain('upload_bytes BETWEEN 1 AND 104857600');
     expect(migration).toContain('octet_length(p_result::text) > 10485760');
     expect(migration).toContain("status IN ('queued', 'running')) >= 2");
+    expect(migration).toContain('pg_advisory_xact_lock(hashtextextended(p_created_by::text, 0))');
     expect(migration).toContain('p_lease_ms NOT BETWEEN 10000 AND 300000');
     expect(migration).toContain('FOR UPDATE SKIP LOCKED');
   });
 
   it('restricts stored object keys to the owner and run prefix', () => {
     expect(migration).toContain("p_created_by::text || '/' || p_id::text || '/'");
-    expect(migration).toContain('left(p_mid_object_key, length(v_prefix)) <> v_prefix');
-    expect(migration).toContain('left(p_bid_object_key, length(v_prefix)) <> v_prefix');
-    expect(migration).toContain('left(p_ask_object_key, length(v_prefix)) <> v_prefix');
+    expect(migration).toContain("p_mid_object_key <> v_prefix || 'mid.csv'");
+    expect(migration).toContain("p_bid_object_key <> v_prefix || 'bid.csv'");
+    expect(migration).toContain("p_ask_object_key <> v_prefix || 'ask.csv'");
   });
 });
