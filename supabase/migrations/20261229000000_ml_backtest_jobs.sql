@@ -87,7 +87,7 @@ BEGIN
     OR p_request IS NULL OR jsonb_typeof(p_request) <> 'object'
     OR p_price_side IS NULL OR p_price_side NOT IN ('mid', 'bid-ask')
     OR p_upload_bytes IS NULL OR p_upload_bytes NOT BETWEEN 1 AND 104857600
-    OR p_upload_sha256 IS NULL OR p_upload_sha256 !~ '^[a-f0-9]{64}    RAISE EXCEPTION 'invalid ML backtest request' USING ERRCODE = '22023';
+    OR p_upload_sha256 IS NULL OR length(p_upload_sha256) <> 64 OR p_upload_sha256 ~ '[^a-f0-9]' THEN
   END IF;
 
   v_prefix := p_created_by::text || '/' || p_id::text || '/';
