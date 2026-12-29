@@ -1,5 +1,33 @@
+import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import { baseTimeframeWarmupMs, buildEvaluationWalkForwardSplits } from './backtest-ml-csv';
+import { baseTimeframeWarmupMs, buildEvaluationWalkForwardSplits, resolveHistoricalCsvBacktestFiles } from './backtest-ml-csv';
+
+describe('historical CSV backtest input adapters', () => {
+  const memoryFile = { open: () => Readable.from([]) };
+
+  it('accepts a single in-memory MID stream without requiring a server file path', () => {
+    const result = resolveHistoricalCsvBacktestFiles({ side: 'mid' }, { single: memoryFile });
+    expect(result.single).toBe(memoryFile);
+    expect(result.singleMid).toBe(true);
+    expect(result.paired).toBe(false);
+  });
+
+  it('accepts matched in-memory BID and ASK streams', () => {
+    const result = resolveHistoricalCsvBacktestFiles(
+      { side: 'bid-ask' }, { bid: memoryFile, ask: memoryFile },
+    );
+    expect(result.bid).toBe(memoryFile);
+    expect(result.ask).toBe(memoryFile);
+    expect(result.paired).toBe(true);
+    expect(result.singleMid).toBe(false);
+  });
+
+  it('rejects incomplete or mismatched injected quote inputs', () => {
+    expect(resolveHistoricalCsvBacktestFiles({ side: 'bid-ask' }, { bid: memoryFile }).paired).toBe(false);
+    expect(resolveHistoricalCsvBacktestFiles({ side: 'mid' }, { bid: memoryFile, ask: memoryFile }).singleMid).toBe(false);
+    expect(resolveHistoricalCsvBacktestFiles({ side: 'bid-ask' }, { single: memoryFile }).paired).toBe(false);
+  });
+});
 
 describe('historical CSV backtest evaluation window', () => {
   it('loads a generous base-indicator warm-up allowance for intraday and daily bars', () => {
