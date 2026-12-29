@@ -13,6 +13,20 @@ AS $function$
       WHERE jsonb_typeof(entry.value) <> 'number'
     );
 $function$;
+
+CREATE OR REPLACE FUNCTION public.ml_jsonb_object_key_count(value jsonb)
+RETURNS integer
+LANGUAGE sql
+IMMUTABLE
+STRICT
+SET search_path = pg_catalog
+AS $function$
+  SELECT CASE
+    WHEN jsonb_typeof(value) = 'object' THEN (SELECT count(*)::integer FROM jsonb_object_keys(value))
+    ELSE -1
+  END;
+$function$;
+
 ALTER TABLE public.ml_prediction_observations
   ADD COLUMN IF NOT EXISTS feature_dataset_id text;
 
@@ -32,7 +46,7 @@ ALTER TABLE public.ml_prediction_observations
   ADD CONSTRAINT ml_prediction_observations_feature_snapshot_check
     CHECK (
       jsonb_typeof(feature_snapshot) = 'object'
-      AND jsonb_object_length(feature_snapshot) BETWEEN 14 AND 30
+      AND public.ml_jsonb_object_key_count(feature_snapshot) BETWEEN 14 AND 30
       AND feature_snapshot ?& ARRAY['return1', 'return3', 'return5', 'return10', 'return20', 'rsi14', 'macd', 'macdSignal', 'sma20Distance', 'sma50Distance', 'sma200Distance', 'bollingerWidth', 'volumeChange', 'atr14Pct']
       AND public.ml_jsonb_object_values_are_numbers(feature_snapshot)
     ),

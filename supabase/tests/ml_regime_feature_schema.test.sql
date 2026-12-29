@@ -18,10 +18,10 @@ select ok(
     from pg_constraint
     where conrelid = 'public.ml_prediction_observations'::regclass
       and conname = 'ml_prediction_observations_feature_snapshot_check'
-      and position('jsonb_object_length' in pg_get_constraintdef(oid)) > 0
+      and position('ml_jsonb_object_key_count' in pg_get_constraintdef(oid)) > 0
       and position('50' in pg_get_constraintdef(oid)) > 0
   ),
-  'feature snapshots support the current MTF vector size within the 18-50 key bound'
+  'feature snapshots support legacy and regime-aware vectors up to 50 keys'
 );
 
 select ok(to_regclass('public.ml_model_deployment_events') is not null, 'append-only model deployment history exists');
