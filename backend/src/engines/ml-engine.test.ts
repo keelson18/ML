@@ -47,6 +47,35 @@ describe('ML intelligence engine', () => {
     expect(result.confidence).toBe(0.7);
   });
 
+  it('accepts calibrated MTF predictions when both base and feature-dataset lineage are present', async () => {
+    const datasetId = await fingerprintCandleDataset('BTCUSD', '1h', baseContext.candles);
+    const result = mlIntelligenceEngine.analyze({
+      ...baseContext,
+      datasetId,
+      prediction: await prediction({
+        feature_schema_version: 'ohlcv-mtf-compact-v1',
+        feature_dataset_id: 'higher-timeframe-feature-fingerprint',
+      }),
+    });
+
+    expect(result.status).toBe('ok');
+    expect(result.result.usable).toBe(true);
+    expect(result.result.lineageComplete).toBe(true);
+  });
+
+  it('rejects MTF predictions without their higher-timeframe feature fingerprint', async () => {
+    const datasetId = await fingerprintCandleDataset('BTCUSD', '1h', baseContext.candles);
+    const result = mlIntelligenceEngine.analyze({
+      ...baseContext,
+      datasetId,
+      prediction: await prediction({ feature_schema_version: 'ohlcv-mtf-compact-v1' }),
+    });
+
+    expect(result.status).toBe('degraded');
+    expect(result.result.usable).toBe(false);
+    expect(result.result.lineageComplete).toBe(false);
+  });
+
   it('uses directional confidence for bearish predictions rather than raw P(up)', async () => {
     const result = mlIntelligenceEngine.analyze({
       ...baseContext,

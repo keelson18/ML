@@ -24,7 +24,8 @@ export interface MLPredictionAnalysis {
 }
 
 const ENGINE_NAME = 'ml-intelligence';
-const ENGINE_VERSION = '1.0.0';
+const ENGINE_VERSION = '1.1.0';
+const SUPPORTED_FEATURE_SCHEMAS = new Set(['ohlcv-indicators-14-v1', 'ohlcv-mtf-compact-v1']);
 
 export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
   analyze(context: MLEngineContext): EngineResult<MLPredictionAnalysis>;
@@ -42,7 +43,14 @@ export const mlIntelligenceEngine: IntelligenceEngine<MLPredictionAnalysis> & {
           ? (prediction?.probabilities?.no_trade ?? 0.5)
           : (prediction?.probabilities?.buy ?? prediction?.probability ?? 0.5));
     const featureCount = context.featureSnapshot ? Object.keys(context.featureSnapshot).length : 0;
-    const lineageComplete = Boolean(prediction?.model_version && prediction.training_dataset_id && context.datasetId && featureCount > 0);
+    const featureSchemaSupported = Boolean(prediction?.feature_schema_version
+      && SUPPORTED_FEATURE_SCHEMAS.has(prediction.feature_schema_version));
+    // MTF features depend on higher-timeframe candles in addition to the base
+    // chart series. Require their independent fingerprint before trusting lineage.
+    const featureDatasetLineageComplete = prediction?.feature_schema_version !== 'ohlcv-mtf-compact-v1'
+      || Boolean(prediction.feature_dataset_id);
+    const lineageComplete = Boolean(prediction?.model_version && prediction.training_dataset_id
+      && context.datasetId && featureCount > 0 && featureDatasetLineageComplete);
     const lineageMatches = Boolean(
       prediction
       && prediction.pair === context.symbol
