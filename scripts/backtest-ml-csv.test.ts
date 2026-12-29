@@ -12,6 +12,23 @@ describe('historical CSV backtest input adapters', () => {
     expect(result.paired).toBe(false);
   });
 
+  it('preserves the CLI MID file-path adapter when no injected streams are supplied', () => {
+    const result = resolveHistoricalCsvBacktestFiles({ side: 'mid', file: './data.csv' });
+    expect(result.single).toBeDefined();
+    expect(result.singleMid).toBe(true);
+    expect(result.paired).toBe(false);
+  });
+
+  it('preserves the CLI paired BID/ASK file-path adapter when no injected streams are supplied', () => {
+    const result = resolveHistoricalCsvBacktestFiles({
+      side: 'bid-ask', 'bid-file': './bid.csv', 'ask-file': './ask.csv',
+    });
+    expect(result.bid).toBeDefined();
+    expect(result.ask).toBeDefined();
+    expect(result.paired).toBe(true);
+    expect(result.singleMid).toBe(false);
+  });
+
   it('accepts matched in-memory BID and ASK streams', () => {
     const result = resolveHistoricalCsvBacktestFiles(
       { side: 'bid-ask' }, { bid: memoryFile, ask: memoryFile },
