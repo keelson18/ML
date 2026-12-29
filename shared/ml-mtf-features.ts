@@ -1,6 +1,6 @@
 import { computeMlFeatures, computeRsi, ML_FEATURE_NAMES, type MlCandle } from './ml-features.ts';
 
-export const MTF_FEATURE_SCHEMA_V1 = 'ohlcv-mtf-compact-v1' as const;
+export const MTF_FEATURE_SCHEMA_V1 = 'ohlcv-regime-mtf-compact-v2' as const;
 const TIMEFRAME_SECONDS: Record<string, number> = {
   '15m': 900, '30m': 1_800, '1h': 3_600, '4h': 14_400, '1d': 86_400,
 };
@@ -12,7 +12,8 @@ const MTF_TIMEFRAMES: Record<string, readonly string[]> = {
 };
 const COMPACT_FEATURE_NAMES = [
   'return1', 'return5', 'return20', 'rsi14', 'sma20Distance',
-  'bollingerWidth20', 'volumeChange', 'atr14Pct',
+  'bollingerWidth20', 'volumeChange', 'atr14Pct', 'regimeTrendDirection',
+  'regimeTrendStrength', 'regimeVolatilityRatio', 'regimeRangePosition',
 ] as const;
 
 export function mtfFeatureNames(timeframe: string): string[] {
@@ -55,11 +56,19 @@ function compactHigherFeatures(candles: readonly MlCandle[]): Map<number, number
     const range = Math.max(candle.high - candle.low, Math.abs(candle.high - previousClose), Math.abs(candle.low - previousClose));
     atr[i] = i < 14 ? range : (atr[i - 1]! * 13 + range) / 14;
   }
+  const trueRanges = candles.map((candle, index) => index === 0 ? 0 : Math.max(
+    candle.high - candle.low,
+    Math.abs(candle.high - closes[index - 1]!),
+    Math.abs(candle.low - closes[index - 1]!),
+  ));
+  const meanTrueRange50 = trueRanges.map((_, index) => index < 49 ? Number.NaN
+    : trueRanges.slice(index - 49, index + 1).reduce((sum, value) => sum + value, 0) / 50);
   const result = new Map<number, number[]>();
-  for (let i = 20; i < candles.length; i += 1) {
+  for (let i = 50; i < candles.length; i += 1) {
     const price = closes[i]!;
     const window = closes.slice(i - 19, i + 1);
     const mean = window.reduce((sum, value) => sum + value, 0) / 20;
+    const trendMean50 = closes.slice(i - 49, i + 1).reduce((sum, value) => sum + value, 0) / 50;
     const variance = window.reduce((sum, value) => sum + (value - mean) ** 2, 0) / 20;
     const previousVolume = candles[i - 1]!.volume;
     result.set(i, [
@@ -71,6 +80,11 @@ function compactHigherFeatures(candles: readonly MlCandle[]): Map<number, number
       (4 * Math.sqrt(variance)) / mean,
       candles[i]!.volume / (previousVolume || 1) - 1,
       atr[i]! / price,
+      Math.sign(mean - trendMean50),
+      Math.abs(mean - trendMean50) / (atr[i]! || price * 1e-8),
+      atr[i]! / (meanTrueRange50[i]! || atr[i]! || price * 1e-8),
+      (price - Math.min(...candles.slice(i - 19, i + 1).map((item) => item.low))) /
+        (Math.max(...candles.slice(i - 19, i + 1).map((item) => item.high)) - Math.min(...candles.slice(i - 19, i + 1).map((item) => item.low)) || price * 1e-8),
     ]);
   }
   return result;
@@ -102,7 +116,7 @@ export function computeMtfFeatures(
   for (const higher of required) {
     validateTimeframe(higher);
     const series = higherCandles[higher];
-    if (!series || series.length < 21) throw new Error(`At least 21 closed ${higher} candles are required for MTF features.`);
+    if (!series || series.length < 51) throw new Error(`At least 51 closed ${higher} candles are required for regime-aware MTF features.`);
   }
 
   const base = computeMlFeatures(baseCandles, options);
@@ -129,7 +143,7 @@ export function computeMtfFeatures(
       let selected: number[] | undefined;
       // Search backward so only a higher candle that has fully closed by this
       // base candle's close can contribute to the feature vector.
-      for (let index = source.candles.length - 1; index >= 20; index -= 1) {
+      for (let index = source.candles.length - 1; index >= 50; index -= 1) {
         if (source.candles[index]!.time + source.seconds <= baseCloseTime) {
           selected = source.rows.get(index);
           break;

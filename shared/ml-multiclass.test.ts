@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { labelThreeClass } from './ml-features';
-import { applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, softmax, trainSoftmax } from './ml-multiclass';
+import { MTF_FEATURE_SCHEMA_V1 } from './ml-mtf-features';
+import { applyTemperatureScaling, fitTemperatureScaling, groupedPredictionMetrics, predictSoftmax, predictionMetrics, probabilityMetrics, softmax, trainSoftmax } from './ml-multiclass';
 
 describe('versioned three-class prediction foundation', () => {
   it('retains SELL, neutral and BUY outcomes at the threshold boundaries', () => {
@@ -24,9 +25,32 @@ describe('versioned three-class prediction foundation', () => {
   });
 
 
+  it('balances regime contributions using only the supplied training groups', () => {
+    const features = [[0], [1], [2], [3], [4], [5]];
+    const labels = [0, 0, 1, 1, 2, 2];
+    const groups = ['trend', 'trend', 'trend', 'range', 'range', 'range'];
+    const model = trainSoftmax(features, labels, 20, 0.05, 'test-regime-schema', groups);
+    expect(model.classCounts).toEqual([2, 2, 2]);
+    expect(model.weights.flat().every(Number.isFinite)).toBe(true);
+    expect(() => trainSoftmax(features, labels, 20, 0.05, 'test-regime-schema', ['trend'])).toThrow(/matching the training rows/);
+  });
+
+  it('reports classification and probability quality separately for each market regime', () => {
+    const metrics = groupedPredictionMetrics(
+      ['bullish:normal', 'bullish:normal', 'ranging:high-vol', 'ranging:high-vol'],
+      [2, 1, 0, 1],
+      [[0.05, 0.05, 0.9], [0.1, 0.8, 0.1], [0.8, 0.1, 0.1], [0.1, 0.8, 0.1]],
+      [2, 1, 0, 2],
+    );
+    expect(metrics['bullish:normal']).toMatchObject({ samples: 2, accuracy: 1 });
+    expect(metrics['ranging:high-vol']?.samples).toBe(2);
+    expect(metrics['ranging:high-vol']?.brierScore).toBeGreaterThan(0);
+    expect(() => groupedPredictionMetrics(['trend'], [2, 1], [[0.1, 0.1, 0.8], [0.1, 0.8, 0.1]], [2, 1])).toThrow(/matching non-empty/);
+  });
+
   it('binds model artifacts to the feature schema used during training', () => {
-    const model = trainSoftmax([[-2, 0], [-1, 0], [0, 1], [0.2, 1], [1, 2], [2, 2]], [0, 0, 1, 1, 2, 2], 100, 0.1, 'ohlcv-mtf-compact-v1');
-    expect(model.featureSchemaVersion).toBe('ohlcv-mtf-compact-v1');
+    const model = trainSoftmax([[-2, 0], [-1, 0], [0, 1], [0.2, 1], [1, 2], [2, 2]], [0, 0, 1, 1, 2, 2], 100, 0.1, MTF_FEATURE_SCHEMA_V1);
+    expect(model.featureSchemaVersion).toBe(MTF_FEATURE_SCHEMA_V1);
     expect(predictSoftmax(model, [0, 1]).reduce((sum, value) => sum + value, 0)).toBeCloseTo(1);
   });
 
@@ -53,6 +77,20 @@ describe('versioned three-class prediction foundation', () => {
     expect(result.calibrated).toBe(false);
     expect(result.method).toBeNull();
     expect(result.temperature).toBe(1);
+  });
+
+  it('reports multiclass Brier score and log loss for held-out probabilities', () => {
+    const result = probabilityMetrics([[0.9, 0.05, 0.05], [0.1, 0.8, 0.1]], [0, 1]);
+    expect(result.samples).toBe(2);
+    expect(result.brierScore).toBeGreaterThanOrEqual(0);
+    expect(result.brierScore).toBeLessThan(0.1);
+    expect(result.logLoss).toBeGreaterThan(0);
+    expect(result.logLoss).toBeLessThan(0.2);
+  });
+
+  it('rejects malformed probability rows and labels', () => {
+    expect(() => probabilityMetrics([[0.5, 0.5, 0]], [3])).toThrow();
+    expect(() => probabilityMetrics([], [])).toThrow();
   });
 
   it('reports per-class metrics and confusion matrix', () => {

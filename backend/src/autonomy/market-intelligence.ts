@@ -1,6 +1,6 @@
 import type { Timeframe } from '../../../src/lib/types';
-import { getCanonicalMarket, getCanonicalMarketUniverse } from '../../../src/lib/markets';
-import { providerSupport, supportsTimeframe } from '../../../src/lib/marketCapabilities';
+import { getCanonicalMarket, getCanonicalMarketUniverse, getTrackedMarkets } from '../../../src/lib/markets';
+import { supportsTimeframe } from '../../../src/lib/marketCapabilities';
 import { config } from '../config';
 import { analyze } from '../services/decisionService';
 import { getMarketAvailability, recordProviderTimeframeAvailability, recordProviderTimeframeError, recordProviderUnavailable } from '../services/marketAvailability';
@@ -80,8 +80,7 @@ export class MarketIntelligenceScheduler {
         // Scan every active instrument with a real provider mapping. Readiness is evaluated
         // per symbol/timeframe below; one failing timeframe must not stall the whole universe.
         const providerStatus = getMarketAvailability();
-        const markets = getCanonicalMarketUniverse().filter((market) =>
-          market.isActive && providerSupport(market).supported);
+        const markets = getTrackedMarkets();
         const verifiedSymbols = new Set(providerStatus
           .filter((item) => item.timeframes?.some((frame) => frame.status === 'verified'))
           .map((item) => item.symbol));

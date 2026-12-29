@@ -18,7 +18,11 @@ export async function authenticatedBackendRequest<T>(path: string, init: Request
   }
   const { raw, payload } = await readJsonSafe<T & { error?: string; reason?: string }>(response);
   if (!response.ok) {
-    if (payload?.error) throw new Error(payload.error);
+    if (payload?.error) {
+      const blockers = (payload as { blockers?: unknown }).blockers;
+      const blockerText = Array.isArray(blockers) ? blockers.filter((item): item is string => typeof item === 'string').join('; ') : '';
+      throw new Error(blockerText ? payload.error + ' ' + blockerText : payload.error);
+    }
     if (response.status !== 401 && (!raw || [502, 503, 504].includes(response.status))) {
       throw new Error('The trading backend is unreachable. Check that it is running, then retry.');
     }
@@ -649,4 +653,86 @@ export async function fetchTraderHistory<T>(kind: 'journal' | 'reviews' | 'event
   const key = { journal: 'entries', reviews: 'reviews', events: 'events', orders: 'orders' }[kind];
   const result = await authenticatedBackendRequest<Record<string, T[]>>(`/api/v1/trader/${kind}?limit=20`);
   return result[key] ?? [];
+}
+
+
+export interface AdminMLLifecycleResult {
+  ok?: boolean;
+  version?: string;
+  symbol?: string;
+  timeframe?: Timeframe;
+  reason?: string;
+  action?: 'approve' | 'rollback';
+  activated?: boolean;
+  metrics?: unknown;
+  costEvidence?: { feeRatePerSide: number; spreadRateRoundTrip: number; slippageRatePerSide: number; source: string };
+  blockers?: string[];
+  error?: string;
+}
+
+export async function retrainAdminMLModel(symbol: string, timeframe: Timeframe, reason: string, confirmCostAssumptions: boolean): Promise<AdminMLLifecycleResult> {
+  return authenticatedBackendRequest<AdminMLLifecycleResult>('/api/v1/admin/ml/models/' + encodeURIComponent(symbol) + '/' + encodeURIComponent(timeframe) + '/retrain', {
+    method: 'POST', body: JSON.stringify({ reason, confirmCostAssumptions }),
+  });
+}
+
+export async function approveAdminMLModel(symbol: string, timeframe: Timeframe, version: string, reason: string): Promise<AdminMLLifecycleResult> {
+  return authenticatedBackendRequest<AdminMLLifecycleResult>('/api/v1/admin/ml/models/' + encodeURIComponent(symbol) + '/' + encodeURIComponent(timeframe) + '/' + encodeURIComponent(version) + '/approve', {
+    method: 'POST', body: JSON.stringify({ reason }),
+  });
+}
+
+export async function rollbackAdminMLModel(symbol: string, timeframe: Timeframe, reason: string): Promise<AdminMLLifecycleResult> {
+  return authenticatedBackendRequest<AdminMLLifecycleResult>('/api/v1/admin/ml/models/' + encodeURIComponent(symbol) + '/' + encodeURIComponent(timeframe) + '/rollback', {
+    method: 'POST', body: JSON.stringify({ reason }),
+  });
+}
+
+export interface AdminMLModelEvidence {
+  version: string;
+  trainedAt: string;
+  dataRange: { start: number; end: number };
+  trainingDatasetId: string;
+  edgeStatus: string;
+  calibrated: boolean;
+  calibrationMethod: string | null;
+  calibrationSamples: number | null;
+  testMetrics: {
+    accuracy: number | null;
+    macroF1: number | null;
+    samples: number | null;
+    brierScore: number | null;
+    logLoss: number | null;
+    expectedNetReturnPct: number | null;
+    expectedNetReturnSamples: number | null;
+    regimeMetrics: Record<string, { samples: number; accuracy: number; macroF1: number; balancedAccuracy: number; brierScore: number; logLoss: number }>;
+    baselineComparison: unknown;
+    majorityBaselineComparison: unknown;
+  };
+  costAssumptions: {
+    fee?: number;
+    spread?: number;
+    slippage?: number;
+    source?: string;
+    status?: string;
+  } | null;
+  approval: { approved: boolean; blockers: string[] };
+}
+
+export interface AdminMLModelStatus {
+  symbol: string;
+  timeframe: Timeframe;
+  horizon: number;
+  activeDeployment: { version: string; action: 'approve' | 'rollback'; deployedAt: string; reason: string } | null;
+  activeModel: AdminMLModelEvidence | null;
+  latestCandidate: AdminMLModelEvidence | null;
+  candidates: AdminMLModelEvidence[];
+  history: Array<{ id: string; version: string; action: 'approve' | 'rollback'; reason: string; actorId: string; occurredAt: string }>;
+  generatedAt: string;
+}
+
+export async function fetchAdminMLModelStatus(symbol: string, timeframe: Timeframe): Promise<AdminMLModelStatus> {
+  return authenticatedBackendRequest<AdminMLModelStatus>(
+    '/api/v1/admin/ml/models/' + encodeURIComponent(symbol) + '/' + encodeURIComponent(timeframe) + '/status',
+  );
 }

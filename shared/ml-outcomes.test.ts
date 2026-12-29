@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyMlOutcome, classifyMlPredictionError, multiclassBrierScore } from './ml-outcomes';
+import { classifyMlOutcome, classifyMlPredictionError, locateOutcomeOrigin, multiclassBrierScore } from './ml-outcomes';
 
 describe('ML prediction outcome metrics', () => {
   it('classifies moves outside the neutral band', () => {
@@ -21,6 +21,19 @@ describe('ML prediction outcome metrics', () => {
     expect(classifyMlPredictionError('NO_TRADE', 'BUY')).toBe('missed_bullish_move');
     expect(classifyMlPredictionError('SELL', 'NO_TRADE')).toBe('false_bearish_signal');
     expect(classifyMlPredictionError('BUY', 'BUY')).toBe('correct_prediction');
+  });
+
+  it('does not treat observations outside a rolling candle window as missing data', () => {
+    expect(locateOutcomeOrigin([200, 300, 400], 100)).toEqual({ status: 'outside_window' });
+    expect(locateOutcomeOrigin([200, 300, 400], 500)).toEqual({ status: 'outside_window' });
+  });
+
+  it('marks a missing candle only when its timestamp falls inside the fetched window', () => {
+    expect(locateOutcomeOrigin([200, 300, 400], 350)).toEqual({ status: 'missing_within_window' });
+  });
+
+  it('returns the exact candle index for a prediction origin', () => {
+    expect(locateOutcomeOrigin([200, 300, 400], 300)).toEqual({ status: 'found', index: 1 });
   });
 
   it('rejects malformed probabilities and thresholds', () => {

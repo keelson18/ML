@@ -70,6 +70,16 @@ export interface ProviderSupport {
   sourceSymbol: string | null;
   reason: string;
 }
+export type ScannerMarketGroup = 'forex' | 'crypto' | 'gold' | 'indices' | 'commodities' | 'stocks';
+
+/** Split gold from the broader commodity bucket while retaining the canonical market type. */
+export function scannerMarketGroup(market: Market): ScannerMarketGroup {
+  if (market.marketType === 'commodity') return market.baseAsset === 'XAU' || market.symbol === 'XAUUSD' ? 'gold' : 'commodities';
+  if (market.marketType === 'index') return 'indices';
+  if (market.marketType === 'stock') return 'stocks';
+  return market.marketType;
+}
+
 
 export function providerSupport(market: Market): ProviderSupport {
   if (!market.isActive) {

@@ -1,9 +1,10 @@
 export interface MlCandle { time: number; open: number; high: number; low: number; close: number; volume: number }
 
-/** Ordered feature contract for the current single-timeframe OHLCV model. */
+/** Ordered, versioned OHLCV plus market-regime feature contract. */
 export const ML_FEATURE_NAMES = [
   'return1', 'return3', 'return5', 'return10', 'return20', 'rsi14', 'macd', 'macdSignal',
   'sma20Distance', 'sma50Distance', 'sma200Distance', 'bollingerWidth', 'volumeChange', 'atr14Pct',
+  'regimeTrendDirection', 'regimeTrendStrength', 'regimeVolatilityRatio', 'regimeRangePosition',
 ] as const;
 
 export type MlFeatureName = typeof ML_FEATURE_NAMES[number];
@@ -149,11 +150,19 @@ export function computeMlFeatures(
     return (4 * Math.sqrt(sumSquared / 20)) / middle;
   });
   const volumeChange = volumes.map((volume, index) => index === 0 ? 0 : volume / (volumes[index - 1]! || 1) - 1);
+  const trueRanges = new Array<number>(closes.length).fill(0);
   const atr = new Array<number>(closes.length).fill(0);
   for (let i = 1; i < closes.length; i += 1) {
     const trueRange = Math.max(highs[i]! - lows[i]!, Math.abs(highs[i]! - closes[i - 1]!), Math.abs(lows[i]! - closes[i - 1]!));
+    trueRanges[i] = trueRange;
     atr[i] = i < 14 ? trueRange : (atr[i - 1]! * 13 + trueRange) / 14;
   }
+  // A rolling 50-bar true-range mean provides a slow volatility reference.
+  // Every value uses the current and preceding bars only.
+  const meanTrueRange50 = trueRanges.map((_, index) => {
+    if (index < 49) return Number.NaN;
+    return trueRanges.slice(index - 49, index + 1).reduce((sum, value) => sum + value, 0) / 50;
+  });
 
   const features: number[][] = [];
   const labels: Array<number | null> = [];
@@ -174,6 +183,14 @@ export function computeMlFeatures(
       macdLine[i]! / price, macdSignal[i]! / price,
       ma20[i]! / price - 1, ma50[i]! / price - 1, ma200[i]! / price - 1,
       bbWidth[i]!, volumeChange[i]!, atr[i]! / price,
+      Math.sign(ma20[i]! - ma50[i]!),
+      Math.abs(ma20[i]! - ma50[i]!) / (atr[i]! || price * 1e-8),
+      atr[i]! / (meanTrueRange50[i]! || atr[i]! || price * 1e-8),
+      (() => {
+        const windowHigh = Math.max(...highs.slice(i - 19, i + 1));
+        const windowLow = Math.min(...lows.slice(i - 19, i + 1));
+        return (price - windowLow) / (windowHigh - windowLow || price * 1e-8);
+      })(),
     ]);
     labels.push(label ?? null);
     sampleIndices.push(i);

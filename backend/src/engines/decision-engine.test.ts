@@ -280,6 +280,59 @@ describe('master decision staged behavior', () => {
     expect(result.result.noTradeReasonCode).toBe(NO_TRADE_REASONS.COST_ASSUMPTIONS_MISSING);
   });
 
+  it('blocks an approved BUY prediction when its calibrated expected move cannot cover round-trip costs', () => {
+    forceSignal('buy');
+    const latest = candles.at(-1)!;
+    const prediction = {
+      pair: 'BTCUSD', timeframe: '1h' as const, schema_version: 'prediction-v2' as const,
+      feature_schema_version: 'ohlcv-regime-18-v2' as const, prediction: 'BUY' as const,
+      probability: 0.8, directional_probability: 0.8,
+      probabilities: { buy: 0.8, sell: 0.1, no_trade: 0.1 },
+      calibrated: true, calibration_method: 'validation-buckets-v1',
+      expected_move_pct: 0.1, expected_move_calibrated: true,
+      model_version: 'approved-model', training_dataset_id: 'training-dataset',
+      feature_snapshot: { regimeTrendStrength: 1 }, confidence: 'medium' as const,
+      edge_status: 'approved' as const, dataset_id: 'fixture-dataset',
+      data_end: latest.time, data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString(),
+      higher_timeframe_alignment: 'aligned' as const, abstention_reasons: [],
+    };
+    const result = masterDecisionEngine.analyze(context({
+      ml: { prediction, featureSnapshot: prediction.feature_snapshot, datasetId: 'fixture-dataset' },
+    })).result;
+    expect(result.decision).toBe('NO_TRADE');
+    expect(result.noTradeReasonCode).toBe(NO_TRADE_REASONS.ML_EXPECTED_MOVE_BELOW_COSTS);
+    expect(result.decisionTrace.gates.find((gate) => gate.name === 'ml_expected_move')?.passed).toBe(false);
+  });
+
+  it('accepts a SELL model edge only when the signed calibrated move covers costs in the sell direction', () => {
+    const fallingCandles = candles.map((candle, index) => {
+      const close = 200 - index * 0.4;
+      return { ...candle, open: close + 0.1, high: close + 0.3, low: close - 0.3, close };
+    });
+    forceSignal('sell', 0.99, undefined, fallingCandles);
+    const latest = fallingCandles.at(-1)!;
+    const prediction = {
+      pair: 'BTCUSD', timeframe: '1h' as const, schema_version: 'prediction-v2' as const,
+      feature_schema_version: 'ohlcv-regime-18-v2' as const, prediction: 'SELL' as const,
+      probability: 0.8, directional_probability: 0.8,
+      probabilities: { buy: 0.1, sell: 0.8, no_trade: 0.1 },
+      calibrated: true, calibration_method: 'validation-buckets-v1',
+      expected_move_pct: -0.3, expected_move_calibrated: true,
+      model_version: 'approved-model', training_dataset_id: 'training-dataset',
+      feature_snapshot: { regimeTrendStrength: 1 }, confidence: 'medium' as const,
+      edge_status: 'approved' as const, dataset_id: 'fixture-dataset',
+      data_end: latest.time, data_fetched_at: Date.now(), prediction_timestamp: new Date().toISOString(),
+      higher_timeframe_alignment: 'aligned' as const, abstention_reasons: [],
+    };
+    const result = masterDecisionEngine.analyze(context({
+      candles: fallingCandles,
+      ml: { prediction, featureSnapshot: prediction.feature_snapshot, datasetId: 'fixture-dataset' },
+    })).result;
+    expect(result.decisionTrace.gates.find((gate) => gate.name === 'ml_expected_move')?.passed).toBe(true);
+    expect(result.decisionTrace.gates.find((gate) => gate.name === 'ml_expected_move')?.reason).toContain('0.130%');
+    expect(result.decision).toBe('SELL');
+  });
+
   it('covers direction, plan, account-risk, and contradiction combinations without levels on non-actions', () => {
     const combinations = ['buy', 'sell', 'neutral'] as const;
     const plans = [false, true];

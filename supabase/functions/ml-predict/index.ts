@@ -15,8 +15,9 @@ import { fingerprintFeatureDataset } from "../../../shared/ml-feature-dataset.ts
 import { fingerprintCandleDataset } from "../../../shared/candle-dataset.ts";
 import { selectClosedCandles } from "../../../src/lib/candle-clock.ts";
 import type { Timeframe } from "../../../src/lib/types.ts";
-import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
-import { calibratedExpectedMove, calibrateExpectedReturns, compareMulticlassWithBaseline, purgedChronologicalSplit, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
+import { PREDICTION_SCHEMA_VERSION, FEATURE_SCHEMA_OHLCV_V1, applyTemperatureScaling, fitTemperatureScaling, predictSoftmax, predictionMetrics, probabilityMetrics, groupedPredictionMetrics, trainSoftmax } from "../../../shared/ml-multiclass.ts";
+import { calibratedExpectedMove, calibrateExpectedReturns, compareMulticlassWithBaseline, evaluateDirectionalNetReturns, majorityClassPrediction, purgedChronologicalSplit, type ExecutionCostAssumptions, type PairedBaselineComparison, type ReturnCalibrationBucket } from "../../../shared/ml-baseline.ts";
+import { evaluateModelApproval } from "../../../shared/ml-approval.ts";
 
 function corsHeaders(origin: string | undefined): Record<string, string> {
   return {
@@ -130,12 +131,16 @@ const modelKey = (pair: string, timeframe: string) => `${pair}:${timeframe}`;
 async function ensureModel(supabase: SupabaseClient, pair: string, timeframe: string, accessToken: string): Promise<ModelState> {
   const key = modelKey(pair, timeframe);
   const existing = modelStates.get(key);
-  if (existing && Date.now() - existing.loadedAt < MODEL_CACHE_TTL_MS) return existing;
+  const cacheTtl = existing?.approvalState === 'approved' && !existing.metrics.noEdge
+    ? MODEL_CACHE_TTL_MS : Math.min(MODEL_CACHE_TTL_MS, 15_000);
+  if (existing && Date.now() - existing.loadedAt < cacheTtl) return existing;
   const persisted = await loadPersistedModel(supabase, pair, timeframe);
   if (persisted) {
     modelStates.set(key, persisted);
     const ageMs = Math.max(0, Date.now() - Date.parse(persisted.trainedAt));
     if (ageMs <= MODEL_MAX_AGE_MS) return persisted;
+    // A stale artifact remains diagnostic only while fresh training is attempted.
+    persisted.metrics.noEdge = true;
     if ((trainingRetryAfter.get(key) ?? 0) > Date.now()) {
       persisted.metrics.noEdge = true;
       return persisted;
@@ -195,6 +200,12 @@ interface ModelMetrics {
   momentumBaselineAccuracy: number;
   noEdge: boolean;
   baselineComparison: PairedBaselineComparison;
+  majorityBaselineComparison: PairedBaselineComparison;
+  brierScore?: number;
+  logLoss?: number;
+  regimeMetrics?: Record<string, { samples: number; accuracy: number; macroF1: number; balancedAccuracy: number; brierScore: number; logLoss: number }>;
+  expectedNetReturnPct?: number | null;
+  expectedNetReturnSamples?: number;
 }
 
 interface StoredModelArtifact {
@@ -237,14 +248,22 @@ function numberArray(value: unknown): number[] | undefined {
   return Array.isArray(value) && value.every((item) => typeof item === 'number' && Number.isFinite(item)) ? value : undefined;
 }
 
-function storedMetrics(value: unknown): { accuracy: number; f1: number; samples: number } | undefined {
+function storedMetrics(value: unknown): { accuracy: number; f1: number; samples: number; brierScore?: number; logLoss?: number } | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const metrics = value as Record<string, unknown>;
   if (typeof metrics.accuracy !== 'number' || !Number.isFinite(metrics.accuracy)
     || typeof metrics.f1 !== 'number' || !Number.isFinite(metrics.f1)
     || metrics.accuracy < 0 || metrics.accuracy > 1 || metrics.f1 < 0 || metrics.f1 > 1
-    || typeof metrics.samples !== 'number' || !Number.isInteger(metrics.samples) || metrics.samples <= 0) return undefined;
-  return { accuracy: metrics.accuracy, f1: metrics.f1, samples: metrics.samples };
+    || typeof metrics.samples !== 'number' || !Number.isInteger(metrics.samples) || metrics.samples <= 0
+    || (metrics.brierScore !== undefined && (typeof metrics.brierScore !== 'number' || !Number.isFinite(metrics.brierScore) || metrics.brierScore < 0 || metrics.brierScore > 2))
+    || (metrics.logLoss !== undefined && (typeof metrics.logLoss !== 'number' || !Number.isFinite(metrics.logLoss) || metrics.logLoss < 0))) return undefined;
+  return {
+    accuracy: metrics.accuracy,
+    f1: metrics.f1,
+    samples: metrics.samples,
+    ...(typeof metrics.brierScore === 'number' ? { brierScore: metrics.brierScore } : {}),
+    ...(typeof metrics.logLoss === 'number' ? { logLoss: metrics.logLoss } : {}),
+  };
 }
 
 function storedBaselineComparison(value: unknown): PairedBaselineComparison | undefined {
@@ -275,17 +294,10 @@ function storedCalibration(value: unknown): ReturnCalibrationBucket[] | undefine
   return valid ? value as ReturnCalibrationBucket[] : undefined;
 }
 
-function hasVerifiedApprovalEvidence(row: StoredModelArtifact, baselineComparison: PairedBaselineComparison | undefined): boolean {
-  const costs = row.cost_assumptions && typeof row.cost_assumptions === 'object'
-    ? row.cost_assumptions as Record<string, unknown> : null;
-  const netReturn = (row.test_metrics as Record<string, unknown> | null)?.expectedNetReturnPct;
-  const validCosts = Boolean(costs && costs.status === 'verified'
-    && ['spread', 'fee', 'slippage'].every((key) => {
-      const value = costs[key];
-      return typeof value === 'number' && Number.isFinite(value) && value >= 0;
-    }));
-  return row.calibrated === true && row.no_edge === false && baselineComparison?.beatsBaseline === true
-    && validCosts && typeof netReturn === 'number' && Number.isFinite(netReturn) && netReturn > 0;
+function hasVerifiedApprovalEvidence(row: StoredModelArtifact, baselineComparison: PairedBaselineComparison | undefined, majorityBaselineComparison: PairedBaselineComparison | undefined): boolean {
+  return baselineComparison?.beatsBaseline === true
+    && majorityBaselineComparison?.beatsBaseline === true
+    && evaluateModelApproval(row).approved;
 }
 
 async function loadPersistedModel(supabase: SupabaseClient, pair: string, timeframe: string): Promise<ModelState | undefined> {
@@ -294,8 +306,21 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     .eq('prediction_schema_version', PREDICTION_SCHEMA_VERSION)
     .eq('model_family', 'softmax-regression-v2')
     .eq('feature_schema_version', featureSchemaForTimeframe(timeframe)).eq('prediction_horizon', PRED_HORIZON);
-  // Prefer a previously approved artifact even when a newer candidate exists.
-  const approved = await baseQuery().eq('approval_state', 'approved').eq('calibrated', true).eq('no_edge', false)
+  // The latest append-only deployment event is the authoritative active version.
+  const { data: deployment, error: deploymentError } = await supabase.from('ml_model_deployment_events')
+    .select('model_version').eq('symbol', pair).eq('timeframe', timeframe)
+    .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle();
+  if (deploymentError) throw new Error(`Could not load ML deployment history: ${deploymentError.message}`);
+  const deployedVersion = typeof deployment?.model_version === 'string' ? deployment.model_version : undefined;
+  let deployedArtifact: Record<string, unknown> | null = null;
+  if (deployedVersion) {
+    const { data, error } = await baseQuery().eq('version', deployedVersion).maybeSingle();
+    if (error || !data) throw new Error('The active ML deployment points to an unavailable model artifact.');
+    deployedArtifact = data as unknown as Record<string, unknown>;
+  }
+  // Legacy approved artifacts remain a fallback for installations without deployment events.
+  const approved = deployedArtifact ? { data: deployedArtifact, error: null } : await baseQuery()
+    .eq('approval_state', 'approved').eq('calibrated', true).eq('no_edge', false)
     .order('trained_at', { ascending: false }).limit(1).maybeSingle();
   if (approved.error) throw new Error(`Could not load approved ML model: ${approved.error.message}`);
   const latest = approved.data ? approved : await baseQuery().in('approval_state', ['candidate', 'no_edge'])
@@ -304,6 +329,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   const data = latest.data;
   if (!data) return undefined;
   const row = data as unknown as StoredModelArtifact;
+  const deployed = deployedVersion !== undefined && row.version === deployedVersion;
   const weightsValue = row.weights;
   const featureNames = featureNamesForTimeframe(timeframe);
   const storedFeatureNames = Array.isArray(row.feature_names) && row.feature_names.every((name) => typeof name === 'string')
@@ -322,6 +348,16 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
   const train = storedMetrics(row.training_metrics);
   const test = storedMetrics(row.test_metrics);
   const baselineComparison = storedBaselineComparison((row.test_metrics as Record<string, unknown> | null)?.baselineComparison);
+  const majorityBaselineComparison = storedBaselineComparison((row.test_metrics as Record<string, unknown> | null)?.majorityBaselineComparison);
+  // Older artifacts may predate the majority-class benchmark. They remain usable
+  // for diagnostics, but cannot retain an approved/no-edge-clear state.
+  const missingMajorityBenchmark = majorityBaselineComparison === undefined;
+  const safeMajorityBaselineComparison: PairedBaselineComparison = majorityBaselineComparison ?? {
+    modelWins: 0, baselineWins: 0, discordantPairs: 0, modelAccuracy: 0, baselineAccuracy: 0,
+    modelWinsLowerBound: 0, beatsBaseline: false,
+  };
+  const approvalEvidenceValid = hasVerifiedApprovalEvidence(row, baselineComparison, majorityBaselineComparison);
+  const legacyApprovalDowngraded = row.approval_state === 'approved' && !approvalEvidenceValid;
   const calibration = storedCalibration(row.return_calibration);
   const baseline = Number(row.momentum_baseline_accuracy);
   const dataStart = Number(row.data_start);
@@ -339,14 +375,23 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     || typeof row.calibrated !== 'boolean'
     || typeof row.probability_temperature !== 'number' || !Number.isFinite(row.probability_temperature) || row.probability_temperature <= 0
     || (row.calibrated && (typeof row.calibration_method !== 'string' || row.calibration_method.length === 0 || typeof row.calibration_sample_count !== 'number' || row.calibration_sample_count < 100))
-    || (row.approval_state === 'approved' && !hasVerifiedApprovalEvidence(row, baselineComparison))
+    || (deployed && (!approvalEvidenceValid || missingMajorityBenchmark))
     || !trainingDatasetId
     || !Number.isFinite(dataStart) || !Number.isFinite(dataEnd) || dataEnd < dataStart
     || typeof row.trained_at !== 'string') throw new Error('Persisted ML model artifact failed schema validation.');
+  const persistedTestMetricValues = row.test_metrics as Record<string, unknown>;
   const metrics: ModelMetrics = {
     accuracy: test.accuracy, f1: test.f1, samples: test.samples,
     trainAccuracy: train.accuracy, trainF1: train.f1, trainSamples: train.samples,
-    momentumBaselineAccuracy: baseline, noEdge: row.no_edge, baselineComparison,
+    momentumBaselineAccuracy: baseline, noEdge: row.no_edge || !baselineComparison.beatsBaseline || !safeMajorityBaselineComparison.beatsBaseline || legacyApprovalDowngraded, baselineComparison, majorityBaselineComparison: safeMajorityBaselineComparison,
+    ...(test.brierScore !== undefined ? { brierScore: test.brierScore } : {}),
+    ...(test.logLoss !== undefined ? { logLoss: test.logLoss } : {}),
+    ...(persistedTestMetricValues.regimeMetrics && typeof persistedTestMetricValues.regimeMetrics === 'object'
+      ? { regimeMetrics: persistedTestMetricValues.regimeMetrics as ModelMetrics['regimeMetrics'] } : {}),
+    expectedNetReturnPct: typeof persistedTestMetricValues.expectedNetReturnPct === 'number'
+      ? persistedTestMetricValues.expectedNetReturnPct : null,
+    expectedNetReturnSamples: typeof persistedTestMetricValues.expectedNetReturnSamples === 'number'
+      ? persistedTestMetricValues.expectedNetReturnSamples : 0,
   };
   return {
     weights, mean, std, bias, metrics, returnCalibration: calibration,
@@ -354,7 +399,7 @@ async function loadPersistedModel(supabase: SupabaseClient, pair: string, timefr
     version: row.version, pair, timeframe, trainingDatasetId, featureSchemaVersion: featureSchemaForTimeframe(timeframe), featureNames,
     probabilityTemperature: row.probability_temperature, calibrated: row.calibrated,
     calibrationMethod: typeof row.calibration_method === 'string' ? row.calibration_method : null,
-    approvalState: row.approval_state, loadedAt: Date.now(),
+    approvalState: missingMajorityBenchmark || legacyApprovalDowngraded ? 'candidate' : deployed ? 'approved' : row.approval_state, loadedAt: Date.now(),
   };
 }
 
@@ -491,41 +536,83 @@ Deno.serve(async (req: Request) => {
       }
       const cachedModelState = pair && timeframe
         ? modelStates.get(modelKey(pair, timeframe))
-        : Array.from(modelStates.values()).filter((model) => Date.now() - model.loadedAt < MODEL_CACHE_TTL_MS).at(-1);
+        : undefined;
       const modelState = cachedModelState && Date.now() - cachedModelState.loadedAt < MODEL_CACHE_TTL_MS ? cachedModelState : undefined;
       let artifact: Record<string, unknown> | null = null;
+      let artifactIsDeployed = false;
       if (!modelState) {
-        let query = supabase.from('ml_model_artifacts')
-          .select('symbol,timeframe,version,trained_at,data_start,data_end,dataset_id,training_metrics,test_metrics,momentum_baseline_accuracy,no_edge,prediction_schema_version,class_counts,model_family,approval_state,feature_schema_version')
+        const selectArtifact = () => supabase.from('ml_model_artifacts')
+          .select('symbol,timeframe,version,trained_at,data_start,data_end,dataset_id,training_metrics,test_metrics,momentum_baseline_accuracy,no_edge,prediction_schema_version,class_counts,model_family,approval_state,feature_schema_version,calibrated,cost_assumptions')
           .eq('algorithm', 'softmax-regression-v2').eq('prediction_schema_version', PREDICTION_SCHEMA_VERSION)
           .eq('model_family', 'softmax-regression-v2').eq('prediction_horizon', PRED_HORIZON);
-        if (pair && timeframe) {
-          query = query.eq('symbol', pair).eq('timeframe', timeframe)
-            .eq('feature_schema_version', featureSchemaForTimeframe(timeframe));
+        const applyArtifactScope = (query: ReturnType<typeof selectArtifact>) => pair && timeframe
+          ? query.eq('symbol', pair).eq('timeframe', timeframe).eq('feature_schema_version', featureSchemaForTimeframe(timeframe))
+          : query;
+        let deploymentQuery = supabase.from('ml_model_deployment_events').select('symbol,timeframe,model_version');
+        if (pair && timeframe) deploymentQuery = deploymentQuery.eq('symbol', pair).eq('timeframe', timeframe);
+        const { data: deployment, error: deploymentError } = await deploymentQuery
+          .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle();
+        if (deploymentError) return jsonResponse({ error: 'Model deployment status is temporarily unavailable.' }, 503, headers);
+        if (typeof deployment?.model_version === 'string' && typeof deployment.symbol === 'string'
+          && typeof deployment.timeframe === 'string') {
+          const { data, error } = await selectArtifact().eq('symbol', deployment.symbol)
+            .eq('timeframe', deployment.timeframe).eq('feature_schema_version', featureSchemaForTimeframe(deployment.timeframe))
+            .eq('version', deployment.model_version).maybeSingle();
+          if (error || !data) return jsonResponse({ error: 'The active model deployment is unavailable.' }, 503, headers);
+          artifact = data as Record<string, unknown>;
+          artifactIsDeployed = true;
         }
-        query = query.order('trained_at', { ascending: false }).limit(1);
-        const { data, error } = await query.maybeSingle();
-        if (error) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
-        artifact = data as Record<string, unknown> | null;
+        if (!artifact) {
+          const { data: approvedArtifact, error: approvedError } = await applyArtifactScope(selectArtifact())
+            .eq('approval_state', 'approved').eq('calibrated', true).eq('no_edge', false)
+            .order('trained_at', { ascending: false }).limit(1).maybeSingle();
+          if (approvedError) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
+          if (approvedArtifact) {
+            artifact = approvedArtifact as Record<string, unknown>;
+          } else {
+            const { data, error } = await applyArtifactScope(selectArtifact()).in('approval_state', ['candidate', 'no_edge'])
+              .order('trained_at', { ascending: false }).limit(1).maybeSingle();
+            if (error) return jsonResponse({ error: 'Model status is temporarily unavailable.' }, 503, headers);
+            artifact = data as Record<string, unknown> | null;
+          }
+        }
       }
+      const artifactTestMetrics = artifact?.test_metrics && typeof artifact.test_metrics === 'object'
+        ? artifact.test_metrics as Record<string, unknown> : null;
+      const artifactBaselineComparison = storedBaselineComparison(artifactTestMetrics?.baselineComparison);
+      const artifactMajorityBaselineComparison = storedBaselineComparison(artifactTestMetrics?.majorityBaselineComparison);
+      const artifactHasBothBenchmarks = artifactBaselineComparison?.beatsBaseline === true
+        && artifactMajorityBaselineComparison?.beatsBaseline === true;
+      const artifactHasVerifiedApproval = Boolean(artifact
+        && hasVerifiedApprovalEvidence(artifact as unknown as StoredModelArtifact, artifactBaselineComparison, artifactMajorityBaselineComparison));
       const modelMetrics = modelState?.metrics ?? (artifact ? {
-        accuracy: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).accuracy,
-        f1: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).f1,
-        samples: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).samples,
+        accuracy: artifactTestMetrics?.accuracy,
+        f1: artifactTestMetrics?.f1,
+        samples: artifactTestMetrics?.samples,
+        brierScore: artifactTestMetrics?.brierScore,
+        logLoss: artifactTestMetrics?.logLoss,
+        regimeMetrics: artifactTestMetrics?.regimeMetrics,
+        expectedNetReturnPct: artifactTestMetrics?.expectedNetReturnPct,
+        expectedNetReturnSamples: artifactTestMetrics?.expectedNetReturnSamples,
         trainAccuracy: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).accuracy,
         trainF1: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).f1,
         trainSamples: artifact.training_metrics && (artifact.training_metrics as Record<string, unknown>).samples,
         momentumBaselineAccuracy: Number(artifact.momentum_baseline_accuracy),
-        noEdge: artifact.no_edge,
-        baselineComparison: artifact.test_metrics && (artifact.test_metrics as Record<string, unknown>).baselineComparison,
+        noEdge: artifact.no_edge !== false || !artifactHasBothBenchmarks,
+        baselineComparison: artifactBaselineComparison,
+        majorityBaselineComparison: artifactMajorityBaselineComparison,
       } : null);
-      const noEdge = modelState?.metrics.noEdge ?? artifact?.no_edge;
+      const noEdge = modelState?.metrics.noEdge ?? (artifact ? artifact.no_edge !== false || !artifactHasBothBenchmarks : undefined);
+      const approved = modelState
+        ? modelState.approvalState === 'approved' && modelState.calibrated && !modelState.metrics.noEdge
+        : (artifactIsDeployed || artifact?.approval_state === 'approved')
+          && artifact?.calibrated === true && !noEdge && artifactHasVerifiedApproval;
       return jsonResponse({
         trained: Boolean(modelState || artifact),
         version: modelState?.version ?? artifact?.version ?? 'untrained',
         trainedAt: modelState?.trainedAt ?? artifact?.trained_at ?? null,
         metrics: modelMetrics,
-        edgeStatus: noEdge === undefined ? 'untrained' : (noEdge ? 'no-edge' : modelState?.approvalState === 'approved' && modelState.calibrated ? 'approved' : artifact?.approval_state === 'approved' && artifact?.calibrated === true ? 'approved' : 'candidate'),
+        edgeStatus: noEdge === undefined ? 'untrained' : (noEdge ? 'no-edge' : approved ? 'approved' : 'candidate'),
         dataRange: modelState?.dataRange ?? (artifact ? { start: artifact.data_start, end: artifact.data_end } : null),
         pair: modelState?.pair ?? artifact?.symbol ?? pair ?? null,
         timeframe: modelState?.timeframe ?? artifact?.timeframe ?? timeframe ?? null,
@@ -712,7 +799,7 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: 'Unauthorized' }, 401, headers);
       }
       if (!(await checkRate(supabase, 'retrain', 2))) return jsonResponse({ error: 'Rate limit exceeded' }, 429, headers);
-      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown }>(req, MAX_ML_REQUEST_BYTES);
+      const parsedRequest = await readJsonRequest<{ pair?: unknown; timeframe?: unknown; executionCosts?: unknown; retrainReason?: unknown }>(req, MAX_ML_REQUEST_BYTES);
       if (!parsedRequest.ok) return jsonResponse({ error: parsedRequest.status === 413 ? 'Request body is too large.' : 'A valid JSON request body is required.' }, parsedRequest.status, headers);
       if (!parsedRequest.value || typeof parsedRequest.value !== 'object' || Array.isArray(parsedRequest.value)) {
         return jsonResponse({ error: 'A valid JSON object is required.' }, 400, headers);
@@ -727,7 +814,25 @@ Deno.serve(async (req: Request) => {
       // This endpoint is authorized by the dedicated x-api-key. The Authorization
       // bearer is only the Supabase gateway JWT (often the anon key), not a user token.
       // Pass no user token so fetchCandles uses the protected backend maintenance route.
-      const result = await retrainInternal(supabase, pair, timeframe, undefined);
+      let executionCosts: ExecutionCostAssumptions | undefined;
+      if (requestBody.executionCosts !== undefined) {
+        const suppliedCosts = requestBody.executionCosts && typeof requestBody.executionCosts === 'object' && !Array.isArray(requestBody.executionCosts)
+          ? requestBody.executionCosts as Record<string, unknown> : null;
+        const values = suppliedCosts ? [suppliedCosts.feeRatePerSide, suppliedCosts.spreadRateRoundTrip, suppliedCosts.slippageRatePerSide] : [];
+        if (!suppliedCosts || values.some((value) => typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value >= 1)) {
+          return jsonResponse({ error: 'Execution costs must include valid per-side fee/slippage and full round-trip spread fractions.' }, 400, headers);
+        }
+        executionCosts = {
+          feeRatePerSide: suppliedCosts.feeRatePerSide as number,
+          spreadRateRoundTrip: suppliedCosts.spreadRateRoundTrip as number,
+          slippageRatePerSide: suppliedCosts.slippageRatePerSide as number,
+        };
+      }
+      const retrainReason = typeof requestBody.retrainReason === 'string' ? requestBody.retrainReason.trim() : undefined;
+      if (retrainReason !== undefined && (retrainReason.length < 3 || retrainReason.length > 300)) {
+        return jsonResponse({ error: 'Retraining reason must contain 3–300 characters.' }, 400, headers);
+      }
+      const result = await retrainInternal(supabase, pair, timeframe, undefined, executionCosts, retrainReason);
       return jsonResponse(result, 200, headers);
     }
 
@@ -763,9 +868,31 @@ interface ModelMetrics {
   trainSamples: number;
   momentumBaselineAccuracy: number;
   noEdge: boolean;
+  baselineComparison: PairedBaselineComparison;
+  majorityBaselineComparison: PairedBaselineComparison;
+  brierScore?: number;
+  logLoss?: number;
+  regimeMetrics?: Record<string, { samples: number; accuracy: number; macroF1: number; balancedAccuracy: number; brierScore: number; logLoss: number }>;
+  expectedNetReturnPct?: number | null;
+  expectedNetReturnSamples?: number;
 }
 
-async function retrainInternal(supabase: SupabaseClient, symbol: string, timeframe: string, accessToken?: string): Promise<{ ok: boolean; metrics: ModelMetrics; version: string }> {
+function regimeGroupForFeatures(features: number[], featureNames: string[]): string {
+  const trendIndex = featureNames.indexOf('regimeTrendDirection');
+  const volatilityIndex = featureNames.indexOf('regimeVolatilityRatio');
+  if (trendIndex < 0 || volatilityIndex < 0) return 'unclassified';
+  const trendDirection = features[trendIndex]!;
+  const volatilityRatio = features[volatilityIndex]!;
+  const trend = trendDirection > 0 ? 'bullish' : trendDirection < 0 ? 'bearish' : 'ranging';
+  const volatility = volatilityRatio >= 1.5 ? 'high-volatility' : 'normal-volatility';
+  return `${trend}:${volatility}`;
+}
+
+async function retrainInternal(supabase: SupabaseClient, symbol: string, timeframe: string, accessToken?: string, executionCosts?: ExecutionCostAssumptions, retrainReason?: string): Promise<{ ok: boolean; metrics: ModelMetrics; version: string }> {
+  // Resolve the current active model even for an admin-triggered retrain that did
+  // not arrive through ensureModel; a candidate must not displace a fresh approval.
+  const activeModelBeforeRetrain = modelStates.get(modelKey(symbol, timeframe))
+    ?? await loadPersistedModel(supabase, symbol, timeframe);
   const featureDataset = await fetchFeatureDataset(symbol, timeframe, 1000, accessToken ?? '');
   const { candles, higherCandles, provider, quoteCurrency, sourceInstrument, featureDatasetId } = featureDataset;
   const { features, labels, sampleIndices, forwardReturns, featureNames, valid } = computeFeatures(candles, timeframe, higherCandles);
@@ -790,7 +917,9 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     throw new Error('Insufficient purged chronological train, validation, or test samples.');
   }
 
-  const model = trainSoftmax(training.x, training.y, TRAINING_EPOCHS, TRAINING_LEARNING_RATE, featureSchemaForTimeframe(timeframe));
+  const trainingRegimeGroups = training.x.map((row) => regimeGroupForFeatures(row, featureNames));
+  const model = trainSoftmax(training.x, training.y, TRAINING_EPOCHS, TRAINING_LEARNING_RATE,
+    featureSchemaForTimeframe(timeframe), trainingRegimeGroups);
   const trainPredictions = training.x.map((features) => predictSoftmax(model, features).indexOf(Math.max(...predictSoftmax(model, features))));
   const trainMetrics = predictionMetrics(trainPredictions, training.y);
   const validationProbabilities = validation.x.map((features) => predictSoftmax(model, features));
@@ -802,12 +931,27 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
   const returnCalibration = calibrateExpectedReturns(validationDirectional, validation.returns, 10);
   // The test period is untouched by training and calibration.
   const testProbabilities = test.x.map((features) => predictSoftmax(model, features));
-  const testPredictions = testProbabilities.map((probabilities) => probabilities.indexOf(Math.max(...probabilities)));
+  // Apply the validation-fitted temperature to the untouched test probabilities;
+  // no test labels are used to fit or select calibration.
+  const calibratedTestProbabilities = testProbabilities.map((probabilities) => probabilityCalibration.calibrated
+    ? applyTemperatureScaling(probabilities, probabilityCalibration.temperature) : probabilities);
+  const testPredictions = calibratedTestProbabilities.map((probabilities) => probabilities.indexOf(Math.max(...probabilities)));
   const testMetrics = predictionMetrics(testPredictions, test.y);
+  const testProbabilityMetrics = probabilityMetrics(calibratedTestProbabilities, test.y);
+  const testRegimeGroups = test.x.map((row) => regimeGroupForFeatures(row, featureNames));
+  const regimeMetrics = groupedPredictionMetrics(testRegimeGroups, testPredictions, calibratedTestProbabilities, test.y);
   const baselinePredictions = test.x.map((features) => features[0]! > 0 ? 2 : features[0]! < 0 ? 0 : 1);
   const baselineAccuracy = baselinePredictions.filter((prediction, index) => prediction === test.y[index]).length / testPredictions.length;
   const comparison = compareMulticlassWithBaseline(testPredictions, baselinePredictions, test.y, 100, 20);
-  const noEdge = !comparison.beatsBaseline;
+  const majorityClass = majorityClassPrediction(training.y);
+  const majorityBaselinePredictions = test.y.map(() => majorityClass);
+  const majorityBaselineComparison = compareMulticlassWithBaseline(testPredictions, majorityBaselinePredictions, test.y, 100, 20);
+  const netReturnEvaluation = executionCosts
+    ? evaluateDirectionalNetReturns(testPredictions, testRows.map((row) => forwardReturns[row]!), executionCosts)
+    : { expectedNetReturnPct: null, samples: 0, roundTripCostRate: null };
+  const costEdgeFailed = Boolean(executionCosts && (netReturnEvaluation.expectedNetReturnPct === null
+    || netReturnEvaluation.expectedNetReturnPct <= 0 || netReturnEvaluation.samples < 30));
+  const noEdge = !comparison.beatsBaseline || !majorityBaselineComparison.beatsBaseline || costEdgeFailed;
   const trainedAt = new Date().toISOString();
   const version = `${trainedAt.replace(/[-:.TZ]/g, '')}-${crypto.randomUUID()}`;
   const persistedTestMetrics = {
@@ -815,6 +959,8 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     f1: Number(testMetrics.macroF1.toFixed(3)),
     macroF1: Number(testMetrics.macroF1.toFixed(3)),
     balancedAccuracy: Number(testMetrics.balancedAccuracy.toFixed(3)),
+    brierScore: Number(testProbabilityMetrics.brierScore.toFixed(6)),
+    logLoss: Number(testProbabilityMetrics.logLoss.toFixed(6)),
     confusion: testMetrics.confusion,
     perClass: testMetrics.perClass,
     classCounts: model.classCounts,
@@ -823,6 +969,10 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     testStartIndex: split.testBoundary,
     predictionHorizon: PRED_HORIZON,
     baselineComparison: comparison,
+    majorityBaselineComparison,
+    regimeMetrics,
+    expectedNetReturnPct: netReturnEvaluation.expectedNetReturnPct === null ? null : Number(netReturnEvaluation.expectedNetReturnPct.toFixed(6)),
+    expectedNetReturnSamples: netReturnEvaluation.samples,
   };
 
   const modelState: ModelState = {
@@ -838,6 +988,12 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
       momentumBaselineAccuracy: Number(baselineAccuracy.toFixed(3)),
       noEdge,
       baselineComparison: comparison,
+      majorityBaselineComparison,
+      brierScore: Number(testProbabilityMetrics.brierScore.toFixed(6)),
+      logLoss: Number(testProbabilityMetrics.logLoss.toFixed(6)),
+      regimeMetrics,
+      expectedNetReturnPct: netReturnEvaluation.expectedNetReturnPct === null ? null : Number(netReturnEvaluation.expectedNetReturnPct.toFixed(6)),
+      expectedNetReturnSamples: netReturnEvaluation.samples,
     },
     trainedAt,
     dataRange: { start: candles[0].time, end: candles[candles.length - 1].time },
@@ -877,10 +1033,12 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     calibration_nll_after: probabilityCalibration.nllAfter,
     calibration_start: candles[validationRows[0] === undefined ? 0 : sampleIndices[validationRows[0]]]?.time ?? null,
     calibration_end: candles[sampleIndices[validationRows.at(-1) ?? 0]]?.time ?? null,
-    cost_assumptions: { spread: null, fee: null, slippage: null, status: 'unavailable' },
+    cost_assumptions: executionCosts
+      ? { spread: executionCosts.spreadRateRoundTrip, fee: executionCosts.feeRatePerSide, slippage: executionCosts.slippageRatePerSide, status: 'verified', source: 'admin-confirmed-per-symbol-server-configuration' }
+      : { spread: null, fee: null, slippage: null, status: 'unavailable' },
     prediction_horizon: PRED_HORIZON,
     minimum_move_atr: labelAtrMultiple(),
-    training_parameters: { epochs: TRAINING_EPOCHS, learningRate: TRAINING_LEARNING_RATE, trainFraction: 0.7, validationFraction: 0.15, testFraction: 0.15 },
+    training_parameters: { epochs: TRAINING_EPOCHS, learningRate: TRAINING_LEARNING_RATE, trainFraction: 0.7, validationFraction: 0.15, testFraction: 0.15, regimeWeighting: 'inverse-frequency-per-regime-v1', costAwareHoldout: Boolean(executionCosts), ...(retrainReason ? { retrainReason } : {}) },
     dataset_id: featureDatasetId,
     provider,
     source_instrument: sourceInstrument,
@@ -907,8 +1065,17 @@ async function retrainInternal(supabase: SupabaseClient, symbol: string, timefra
     trained_at: trainedAt,
   });
   if (persistError) throw new Error(`Could not persist trained ML model artifact: ${persistError.message}`);
-  modelStates.set(modelKey(symbol, timeframe), modelState);
-  console.log(`[ml] retrained on ${symbol} ${timeframe}: test_acc=${testMetrics.accuracy.toFixed(3)} test_macro_f1=${testMetrics.macroF1.toFixed(3)} momentum_acc=${baselineAccuracy.toFixed(3)} baseline_discordant=${comparison.discordantPairs} baseline_lcb=${comparison.modelWinsLowerBound.toFixed(3)} no_edge=${noEdge} test_samples=${testMetrics.samples}`);
+  const activeModel = modelStates.get(modelKey(symbol, timeframe)) ?? activeModelBeforeRetrain;
+  const activeModelAgeMs = activeModel ? Math.max(0, Date.now() - Date.parse(activeModel.trainedAt)) : Number.POSITIVE_INFINITY;
+  // Retraining creates a candidate, never an implicit deployment. Preserve a
+  // fresh approved model until a separate approval action activates the candidate.
+  if (activeModel && activeModel.approvalState === 'approved' && !activeModel.metrics.noEdge
+    && activeModelAgeMs <= MODEL_MAX_AGE_MS) {
+    modelStates.set(modelKey(symbol, timeframe), activeModel);
+  } else {
+    modelStates.set(modelKey(symbol, timeframe), modelState);
+  }
+  console.log(`[ml] retrained on ${symbol} ${timeframe}: test_acc=${testMetrics.accuracy.toFixed(3)} test_macro_f1=${testMetrics.macroF1.toFixed(3)} momentum_acc=${baselineAccuracy.toFixed(3)} baseline_discordant=${comparison.discordantPairs} baseline_lcb=${comparison.modelWinsLowerBound.toFixed(3)} no_edge=${noEdge} test_samples=${testMetrics.samples} net_return_pct=${netReturnEvaluation.expectedNetReturnPct ?? 'unavailable'} net_return_samples=${netReturnEvaluation.samples} regime_slices=${Object.keys(regimeMetrics).length}`);
   return { ok: true, metrics: modelState.metrics, version };
 }
 
