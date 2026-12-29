@@ -55,11 +55,18 @@ The workspace should provide:
 
 ## Recommended implementation sequence
 
-### Phase A — extract a reusable runner boundary
-Refactor the CLI so its core accepts a provider-neutral `HistoricalDataSource` or validated stream factory, while preserving the CLI adapter. Keep the same production feature builders, fold construction, cost model, and report shape. Add regression tests proving CLI and service adapters produce equivalent reports for the same deterministic fixture.
+### Phase A — reusable runner boundary (in progress)
+- The CLI runner now accepts optional validated MID or matched BID/ASK stream adapters while preserving its local file-path mode.
+- Regression tests cover in-memory MID, paired BID/ASK, incomplete inputs, and both CLI path adapters.
+- The stream adapter is a trusted server boundary only; no HTTP upload or worker invokes it yet.
+- Full CI validation is still required before this phase is considered complete.
 
-### Phase B — isolated upload and job service
-Add a dedicated ML-backtest API module, migration, private upload handling, queue RPCs, worker, cancellation, and retention cleanup. Use a strict schema and never accept arbitrary filesystem paths. Keep all endpoints admin-only.
+### Phase B — isolated upload and job service (foundation added)
+- Migration `20261229000000_ml_backtest_jobs.sql` adds a separate `ml_backtest_runs` table, private `ml-backtest-private` Storage bucket, bounded owner-prefixed upload references, a two-active-jobs-per-owner limit, fenced worker leases, cancellation RPC, and service-role-only access.
+- The new queue is deliberately independent of `backtest_runs`, which remains dedicated to Trend Pullback.
+- The migration is only the database foundation. HTTP upload validation, API endpoints, worker execution, file cleanup/retention, and operational limits still need implementation.
+- Upload object keys are constrained to the creator/run prefix; the API must generate UUID-based keys and must never accept a filesystem path from the browser.
+- Storage access is private and service-role mediated; no direct authenticated or anonymous object policy is introduced.
 
 ### Phase C — visual workspace
 Add the admin-only route and page with import/configuration, job progress, saved runs, charts, fold/regime/direction breakdowns, baseline comparisons, and clear validation errors. Reuse the project's existing chart components, but do not reuse the Trend Pullback result types as ML results.
