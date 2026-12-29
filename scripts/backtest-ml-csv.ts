@@ -249,7 +249,12 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
     outOfSample.momentumPredictions.push(...momentumPredictions);
     foldReports.push({
       fold: fold.fold,
-      boundaries: { trainEndCandle: fold.trainEnd, validationEndCandle: fold.validationEnd, testEndCandle: fold.testEnd },
+      boundaries: {
+        trainEndCandle: fold.trainEnd + evaluationStartIndex,
+        validationEndCandle: fold.validationEnd + evaluationStartIndex,
+        testEndCandle: fold.testEnd + evaluationStartIndex,
+        evaluationStartCandle: evaluationStartIndex,
+      },
       samples: { train: trainRows.length, validation: validationRows.length, test: testRows.length },
       calibration: { calibrated: calibration.calibrated, method: calibration.method, samples: calibration.samples, temperature: calibration.temperature },
       classification,
