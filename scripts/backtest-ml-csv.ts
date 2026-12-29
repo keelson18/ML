@@ -96,11 +96,44 @@ export function buildEvaluationWalkForwardSplits(
   return { eligibleRows, folds };
 }
 
-export async function runHistoricalCsvBacktest(args: Record<string, string>) {
+
+/**
+ * Optional stream inputs let a trusted server adapter reuse the offline research
+ * pipeline without exposing server filesystem paths to callers. When omitted,
+ * the CLI continues to open explicitly supplied local paths.
+ */
+export interface HistoricalCsvBacktestFiles {
+  single?: CsvSideFile;
+  bid?: CsvSideFile;
+  ask?: CsvSideFile;
+}
+
+export function resolveHistoricalCsvBacktestFiles(
+  args: Record<string, string>,
+  injected?: HistoricalCsvBacktestFiles,
+) {
+  const single = injected
+    ? injected.single
+    : args.file ? { open: () => createReadStream(args.file!) } : undefined;
+  const bid = injected
+    ? injected.bid
+    : args['bid-file'] ? { open: () => createReadStream(args['bid-file']!) } : undefined;
+  const ask = injected
+    ? injected.ask
+    : args['ask-file'] ? { open: () => createReadStream(args['ask-file']!) } : undefined;
+  const paired = args.side === 'bid-ask' && Boolean(bid && ask && !single);
+  const singleMid = args.side === 'mid' && Boolean(single && !bid && !ask);
+  return { single, bid, ask, paired, singleMid };
+}
+
+export async function runHistoricalCsvBacktest(
+  args: Record<string, string>,
+  injectedFiles?: HistoricalCsvBacktestFiles,
+) {
   const symbol = args.symbol?.toUpperCase();
   const timeframe = args.timeframe as Timeframe;
-  const paired = args.side === 'bid-ask' && Boolean(args['bid-file']) && Boolean(args['ask-file']) && !args.file;
-  const singleMid = args.side === 'mid' && Boolean(args.file) && !args['bid-file'] && !args['ask-file'];
+  const fileInputs = resolveHistoricalCsvBacktestFiles(args, injectedFiles);
+  const { paired, singleMid } = fileInputs;
   const supportedTimeframes = ['1m','5m','1d','15m','30m','1h','4h'];
   if (!symbol || !supportedTimeframes.includes(timeframe)
     || !args.timezone || !args.start || !args.end || (!paired && !singleMid)) {
@@ -120,12 +153,9 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
     throw new Error('Minimum ATR move must be non-negative and epochs must be an integer from 1 to 2000.');
   }
 
-  const file: CsvSideFile = { open: () => createReadStream(args.file!) };
-  const bidFile: CsvSideFile = { open: () => createReadStream(args['bid-file']!) };
-  const askFile: CsvSideFile = { open: () => createReadStream(args['ask-file']!) };
   const source = new CsvHistoricalDataSource(paired
-    ? { symbol, timeframe: '1m', timezone: args.timezone, bid: bidFile, ask: askFile }
-    : { symbol, timeframe: '1m', timezone: args.timezone, single: file, singleSide: 'mid' });
+    ? { symbol, timeframe: '1m', timezone: args.timezone, bid: fileInputs.bid!, ask: fileInputs.ask! }
+    : { symbol, timeframe: '1m', timezone: args.timezone, single: fileInputs.single!, singleSide: 'mid' });
   const baseWarmupStartMs = Math.max(0, startMs - baseTimeframeWarmupMs(timeframe));
   const dataset = await source.load({ symbol, timeframe, startMs: baseWarmupStartMs, endMs, allowPartialStart: true });
   const requiredHigher = requiredMtfTimeframes(timeframe);
