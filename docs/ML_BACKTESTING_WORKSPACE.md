@@ -55,13 +55,13 @@ The workspace should provide:
 
 ## Recommended implementation sequence
 
-### Phase A — reusable runner boundary (in progress)
-- The CLI runner now accepts optional validated MID or matched BID/ASK stream adapters while preserving its local file-path mode.
+### Phase A — reusable runner boundary (merged; CI verification outstanding)
+- PR #25 merged the optional validated MID or matched BID/ASK stream adapters while preserving the CLI file-path mode.
 - Regression tests cover in-memory MID, paired BID/ASK, incomplete inputs, and both CLI path adapters.
 - The stream adapter is a trusted server boundary only; no HTTP upload or worker invokes it yet.
-- Full CI validation is still required before this phase is considered complete.
+- GitHub Actions reported failed jobs without step logs on the merge run, so a successful test/typecheck execution has not been verified.
 
-### Phase B — isolated upload and job service (foundation added)
+### Phase B — isolated upload and job service (database foundation in PR #26)
 - Migration `20261229000000_ml_backtest_jobs.sql` adds a separate `ml_backtest_runs` table, private `ml-backtest-private` Storage bucket, bounded owner-prefixed upload references, a two-active-jobs-per-owner limit, fenced worker leases, cancellation RPC, and service-role-only access.
 - The new queue is deliberately independent of `backtest_runs`, which remains dedicated to Trend Pullback.
 - The migration is only the database foundation. HTTP upload validation, API endpoints, worker execution, file cleanup/retention, and operational limits still need implementation.
