@@ -4,7 +4,8 @@ import { baseTimeframeWarmupMs, buildEvaluationWalkForwardSplits } from './backt
 describe('historical CSV backtest evaluation window', () => {
   it('loads a generous base-indicator warm-up allowance for intraday and daily bars', () => {
     expect(baseTimeframeWarmupMs('1m')).toBe(200 * 1 * 60_000 * 6);
-    expect(baseTimeframeWarmupMs('4h')).toBe(200 * 240 * 60_000 * 6);
+    // A session-based stock market may produce only one 4h candle per trading day.
+    expect(baseTimeframeWarmupMs('4h')).toBe(200 * 240 * 60_000 * 12);
     expect(baseTimeframeWarmupMs('1d')).toBe(200 * 1440 * 60_000 * 2);
   });
 
