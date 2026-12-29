@@ -79,14 +79,16 @@ BEGIN
   v_prefix := p_created_by::text || '/' || p_id::text || '/';
   IF (p_price_side = 'mid' AND (
       p_mid_object_key IS NULL OR p_bid_object_key IS NOT NULL OR p_ask_object_key IS NOT NULL
-      OR left(p_mid_object_key, length(v_prefix)) <> v_prefix
+      OR p_mid_object_key <> v_prefix || 'mid.csv'
     )) OR (p_price_side = 'bid-ask' AND (
       p_mid_object_key IS NOT NULL OR p_bid_object_key IS NULL OR p_ask_object_key IS NULL
-      OR left(p_bid_object_key, length(v_prefix)) <> v_prefix
-      OR left(p_ask_object_key, length(v_prefix)) <> v_prefix
+      OR p_bid_object_key <> v_prefix || 'bid.csv'
+      OR p_ask_object_key <> v_prefix || 'ask.csv'
     )) THEN
     RAISE EXCEPTION 'invalid ML backtest upload references' USING ERRCODE = '22023';
   END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtextextended(p_created_by::text, 0));
 
   IF (SELECT count(*) FROM public.ml_backtest_runs
       WHERE created_by = p_created_by AND status IN ('queued', 'running')) >= 2 THEN
