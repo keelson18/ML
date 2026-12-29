@@ -46,6 +46,9 @@ jobs:
       - name: Check backend TypeScript
         run: npm run backend:typecheck
 
+      - name: Check research and backtest scripts TypeScript
+        run: npm run typecheck:scripts
+
       - name: Build production frontend
         run: npm run build
 

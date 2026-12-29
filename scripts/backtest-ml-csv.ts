@@ -52,6 +52,50 @@ function argmax(values: readonly number[]): 0 | 1 | 2 {
 }
 function pick<T>(values: T[], indices: number[]): T[] { return indices.map((index) => values[index]!); }
 
+/**
+ * Load enough pre-start candles for the longest base indicator warm-up.
+ * Intraday instruments can have closed sessions, so use a generous six-times
+ * calendar allowance; daily instruments use two calendar years' worth of
+ * daily bars to cover weekends and exchange holidays.
+ */
+export function baseTimeframeWarmupMs(timeframe: Timeframe): number {
+  const minutes: Partial<Record<Timeframe, number>> = {
+    '1m': 1, '5m': 5, '15m': 15, '30m': 30, '1h': 60, '4h': 240, '1d': 1440,
+  };
+  const timeframeMinutes = minutes[timeframe];
+  if (!timeframeMinutes) throw new Error('Unsupported base timeframe for historical backtesting.');
+  const calendarAllowance = timeframe === '1d' ? 2 : 6;
+  return 200 * timeframeMinutes * 60_000 * calendarAllowance;
+}
+
+/**
+ * Restrict walk-forward samples to the requested evaluation window while
+ * retaining earlier candles solely as indicator/feature warm-up history.
+ */
+export function buildEvaluationWalkForwardSplits(
+  sampleIndices: number[],
+  evaluationStartIndex: number,
+  candleCount: number,
+  horizon: number,
+) {
+  if (!Number.isInteger(evaluationStartIndex) || evaluationStartIndex < 0
+    || evaluationStartIndex >= candleCount) {
+    throw new Error('Evaluation start must identify a candle inside the loaded dataset.');
+  }
+  const eligibleRows: number[] = [];
+  const relativeIndices: number[] = [];
+  sampleIndices.forEach((sampleIndex, row) => {
+    if (sampleIndex >= evaluationStartIndex) {
+      eligibleRows.push(row);
+      relativeIndices.push(sampleIndex - evaluationStartIndex);
+    }
+  });
+  const folds = rollingPurgedWalkForwardSplits(
+    relativeIndices, candleCount - evaluationStartIndex, horizon,
+  );
+  return { eligibleRows, folds };
+}
+
 export async function runHistoricalCsvBacktest(args: Record<string, string>) {
   const symbol = args.symbol?.toUpperCase();
   const timeframe = args.timeframe as Timeframe;
@@ -82,7 +126,8 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
   const source = new CsvHistoricalDataSource(paired
     ? { symbol, timeframe: '1m', timezone: args.timezone, bid: bidFile, ask: askFile }
     : { symbol, timeframe: '1m', timezone: args.timezone, single: file, singleSide: 'mid' });
-  const dataset = await source.load({ symbol, timeframe, startMs, endMs, allowPartialStart: true });
+  const baseWarmupStartMs = Math.max(0, startMs - baseTimeframeWarmupMs(timeframe));
+  const dataset = await source.load({ symbol, timeframe, startMs: baseWarmupStartMs, endMs, allowPartialStart: true });
   const requiredHigher = requiredMtfTimeframes(timeframe);
   const higherDatasets: Record<string, Awaited<ReturnType<typeof source.load>>> = {};
   // Load additional pre-range history for higher-timeframe indicator warm-up.
@@ -111,12 +156,18 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
     ? (built as ReturnType<typeof computeMtfFeatures>).featureNames
     : [...ML_FEATURE_NAMES];
   if (!built.valid || built.features.length !== built.labels.length) throw new Error('Not enough valid history to build the versioned ML feature set.');
-  const rows = built.sampleIndices.map((_, index) => index).filter((index) => built.labels[index] !== null);
+  const evaluationStartIndex = dataset.candles.findIndex((candle) => candle.time * 1000 >= startMs);
+  if (evaluationStartIndex < 0) throw new Error('The CSV contains no candles inside the requested evaluation window.');
+  const rows = built.sampleIndices.map((_, index) => index)
+    .filter((index) => built.labels[index] !== null && built.sampleIndices[index]! >= evaluationStartIndex);
   const labels = built.labels.map((label) => {
     if (label === null) throw new Error('An unlabeled row appeared before the historical test tail.');
     return label;
   });
-  const folds = rollingPurgedWalkForwardSplits(pick(built.sampleIndices, rows), dataset.candles.length, 5);
+  const evaluationSplits = buildEvaluationWalkForwardSplits(
+    pick(built.sampleIndices, rows), evaluationStartIndex, dataset.candles.length, 5,
+  );
+  const folds = evaluationSplits.folds;
   const outOfSample = {
     indices: [] as number[],
     predictions: [] as number[],
@@ -132,9 +183,9 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
   const foldReports: Array<Record<string, unknown>> = [];
 
   for (const fold of folds) {
-    const trainRows = fold.train.map((index) => rows[index]!);
-    const validationRows = fold.validation.map((index) => rows[index]!);
-    const testRows = fold.test.map((index) => rows[index]!);
+    const trainRows = fold.train.map((index) => rows[evaluationSplits.eligibleRows[index]!]!);
+    const validationRows = fold.validation.map((index) => rows[evaluationSplits.eligibleRows[index]!]!);
+    const testRows = fold.test.map((index) => rows[evaluationSplits.eligibleRows[index]!]!);
     const trainLabels = pick(labels, trainRows);
     const model = trainSoftmax(
       pick(built.features, trainRows), trainLabels, epochs, 0.1, featureSchema,
@@ -198,7 +249,12 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
     outOfSample.momentumPredictions.push(...momentumPredictions);
     foldReports.push({
       fold: fold.fold,
-      boundaries: { trainEndCandle: fold.trainEnd, validationEndCandle: fold.validationEnd, testEndCandle: fold.testEnd },
+      boundaries: {
+        trainEndCandle: fold.trainEnd + evaluationStartIndex,
+        validationEndCandle: fold.validationEnd + evaluationStartIndex,
+        testEndCandle: fold.testEnd + evaluationStartIndex,
+        evaluationStartCandle: evaluationStartIndex,
+      },
       samples: { train: trainRows.length, validation: validationRows.length, test: testRows.length },
       calibration: { calibrated: calibration.calibrated, method: calibration.method, samples: calibration.samples, temperature: calibration.temperature },
       classification,
@@ -221,8 +277,24 @@ export async function runHistoricalCsvBacktest(args: Record<string, string>) {
     status: 'offline-historical-backtest-complete',
     warning: 'Research result only. Not a live-trading recommendation, model approval, or guarantee of future performance.',
     instrument: { symbol, timeframe, provider: dataset.provider, priceSide: dataset.priceSide, spreadMode: dataset.spreadMode },
-    dataset: { id: dataset.datasetId, featureDatasetId, sha256: dataset.dataHash, bars: dataset.coverage.bars, start: dataset.coverage.start, end: dataset.coverage.end, quality: dataset.quality, higherTimeframes: Object.fromEntries(Object.entries(higherDatasets).map(([key, value]) => [key, { id: value.datasetId, sha256: value.dataHash, bars: value.coverage.bars, start: value.coverage.start, end: value.coverage.end }])) },
-    methodology: { horizonBars: 5, execution: paired ? 'signal after midpoint feature candle close; BUY enters ask next open/exits bid horizon close; SELL enters bid next open/exits ask horizon close' : 'signal after candle close; enter next candle open; exit horizon candle close', featureSchema, featureNames, requiredHigherTimeframes: requiredHigher, split: '4-fold expanding-window purged walk-forward', folds: foldReports, outOfSampleTestSamples: outOfSample.labels.length, epochs, minimumMoveAtr },
+    dataset: {
+      id: dataset.datasetId, featureDatasetId, sha256: dataset.dataHash, bars: dataset.coverage.bars,
+      start: dataset.coverage.start, end: dataset.coverage.end, quality: dataset.quality,
+      evaluationWindow: {
+        requestedStart: new Date(startMs).toISOString(), requestedEnd: new Date(endMs).toISOString(),
+        firstCandle: dataset.candles[evaluationStartIndex]!.time,
+        warmupCandles: evaluationStartIndex,
+      },
+      higherTimeframes: Object.fromEntries(Object.entries(higherDatasets).map(([key, value]) => [key, { id: value.datasetId, sha256: value.dataHash, bars: value.coverage.bars, start: value.coverage.start, end: value.coverage.end }]))
+    },
+    methodology: {
+      horizonBars: 5,
+      execution: paired ? 'signal after midpoint feature candle close; BUY enters ask next open/exits bid horizon close; SELL enters bid next open/exits ask horizon close' : 'signal after candle close; enter next candle open; exit horizon candle close',
+      featureSchema, featureNames, requiredHigherTimeframes: requiredHigher,
+      baseWarmupCandles: evaluationStartIndex,
+      split: '4-fold expanding-window purged walk-forward over the requested evaluation window only',
+      folds: foldReports, outOfSampleTestSamples: outOfSample.labels.length, epochs, minimumMoveAtr,
+    },
     executionCosts: { ...executionCosts, spreadTreatment: paired ? 'measured-from-paired-bid-ask; spreadRateRoundTrip forced to zero to prevent double counting' : 'explicit-assumption', roundTripRate: executionCosts.feeRatePerSide * 2 + executionCosts.spreadRateRoundTrip + executionCosts.slippageRatePerSide * 2 },
     ml: { classification, probability, majorityComparison, momentumComparison, backtest: mlBacktest },
     baselines: { majorityBacktest, momentumBacktest },
