@@ -29,6 +29,17 @@ describe('BacktestingCenter', () => {
     const markup = renderToStaticMarkup(<BacktestingCenter candles={[]} timeframe="1h" symbol="BTCUSD" theme="dark"
       marketLoading={false} marketError="Dashboard feed unavailable." onRetryMarketData={() => undefined} />);
     expect(markup).not.toContain('Dashboard feed unavailable.');
-    expect(markup).toContain('Historical chart appears after a completed replay');
+    expect(markup).toContain('Matching 15m preview is unavailable');
   });
+  it('shows a clearly labelled chart preview when dashboard candles match the selected 15m instrument', () => {
+    const candles = [
+      { time: 900, open: 100, high: 103, low: 99, close: 102, volume: 10 },
+      { time: 1800, open: 102, high: 104, low: 101, close: 103, volume: 12 },
+    ];
+    const markup = renderToStaticMarkup(<BacktestingCenter candles={candles} timeframe="15m" symbol="BTCUSD" theme="dark"
+      marketLoading={false} marketError={null} onRetryMarketData={() => undefined} />);
+    expect(markup).toContain('Dashboard preview · not replay data');
+    expect(markup).toContain('Price chart with 2 bars');
+  });
+
 });

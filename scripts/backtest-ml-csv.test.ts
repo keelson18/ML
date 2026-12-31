@@ -12,6 +12,23 @@ describe('historical CSV backtest input adapters', () => {
     expect(result.paired).toBe(false);
   });
 
+  it('preserves the CLI MID file-path adapter when no injected streams are supplied', () => {
+    const result = resolveHistoricalCsvBacktestFiles({ side: 'mid', file: './data.csv' });
+    expect(result.single).toBeDefined();
+    expect(result.singleMid).toBe(true);
+    expect(result.paired).toBe(false);
+  });
+
+  it('preserves the CLI paired BID/ASK file-path adapter when no injected streams are supplied', () => {
+    const result = resolveHistoricalCsvBacktestFiles({
+      side: 'bid-ask', 'bid-file': './bid.csv', 'ask-file': './ask.csv',
+    });
+    expect(result.bid).toBeDefined();
+    expect(result.ask).toBeDefined();
+    expect(result.paired).toBe(true);
+    expect(result.singleMid).toBe(false);
+  });
+
   it('accepts matched in-memory BID and ASK streams', () => {
     const result = resolveHistoricalCsvBacktestFiles(
       { side: 'bid-ask' }, { bid: memoryFile, ask: memoryFile },
@@ -32,7 +49,8 @@ describe('historical CSV backtest input adapters', () => {
 describe('historical CSV backtest evaluation window', () => {
   it('loads a generous base-indicator warm-up allowance for intraday and daily bars', () => {
     expect(baseTimeframeWarmupMs('1m')).toBe(200 * 1 * 60_000 * 6);
-    expect(baseTimeframeWarmupMs('4h')).toBe(200 * 240 * 60_000 * 6);
+    // A session-based stock market may produce only one 4h candle per trading day.
+    expect(baseTimeframeWarmupMs('4h')).toBe(200 * 240 * 60_000 * 12);
     expect(baseTimeframeWarmupMs('1d')).toBe(200 * 1440 * 60_000 * 2);
   });
 

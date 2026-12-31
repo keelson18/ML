@@ -54,9 +54,10 @@ function pick<T>(values: T[], indices: number[]): T[] { return indices.map((inde
 
 /**
  * Load enough pre-start candles for the longest base indicator warm-up.
- * Intraday instruments can have closed sessions, so use a generous six-times
- * calendar allowance; daily instruments use two calendar years' worth of
- * daily bars to cover weekends and exchange holidays.
+ * Intraday instruments can have closed sessions, so use a six-times calendar
+ * allowance in general. Four-hour bars use twelve times: a session-based stock
+ * market may produce only one 4h candle per trading day. Daily bars use two
+ * calendar years to cover weekends and exchange holidays.
  */
 export function baseTimeframeWarmupMs(timeframe: Timeframe): number {
   const minutes: Partial<Record<Timeframe, number>> = {
@@ -64,7 +65,7 @@ export function baseTimeframeWarmupMs(timeframe: Timeframe): number {
   };
   const timeframeMinutes = minutes[timeframe];
   if (!timeframeMinutes) throw new Error('Unsupported base timeframe for historical backtesting.');
-  const calendarAllowance = timeframe === '1d' ? 2 : 6;
+  const calendarAllowance = timeframe === '1d' ? 2 : timeframe === '4h' ? 12 : 6;
   return 200 * timeframeMinutes * 60_000 * calendarAllowance;
 }
 
